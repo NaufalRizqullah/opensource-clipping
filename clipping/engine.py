@@ -12,6 +12,7 @@ import time
 
 from yt_dlp import YoutubeDL
 from faster_whisper import WhisperModel
+from clipping.config import WHISPER_COMPUTE_TYPE, WHISPER_DEVICE, WHISPER_MODEL, whisper_runtime_compute_type
 
 
 # ==============================================================================
@@ -386,9 +387,9 @@ def parse_youtube_json3_subs(json_path: str, max_words_per_subtitle: int = 5) ->
 def transcribe_video(
     video_path: str,
     max_words_per_subtitle: int = 5,
-    model_size: str = "large-v3",
-    device: str = "cuda",
-    compute_type: str = "float16",
+    model_size: str = WHISPER_MODEL,
+    device: str = WHISPER_DEVICE,
+    compute_type: str = WHISPER_COMPUTE_TYPE,
     whisper_model_instance=None,
 ) -> tuple[str, list[dict]]:
     """
@@ -426,7 +427,7 @@ def transcribe_video(
             " — unduhan pertama kali bisa memakan waktu...",
             flush=True,
         )
-        model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        model = WhisperModel(model_size, device=device, compute_type=whisper_runtime_compute_type(device, compute_type))
 
     print("      ⏳ Mendekode audio & mengekstrak fitur (belum ada output)...", flush=True)
     segments, info = model.transcribe(video_path, beam_size=5, word_timestamps=True)

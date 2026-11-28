@@ -23,7 +23,7 @@
 
 🟢 **Actively Maintained**: contributions, bug reports, and feature PRs are welcome.
 
-The experimental [Starwish CPU renderer](starwish/README.md) turns one to three selected time ranges from an MP4 or public YouTube video into portrait clips with source audio.
+The experimental [Starwish clip renderer](starwish/README.md) turns one to three selected intervals into portrait clips with source audio and visible subtitles. It uses YouTube captions when available and Whisper medium on an NVIDIA T4 for speech without a usable caption track.
 
 ---
 
@@ -31,7 +31,7 @@ The experimental [Starwish CPU renderer](starwish/README.md) turns one to three 
 
 | Feature | Description |
 |---|---|
-| **AI Transcriber** | Word-level transcription using **Faster-Whisper** (large-v3) |
+| **AI Transcriber** | Word-level transcription using **Faster-Whisper** (multilingual medium) |
 | **AI Content Curator** | **Google Gemini**, **NVIDIA NIM**, or self-hosted **vLLM** analyzes context, selects highlights, and generates metadata |
 | **Smart Auto-Framing** | Face-tracking via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** with Smooth Pan, Deadzone & anti-jitter algorithms |
 | **Cinematic Teaser Hook** | 3-second hook with dark overlay, cinematic bars, and **TV Glitch** transition |
@@ -319,9 +319,9 @@ python main.py --help
 | `--track-lines` | `False` | Draw crosshair tracking lines extending from the face box to the boundaries |
 | `--static-crop` | `False` | Disable face tracking and use static center crop for `1:1`, `3:4`, and `4:5` formats |
 | `--yolo-size` | `8m` | YOLO face track model (`8n`, `8s`, `8m`, `8n_v2`, `9c`) |
-| `--whisper-model` | `large-v3` | Whisper model size ([see here](https://github.com/SYSTRAN/faster-whisper?tab=readme-ov-file#whisper) for options) |
-| `--whisper-device` | `cuda` | Whisper device (`cuda`, `cpu`, `auto`) |
-| `--whisper-compute-type` | `float16` | Compute type for Whisper (`float32`, `float16`, `int8`, etc.) |
+| `--whisper-model` | `medium` | Whisper model size ([see here](https://github.com/SYSTRAN/faster-whisper?tab=readme-ov-file#whisper) for options) |
+| `--whisper-device` | `auto` | Whisper device (`cuda`, `cpu`, `auto`) |
+| `--whisper-compute-type` | `float16` | Whisper uses FP16 on CUDA and falls back to INT8 on CPU. You can also select `float32` or `int8`. |
 | `--gemini-model` | `gemini-3-flash-preview` | Gemini model name |
 | `--gemini-fallback-model` | `gemini-2.5-flash` | Gemini fallback model name if main model fails |
 | `--load-gemini-json` | `False` | Load the saved `gemini_response.json` from the output directory to bypass the Gemini API call |

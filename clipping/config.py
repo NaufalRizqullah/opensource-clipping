@@ -146,8 +146,8 @@ BGM_MOODS = ["chill", "epic", "sad", "upbeat", "suspense"]
 BGM_DIR = os.path.abspath(os.path.join(BASE_DIR, "assets", "bgm"))
 
 # Whisper
-WHISPER_MODEL = "large-v3"
-WHISPER_DEVICE = "cuda"
+WHISPER_MODEL = "medium"
+WHISPER_DEVICE = "auto"
 WHISPER_COMPUTE_TYPE = "float16"
 DOWNLOAD_SOURCE_HEIGHT = "max"
 VIDEO_QUALITY_CQ = 23
@@ -760,6 +760,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     return p
+
+
+def whisper_runtime_compute_type(device: str, compute_type: str) -> str:
+    """Use INT8 on a CPU when the requested GPU default is FP16."""
+    if compute_type != "float16":
+        return compute_type
+    if device == "auto":
+        from ctranslate2 import get_cuda_device_count
+
+        device = "cuda" if get_cuda_device_count() else "cpu"
+    return "int8" if device == "cpu" else compute_type
 
 
 def build_config(argv: list[str] | None = None) -> SimpleNamespace:

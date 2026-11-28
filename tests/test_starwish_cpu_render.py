@@ -94,10 +94,12 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     source.touch()
     calls = []
 
-    def fake_render(local_source, stage, start, end, *, source_offset=0.0, index=1):
+    def fake_render(local_source, stage, start, end, *, source_offset=0.0, index=1, captions):
+        assert not captions
         calls.append((local_source, start, end, source_offset, index))
         return {}
 
+    monkeypatch.setattr(workspace_job, "probe", lambda path: {"streams": [{"codec_type": "video"}]})
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
     monkeypatch.setattr(workspace_job, "finish_render", lambda *args: None)
     workspace_job.process(tmp_path / "input", tmp_path / "output", None)
@@ -118,7 +120,7 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
         return responses[method]
 
     request = tmp_path / "request.json"
-    request.write_text(json.dumps({"params": {"youtube_url": "https://youtu.be/kR8bhkVAgBY",
+    request.write_text(json.dumps({"params": {"youtube_url": "https://youtu.be/kR8bhkVAgBY", "subtitle_language": "en",
                                               "ranges": [{"start": "06:00", "end": "06:45"}]}}),
                        encoding="utf-8")
     monkeypatch.setenv("STARWISH_REQUEST_FILE", str(request))
@@ -131,7 +133,7 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     assert call["name"] == "run_command"
     assert call["arguments"]["command"] == harness.WORKSPACE_COMMAND
     assert json.loads(call["arguments"]["stdin"]) == {
-        "video_id": "kR8bhkVAgBY", "ranges": [{"start": 360, "end": 405}]}
+        "video_id": "kR8bhkVAgBY", "ranges": [{"start": 360, "end": 405}], "subtitle_language": "en"}
     result["isError"] = True
     with pytest.raises(RuntimeError, match="render did not finish"):
         workspace.render(None)
@@ -161,12 +163,32 @@ def test_render_seeks_in_section_using_absolute_timestamps(tmp_path, monkeypatch
     assert float(command[command.index("-t") + 1]) == 45
 
 
-def test_youtube_job_fetches_requested_sections_and_passes_absolute_offsets(tmp_path, monkeypatch):
+@pytest.mark.parametrize("caption_source", ["youtube_manual", "whisper_cpu", "whisper_cuda"])
+def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatch, caption_source):
     monkeypatch.syspath_prepend(str(AGENT))
     import workspace_job
+    from caption_timing import Cue, Word, write_captions
 
     downloads = []
     rendered = []
+    starts = (360, 1023, 2040)
+    speech = [Cue(s + 1, s + 2, f"word{i}", (Word(s + 1, s + 2, f"word{i}"),))
+              for i, s in enumerate(starts)]
+    read_tracks = []
+    transcribed = []
+    output = tmp_path / "output"
+
+    def fake_track(video_id, stage, language):
+        read_tracks.append((video_id, language))
+        if caption_source == "youtube_manual":
+            return speech, "en", "youtube_manual"
+        return [], None, "none"
+
+    def fake_transcribe(model, path, stage, language, **kwargs):
+        assert path.is_file() and not kwargs
+        model.source = caption_source
+        transcribed.append((path.name, language))
+        return speech, "en"
 
     def fake_download(command, **kwargs):
         downloads.append(command)
@@ -174,20 +196,78 @@ def test_youtube_job_fetches_requested_sections_and_passes_absolute_offsets(tmp_
         Path(template.replace("%(ext)s", "mp4")).touch()
         return subprocess.CompletedProcess(command, 0)
 
-    def fake_render(source, stage, start, end, *, source_offset, index):
+    def fake_render(source, stage, start, end, *, source_offset, index, captions):
         assert source.is_file()
         rendered.append((start, end, source_offset, index))
-        return {}
+        cue, = captions
+        assert (cue.start, cue.end, cue.text) == (1, 2, f"word{index - 1}")
+        assert (cue.words[0].start, cue.words[0].end) == (1, 2)
+        filename = "clip" if index == 1 else f"clip_{index}"
+        for ext in (".mp4", ".jpg"):
+            (stage / (filename + ext)).touch()
+        write_captions(captions, stage / (filename + ".srt"), stage / (filename + ".ass"))
+        return {"video": filename + ".mp4", "thumbnail": filename + ".jpg", "subtitle": filename + ".srt"}
 
+    monkeypatch.setattr(workspace_job, "get_youtube_track", fake_track)
+    monkeypatch.setattr(workspace_job, "transcribe_audio", fake_transcribe)
     monkeypatch.setattr(workspace_job.subprocess, "run", fake_download)
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
-    monkeypatch.setattr(workspace_job, "finish_render", lambda *args: None)
-    workspace_job.process(tmp_path / "input", tmp_path / "output", "kR8bhkVAgBY",
-                          [{"start": 360, "end": 405}, {"start": 0, "end": 2}])
-    assert rendered == [(360, 405, 355, 1), (0, 2, 0, 2)]
-    assert [cmd[cmd.index("--download-sections") + 1] for cmd in downloads] == ["*355-410", "*0-7"]
-    assert "--force-keyframes-at-cuts" in downloads[0]
+    workspace_job.process(tmp_path / "input", output, "kR8bhkVAgBY",
+                          [{"start": s, "end": s + 45} for s in starts], subtitle_language="en")
+    assert read_tracks == [("kR8bhkVAgBY", "en")]
+    assert transcribed == ([] if caption_source == "youtube_manual" else [("whole-audio.media", "en")])
+    assert rendered == [(s, s + 45, s - 5, i) for i, s in enumerate(starts, 1)]
+    sections = [cmd for cmd in downloads if "--download-sections" in cmd]
+    assert [cmd[cmd.index("--download-sections") + 1] for cmd in sections] == ["*355-410", "*1018-1073", "*2035-2090"]
+    assert all("--force-keyframes-at-cuts" in cmd for cmd in sections)
     assert all(cmd[-1] == "https://www.youtube.com/watch?v=kR8bhkVAgBY" for cmd in downloads)
+    metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
+    transcript = json.loads((output / metadata["transcript"]).read_text(encoding="utf-8"))
+    assert transcript["source"] == caption_source and transcript["coverage"] == "full_source"
+    assert [cue["start"] for cue in transcript["cues"]] == [s + 1 for s in starts]
+    for clip in metadata["clips"]:
+        assert (clip["caption_source"], clip["caption_language"], clip["word_timed_cues"]) == (caption_source, "en", 1)
+        assert "00:00:01,000 --> 00:00:02,000" in (output / clip["subtitle"]).read_text()
+
+
+def test_missing_audio_only_stream_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(AGENT))
+    import workspace_job
+    from caption_timing import Cue, Word
+
+    monkeypatch.setattr(workspace_job, "get_youtube_track", lambda *args: ([], None, "none"))
+    monkeypatch.setattr(workspace_job.subprocess, "run", lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1))
+    monkeypatch.setattr(workspace_job, "probe", lambda path: {"streams": [{"codec_type": "audio"}]})
+
+    def fetch_section(video_id, path, start, end):
+        path.touch()
+        return 355
+
+    cue = Cue(4, 5, "hello", (Word(4, 5, "hello"),))
+
+    def transcribe(model, path, stage, language, *, local_start, length):
+        assert path.is_file()
+        assert (local_start, length) == (5, 45)
+        model.source = "whisper_cuda"
+        return [cue], "en"
+
+    def fake_render(path, stage, start, end, *, source_offset, index, captions):
+        assert captions == [cue]
+        return {}
+
+    saved = []
+    monkeypatch.setattr(workspace_job, "download_section", fetch_section)
+    monkeypatch.setattr(workspace_job, "transcribe_audio", transcribe)
+    monkeypatch.setattr(workspace_job, "render_interval", fake_render)
+    monkeypatch.setattr(workspace_job, "finish_render", lambda stage, output, clips, transcript: saved.append((clips, transcript)))
+    workspace_job.process(tmp_path / "input", tmp_path / "output", "kR8bhkVAgBY", [{"start": 360, "end": 405}])
+    (clip,), transcript = saved[0]
+    assert clip["caption_source"] == "whisper_cuda"
+    assert transcript["coverage"] == "requested_ranges"
+    supplement, = transcript["supplements"]
+    assert supplement["source"] == "whisper_cuda"
+    word = supplement["cues"][0]["words"][0]
+    assert (word["start"], word["end"]) == (364, 365)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg is required")
@@ -208,7 +288,9 @@ def test_three_requested_clips_and_metadata_preserve_order(tmp_path, monkeypatch
     assert metadata["start_seconds"] == records[0]["start_seconds"]
     assert metadata["end_seconds"] == records[0]["end_seconds"]
     assert metadata["video"] == records[0]["video"]
-    filenames = {"metadata.json"}
+    filenames = {"metadata.json", "transcript.json"}
+    assert metadata["transcript"] == "transcript.json"
+    assert json.loads((output / "transcript.json").read_text(encoding="utf-8"))["cues"] == []
     for record, interval, suffix in zip(records, ranges, ("", "_2", "_3")):
         assert (record["start_seconds"], record["end_seconds"]) == (interval["start"], interval["end"])
         assert record["duration_seconds"] == pytest.approx(interval["end"] - interval["start"], abs=0.1)

@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+from caption_timing import write_captions
+
 
 WIDTH, HEIGHT = 720, 1280
 FFMPEG = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror"]
@@ -28,9 +30,9 @@ class RenderError(Exception):
     pass
 
 
-def run_media(command, stage):
+def run_media(command, stage, *, cwd=None):
     with tempfile.TemporaryFile() as errors:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors)
+        completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors, cwd=cwd)
         if completed.returncode:
             errors.seek(max(0, errors.tell() - 2048))
             detail = errors.read().decode("utf-8", errors="replace").strip()
@@ -63,10 +65,15 @@ def duration(media, video):
     raise RenderError("The video duration is unavailable.")
 
 
-def finish_render(stage, output_dir, records):
+def finish_render(stage, output_dir, records, transcript=None):
     metadata = stage / "metadata.json"
-    metadata.write_text(json.dumps({**records[0], "clips": records}, indent=2) + "\n", encoding="utf-8")
-    names = [record[field] for record in records for field in ("video", "thumbnail")]
+    manifest = {**records[0], "clips": records}
+    names = [record[field] for record in records for field in ("video", "thumbnail", "subtitle") if record.get(field)]
+    if transcript is not None:
+        manifest["transcript"] = "transcript.json"
+        (stage / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False) + "\n", encoding="utf-8")
+        names.append("transcript.json")
+    metadata.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     output_dir.mkdir(parents=True, exist_ok=True)
     # Jobs may mount /tmp and /job/output on different filesystems. Deliver metadata last.
     created = []
@@ -89,7 +96,7 @@ def finish_render(stage, output_dir, records):
         raise
 
 
-def render_interval(source, stage, start, end, *, source_offset=0.0, index=1):
+def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, captions=()):
     if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end:
         raise RenderError("Use a finite interval with 0 <= start < end (seconds).")
     if not math.isfinite(source_offset) or not 0 <= source_offset <= start:
@@ -107,13 +114,23 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1):
     suffix = "" if index == 1 else f"_{index}"
     clip = stage / f"clip{suffix}.mp4"
     thumb = stage / f"thumbnail{suffix}.jpg"
+    vf = PORTRAIT_FILTER
+    subtitle = None
+    encode_options = {}
+    if captions:
+        srt, ass = clip.with_suffix(".srt"), clip.with_suffix(".ass")
+        write_captions(captions, srt, ass)
+        # The ASS events use clip-relative time. Only a generated basename enters this filter.
+        vf += f",setpts=PTS-STARTPTS,ass=filename={ass.name}"
+        encode_options["cwd"] = stage
+        subtitle = srt.name
     run_media([
         *FFMPEG, "-filter_threads", "2", "-threads", "2", "-ss", f"{start - source_offset:.6f}", *MP4_INPUT,
         "-i", str(source), "-t", f"{length:.6f}", "-map", f"0:{original['index']}", "-map", "0:a:0?",
-        "-map_metadata", "-1", "-map_chapters", "-1", "-vf", PORTRAIT_FILTER,
+        "-map_metadata", "-1", "-map_chapters", "-1", "-vf", vf,
         "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(clip),
-    ], "CPU clip encoding")
+    ], "CPU clip encoding", **encode_options)
     result = probe(clip)
     video = video_stream(result)
     actual = duration(result, video)
@@ -134,7 +151,7 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1):
     return {
         "start_seconds": start, "end_seconds": end, "duration_seconds": actual,
         "width": WIDTH, "height": HEIGHT, "has_audio": has_audio,
-        "video": clip.name, "thumbnail": thumb.name,
+        "video": clip.name, "thumbnail": thumb.name, "subtitle": subtitle, "caption_count": len(captions),
     }
 
 

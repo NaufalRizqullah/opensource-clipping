@@ -112,7 +112,7 @@ Subtitle position is automatically adjusted based on the output aspect ratio:
 ### Whisper Settings
 
 ```bash
-# Use a smaller/faster model
+# CLI default: multilingual medium, auto device, FP16 on CUDA and INT8 on CPU
 python main.py --url "VIDEO_URL" --whisper-model medium
 
 # Force CPU (if no CUDA GPU)

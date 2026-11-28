@@ -11,12 +11,17 @@ from urllib.request import Request, urlopen
 from clip_ranges import normalize_ranges
 
 
-WORKSPACE_COMMAND = "python3 /usr/local/lib/opensource-clipping/workspace_job.py"
+# CTranslate2 uses CUDA 12 libraries from workspace.install with the host GPU driver.
+WORKSPACE_COMMAND = (
+    'LD_LIBRARY_PATH="/opt/whisper-cu12/nvidia/cublas/lib:/opt/whisper-cu12/nvidia/cudnn/lib:'
+    '/opt/whisper-cu12/nvidia/cuda_runtime/lib:/opt/whisper-cu12/nvidia/cuda_nvrtc/lib'
+    '${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" python3 /usr/local/lib/opensource-clipping/workspace_job.py'
+)
 
 
 def requested_video(params):
-    if not isinstance(params, dict) or params.keys() - {"youtube_url", "ranges"}:
-        raise ValueError("Supported parameters are youtube_url and ranges.")
+    if not isinstance(params, dict) or params.keys() - {"youtube_url", "ranges", "subtitle_language"}:
+        raise ValueError("Supported parameters are youtube_url, ranges and subtitle_language.")
     if "youtube_url" not in params:
         return None
     url = params["youtube_url"]
@@ -70,7 +75,7 @@ class Workspace:
             self.sequence += 1
             packet["id"] = self.sequence
         request = Request(self.url, json.dumps(packet).encode(), self.headers, method="POST")
-        with urlopen(request, timeout=930) as response:
+        with urlopen(request, timeout=1740) as response:
             if session := response.headers.get("Mcp-Session-Id"):
                 self.headers["Mcp-Session-Id"] = session
             if notification:
@@ -80,10 +85,10 @@ class Workspace:
             raise RuntimeError(f"Workspace RPC failed during {method}.")
         return reply["result"]
 
-    def render(self, video_id, ranges=None):
+    def render(self, video_id, ranges=None, subtitle_language=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.2.0"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.4.0"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -93,8 +98,10 @@ class Workspace:
         payload = {"video_id": video_id}
         if ranges is not None:
             payload["ranges"] = ranges
+        if subtitle_language is not None:
+            payload["subtitle_language"] = subtitle_language
         result = self.rpc("tools/call", {"name": "run_command", "arguments": {
-            "command": WORKSPACE_COMMAND, "timeout_seconds": 900,
+            "command": WORKSPACE_COMMAND, "timeout_seconds": 1710,
             "stdin": json.dumps(payload),
         }})
         text = "\n".join(part["text"] for part in result.get("content", []) if part.get("type") == "text")
@@ -109,7 +116,10 @@ def main():
     params = {} if params is None else params
     video_id = requested_video(params)
     ranges = normalize_ranges(params["ranges"]) if "ranges" in params else None
-    Workspace().render(video_id, ranges)
+    language = params.get("subtitle_language")
+    if "subtitle_language" in params and (not isinstance(language, str) or not re.fullmatch("[a-z]{2}", language)):
+        raise ValueError("subtitle_language must be a two-letter lowercase language code.")
+    Workspace().render(video_id, ranges, language)
 
 
 if __name__ == "__main__":

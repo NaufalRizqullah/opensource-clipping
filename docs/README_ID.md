@@ -27,7 +27,7 @@
 
 | Fitur | Deskripsi |
 |---|---|
-| **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (large-v3) |
+| **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (medium multibahasa) |
 | **AI Content Curator** | **Google Gemini**, **NVIDIA NIM**, atau **vLLM** milik sendiri menganalisis konteks, memilih momen, dan membuat metadata |
 | **Smart Auto-Framing** | Pelacakan wajah via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** dengan algoritma Smooth Pan, Deadzone & anti-jitter |
 | **Cinematic Teaser Hook** | Hook 3 detik dengan overlay gelap, cinematic bars, dan transisi **TV Glitch** |
@@ -315,9 +315,9 @@ python main.py --help
 | `--track-lines` | `False` | Tampilkan garis crosshair kuning dari kotak wajah ke batas window tracking |
 | `--static-crop` | `False` | Nonaktifkan pelacakan wajah dan gunakan static center crop untuk format `1:1`, `3:4`, dan `4:5` |
 | `--yolo-size` | `8m` | Parameter model YOLO ADetailer (`8n`, `8s`, `8m`, `8n_v2`, `9c`) |
-| `--whisper-model` | `large-v3` | Ukuran model Whisper ([lihat daftar model](https://github.com/SYSTRAN/faster-whisper?tab=readme-ov-file#whisper)) |
-| `--whisper-device` | `cuda` | Device Whisper (`cuda`, `cpu`, `auto`) |
-| `--whisper-compute-type` | `float16` | Tipe komputasi Whisper (`float32`, `float16`, `int8`, dll) |
+| `--whisper-model` | `medium` | Ukuran model Whisper ([lihat daftar model](https://github.com/SYSTRAN/faster-whisper?tab=readme-ov-file#whisper)) |
+| `--whisper-device` | `auto` | Device Whisper (`cuda`, `cpu`, `auto`) |
+| `--whisper-compute-type` | `float16` | Whisper memakai FP16 di CUDA dan INT8 di CPU. Anda juga bisa memilih `float32` atau `int8`. |
 | `--gemini-model` | `gemini-3-flash-preview` | Nama model Gemini |
 | `--gemini-fallback-model` | `gemini-2.5-flash` | Nama model fallback Gemini jika model utama gagal |
 | `--load-gemini-json` | `False` | Memuat file `gemini_response.json` dari folder output untuk melewati pemanggilan API Gemini AI (berguna untuk reproduksi/debug) |

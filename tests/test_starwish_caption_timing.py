@@ -1,0 +1,121 @@
+from pathlib import Path
+import struct
+import sys
+from types import SimpleNamespace
+import wave
+
+import pytest
+
+
+@pytest.fixture
+def timing(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"))
+    import caption_timing
+
+    return caption_timing
+
+
+@pytest.mark.parametrize("rate,frames", [(16000, (-32768, -16384, 0, 16384, 32767)), (16000, ()), (8000, (0,))])
+def test_whisper_consumes_normalized_pcm_without_reopening_media(timing, monkeypatch, tmp_path, rate, frames):
+    np = pytest.importorskip("numpy")
+    from caption_sources import WhisperTranscriber
+
+    wav_path = tmp_path / "asr.wav"
+    with wave.open(str(wav_path), "wb") as wav:
+        wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        wav.writeframes(struct.pack(f"<{len(frames)}h", *frames))
+
+    def transcribe(samples, **options):
+        assert isinstance(samples, np.ndarray) and samples.dtype == np.float32
+        np.testing.assert_array_equal(samples, [-1, -0.5, 0, 0.5, 32767 / 32768])
+        assert options == dict(language=None, task="transcribe", word_timestamps=True, vad_filter=True, beam_size=3)
+        return [SimpleNamespace(text=" Hello", start=0, end=0.4, words=[])], SimpleNamespace(language="en")
+
+    worker = WhisperTranscriber()
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=None))
+    if rate != 16000:
+        with pytest.raises(ValueError, match="16 kHz"):
+            worker.transcribe(wav_path)
+    elif not frames:
+        assert worker.transcribe(wav_path) == ([], None)
+    else:
+        worker.model = SimpleNamespace(transcribe=transcribe)
+        assert worker.transcribe(wav_path) == ([timing.Cue(0, 0.4, "Hello")], "en")
+
+
+@pytest.mark.parametrize("device,precision", [("cuda", "float16"), ("cpu", "int8")])
+def test_whisper_medium_auto_uses_available_device(timing, monkeypatch, tmp_path, device, precision):
+    pytest.importorskip("numpy")
+    from caption_sources import WhisperTranscriber
+
+    loads = []
+    def load_model(path, **options):
+        loads.append((path, options))
+        return SimpleNamespace(model=SimpleNamespace(device=device, compute_type=precision),
+                               transcribe=lambda *args, **kw: ([], SimpleNamespace(language="en")))
+
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(get_cuda_device_count=lambda: int(device == "cuda")))
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=load_model))
+    wav_path = tmp_path / "asr.wav"
+    with wave.open(str(wav_path), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(struct.pack("<h", 100))
+
+    worker = WhisperTranscriber()
+    assert worker.source == "none"
+    worker.transcribe(wav_path)
+    worker.transcribe(wav_path)
+    assert loads == [("/opt/whisper-medium", dict(device="auto", compute_type=precision,
+                                                 cpu_threads=2, local_files_only=True))]
+    assert worker.source == f"whisper_{device}"
+
+
+def test_absolute_word_timings_clip_and_rebase_at_minute_six(timing):
+    W, C = timing.Word, timing.Cue
+    text = "Before partial, hello after"
+    words = (W(359, 359.5, "Before"), W(359.8, 360.5, " partial"),
+             W(360.5, 360.6, ","), W(360.8, 362.5, " hello"), W(362.5, 363, " after"))
+    cue, = timing.clip_cues([C(359, 363, text, words)], 360, 362)
+    assert cue.text == "partial, hello"
+    assert (cue.start, cue.end) == (0.0, 2.0)
+    assert cue.words[0] == W(0.0, 0.5, "partial")
+    assert cue.words[-1].start == pytest.approx(0.8)
+    assert cue.words[-1].end == 2.0
+    assert timing.clip_cues([C(360, 361, "old"), C(362, 363, "later")], 361, 362) == []
+
+
+def test_actual_pause_in_word_timing_has_plain_text(timing, tmp_path):
+    W, C = timing.Word, timing.Cue
+    cues = timing.clip_cues([C(100, 103, "one two", (W(100, 101, "one"), W(102, 103, " two")))], 100, 103)
+    srt, ass = tmp_path / "sub.srt", tmp_path / "sub.ass"
+    timing.write_captions(cues, srt, ass)
+    assert srt.read_text(encoding="utf-8") == "1\n00:00:00,000 --> 00:00:03,000\none two\n\n"
+    lines = [line for line in ass.read_text(encoding="utf-8").splitlines() if line.startswith("Dialogue:")]
+    assert len(lines) == 3
+    assert "0:00:00.00,0:00:01.00" in lines[0]
+    assert r"{\1c&H00FFFF&}one{\r}" in lines[0]
+    assert "0:00:01.00,0:00:02.00" in lines[1] and lines[1].endswith(",,one two")
+    assert "0:00:02.00,0:00:03.00" in lines[2]
+    assert r"{\1c&H00FFFF&} two{\r}" in lines[2]
+
+
+def test_replayed_words_untimed_duplicates_and_spacing(timing):
+    W, C = timing.Word, timing.Cue
+    repeat = C(1, 2, "こんにちは", (W(1, 1.5, "こん"), W(1.5, 2, "にちは")))
+    cues = [repeat, repeat, C(3, 5, "hello"), C(4, 6, "hello"), C(5, 7, "hello world")]
+    assert [(cue.start, cue.end, cue.text) for cue in timing.clip_cues(cues, 0, 7)] == [
+        (1, 2, "こんにちは"), (3, 5, "hello"), (5, 7, "hello world")]
+
+
+def test_no_ass_injection_or_guessed_word_timestamps(timing, tmp_path):
+    phrase = r"Keep {\pos(2,3)} <i>text</i>\N"
+    cue, = timing.clip_cues([timing.Cue(0.5, 2, phrase)], 1, 3)
+    assert (cue.start, cue.end, cue.words) == (0, 1, ())
+    srt, ass = tmp_path / "sub.srt", tmp_path / "sub.ass"
+    timing.write_captions([cue], srt, ass)
+    line, = [line for line in ass.read_text(encoding="utf-8").splitlines() if line.startswith("Dialogue:")]
+    assert r"\pos" not in line and r"\N" not in line and r"\1c" not in line
+    assert "&lt;i&gt;text&lt;/i&gt;" in srt.read_text(encoding="utf-8")
+    timing.write_captions([], srt, ass)
+    assert not srt.read_bytes()
+    assert "Dialogue:" not in ass.read_text(encoding="utf-8")

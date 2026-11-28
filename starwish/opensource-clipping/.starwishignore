@@ -3,6 +3,8 @@
 !prompt.md
 !harness.py
 !clip_ranges.py
+!caption_sources.py
+!caption_timing.py
 !workspace_job.py
 !render.py
 !LICENSE
