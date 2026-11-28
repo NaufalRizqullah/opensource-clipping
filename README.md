@@ -14,17 +14,23 @@
       <a href="https://github.com/NaufalRizqullah/opensource-clipping/issues/new">💡 Request Feature</a>
     </sub>
   </p>
+  
+  <p align="center">
+    <a href="https://www.star-history.com/naufalrizqullah/opensource-clipping">
+    <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank" />
+    <img alt="Star History Rank" src="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank" />
+    </picture>
+    </a>
+  </p>
 </div>
 
 ---
 
 ## 🤝 Sponsors
 
-<div align="center">
-  <p>
-    <sub>Special thanks to our sponsors for supporting the continued development of OpenSource Clipping.</sub>
-  </p>
-</div>
+Special thanks to our sponsors for supporting this project.
 
   <h3>🌟 Featured Sponsor: Mozhenzhen</h3>
 
@@ -749,10 +755,13 @@ bash cleanup.sh
 
 ## ❤️ Support & Contributing
 
-Feel free for contributing, support, fork, likes, etc. Any feedback is greatly appreciated to keep this open-source project growing!
+Feel free for contributing, support, stars, fork, likes, etc. Any feedback is greatly appreciated to keep this open-source project growing!
 
-- **Saweria:** [https://saweria.co/NaufalRizqullah17](https://saweria.co/NaufalRizqullah17)
-- **Ko-fi:** [https://ko-fi.com/naufalrizqullah](https://ko-fi.com/naufalrizqullah)
+<p align="center">
+  <a href="https://saweria.co/NaufalRizqullah17"><img alt="Dukung melalui Saweria" src="https://img.shields.io/badge/Saweria-Dukung%20Saya-orange?style=flat"></a>
+  &nbsp;
+  <a href="https://ko-fi.com/naufalrizqullah"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+</p>
 
 ## 📄 License
 
