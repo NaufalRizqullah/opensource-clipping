@@ -70,6 +70,35 @@ def test_whisper_medium_auto_uses_available_device(timing, monkeypatch, tmp_path
     assert worker.source == f"whisper_{device}"
 
 
+def test_youtube_markup_split_across_fragments_keeps_word_times(timing, tmp_path):
+    from caption_sources import parse_json3
+
+    fragments = [("&gt;", 0), ("&gt; Go", 300), (" [mus", 800), ("ic]", 1100), (" now!", 2400)]
+    cue, = parse_json3({"events": [{"tStartMs": 360000, "dDurationMs": 3000,
+        "segs": [{"utf8": text, "tOffsetMs": offset} for text, offset in fragments]}]})
+    assert cue.text == "Go now!"
+    assert [(w.text.strip(), w.start, w.end) for w in cue.words] == [
+        ("Go", 360.3, 360.8), ("now!", 362.4, 363.0)]
+    srt, ass = tmp_path / "clip.srt", tmp_path / "clip.ass"
+    timing.write_captions(timing.clip_cues([cue], 360, 363), srt, ass)
+    assert srt.read_text() == "1\n00:00:00,300 --> 00:00:03,000\nGo now!\n\n"
+    assert "[mus" not in ass.read_text(encoding="utf-8")
+
+
+def test_youtube_manual_dialogue_and_annotation_only_transitions(timing):
+    from caption_sources import parse_json3
+
+    entries = [
+        (0, "&lt;i&gt;[screaming] Ah, [ __ ] Ah. Turn around.&lt;/i&gt;"),
+        (1000, "[music] ♪"),
+        (2000, ">> GET IN THE CAR.\n- I paid 2 > 1."),
+        (3000, "[ __ ]"),
+    ]
+    cues = parse_json3({"events": [{"tStartMs": ms, "dDurationMs": 2000, "segs": [{"utf8": text}]}
+                                    for ms, text in entries]})
+    assert cues == [timing.Cue(0, 1, "Ah, Ah. Turn around."), timing.Cue(2, 3, "GET IN THE CAR. I paid 2 > 1.")]
+
+
 def test_absolute_word_timings_clip_and_rebase_at_minute_six(timing):
     W, C = timing.Word, timing.Cue
     text = "Before partial, hello after"

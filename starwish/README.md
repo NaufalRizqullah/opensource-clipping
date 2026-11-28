@@ -26,6 +26,8 @@ Untuk YouTube, agen memprioritaskan video H.264 hingga 720p dan audio AAC jika t
 
 ## Subtitle, transkrip, dan sinkronisasi
 
+Sejak versi `0.4.1`, agen membersihkan caption YouTube sebelum membuat transkrip, SRT, dan subtitle pada video. Tanda pembicara seperti `>>`, label seperti `[screaming]` dan `[ __ ]`, serta simbol musik dihapus. Waktu kata mengikuti penanda asli YouTube bila tersedia.
+
 Agen mengambil caption YouTube untuk seluruh video dan mengutamakan bahasa asli, dengan pilihan track manual atau otomatis. Anda bisa menambahkan `"subtitle_language": "id"` atau `"en"` pada `params` untuk menyatakan bahasa yang diinginkan. Saat perlu transkripsi, kode ini menjadi petunjuk bahasa ucapan untuk Whisper. Bila tidak diisi, Whisper mendeteksi bahasanya.
 
 Untuk MP4 bersuara atau video YouTube tanpa caption yang bisa dipakai, Faster-Whisper `medium` multibahasa memakai `device=auto` dan `float16` saat CUDA terdeteksi. Pada mesin yang hanya menyediakan CPU, Whisper memakai `int8`. Agen memproses audio penuh bila tersedia. Jika YouTube hanya menyediakan audio bersama video, agen dapat mentranskripsi rentang yang diminta. Jika satu rentang yang bersuara tidak tercakup caption YouTube, agen mencoba Whisper untuk rentang itu. Klip tanpa teks yang terdeteksi tetap dapat diputar. [Pemilihan sumber](opensource-clipping/workspace_job.py)

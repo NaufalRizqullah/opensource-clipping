@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.4.0
+version: 0.4.1
 description: Render one to three portrait clips with source audio and timed subtitles from YouTube captions or Whisper medium on an NVIDIA T4.
 price: TODO
 max_response_time: TODO

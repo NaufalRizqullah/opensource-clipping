@@ -88,7 +88,7 @@ class Workspace:
     def render(self, video_id, ranges=None, subtitle_language=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.4.0"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.4.1"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)

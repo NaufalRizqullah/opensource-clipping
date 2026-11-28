@@ -8,6 +8,10 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [v1.17.3]
+
+- Starwish agent `0.4.1` removes YouTube speaker markers, bracketed captions such as `[music]` and `[ __ ]`, and music symbols from the transcript and rendered subtitles. Spoken words keep their source timings.
+
 ## [v1.17.2]
 
 - Starwish agent `0.4.0` requests an NVIDIA T4 and uses multilingual Whisper medium. The agent and CLI default to automatic device selection with FP16 on CUDA and INT8 on CPU. Starwish records the detected backend in caption metadata.

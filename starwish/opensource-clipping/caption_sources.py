@@ -16,15 +16,27 @@ def _number(value):
     return None
 
 
-def _clean_text(text):
-    text = re.sub(r"</?(?:i|b|u|font)(?:\s[^>]*)?>", "", text, flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", html.unescape(text).replace("\u200b", ""))
+_YOUTUBE_MARKERS = re.compile(r"\[[\w\s'’.,♪♫♬♩-]*\]|(?:^[ \t]*|>>[ \t]*)-[ \t]+|>>|[♪♫♬♩]", re.MULTILINE)
+
+
+def _clean_youtube_parts(parts):
+    # An annotation can span several JSON3 fragments. Replace it with spaces
+    # of the same length so each fragment keeps its own timing boundary.
+    joined = "".join(text for text, _ in parts)
+    cleaned = _YOUTUBE_MARKERS.sub(lambda m: " " * len(m[0]), joined)
+    offset = 0
+    result = []
+    for text, time_ms in parts:
+        stop = offset + len(text)
+        result.append((re.sub(r"\s+", " ", cleaned[offset:stop]), time_ms))
+        offset = stop
+    return result
 
 
 def _timed_words(parts, start, end):
     # A manual caption often has one JSON3 segment for its whole sentence.
     # Word highlighting needs individual offsets from the source.
-    if len(parts) < 2 or any(len(text.split()) != 1 for text, _ in parts):
+    if len(parts) < 2 or any(len(text.split()) > 1 for text, _ in parts):
         return ()
     starts = []
     for index, (_, offset) in enumerate(parts):
@@ -36,7 +48,8 @@ def _timed_words(parts, start, end):
         if timestamp >= end or (starts and timestamp <= starts[-1]):
             return ()
         starts.append(timestamp)
-    return tuple(Word(a, b, part[0]) for a, b, part in zip(starts, [*starts[1:], end], parts))
+    return tuple(Word(a, b, text) for a, b, (text, _) in zip(starts, [*starts[1:], end], parts)
+                 if text.strip())
 
 
 def parse_json3(payload):
@@ -54,12 +67,13 @@ def parse_json3(payload):
         for seg in event["segs"]:
             if not isinstance(seg, dict) or not isinstance(seg.get("utf8"), str):
                 continue
-            text = _clean_text(seg["utf8"])
+            text = html.unescape(seg["utf8"]).replace("\u200b", "")
+            text = re.sub(r"</?(?:i|b|u|font)(?:\s[^>]*)?>", "", text, flags=re.IGNORECASE)
             if text.strip():
                 parts.append((text, _number(seg.get("tOffsetMs"))))
             elif text and parts:
                 previous, offset = parts[-1]
-                parts[-1] = (previous + " ", offset)
+                parts[-1] = (previous + text, offset)
         if parts:
             # A later update at exactly the same time is the displayed version.
             events[start_ms / 1000] = (_number(event.get("dDurationMs")), parts)
@@ -73,8 +87,10 @@ def parse_json3(payload):
         end = min(start + duration_ms / 1000, next_start) if duration_ms is not None else next_start
         if not math.isfinite(end) or end <= start:
             continue
-        text = "".join(fragment for fragment, _ in parts).strip()
-        cues.append(Cue(start, end, text, _timed_words(parts, start, end)))
+        parts = _clean_youtube_parts(parts)
+        text = " ".join("".join(fragment for fragment, _ in parts).split())
+        if text:
+            cues.append(Cue(start, end, text, _timed_words(parts, start, end)))
     return cues
 
 
