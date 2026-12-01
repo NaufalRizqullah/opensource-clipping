@@ -1,5 +1,6 @@
 """Run in a Linux CPU environment with FFmpeg after the package review."""
 
+from dataclasses import asdict
 import importlib.util
 import json
 from pathlib import Path
@@ -12,6 +13,14 @@ import pytest
 
 AGENT = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
 FIXTURE = AGENT / "fixtures" / "color-bars.mp4"
+
+
+def test_workspace_sets_uv_download_timeout_before_install():
+    yaml = pytest.importorskip("yaml")
+    workspace = yaml.safe_load((AGENT / "agent.yaml").read_text(encoding="utf-8"))["workspace"]
+    commands = workspace["install"].splitlines()
+    first_uv = next(i for i, command in enumerate(commands) if command.startswith("uv "))
+    assert "export UV_HTTP_TIMEOUT=360" in commands[:first_uv]
 
 
 @pytest.fixture
@@ -106,28 +115,34 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     assert calls == [(source, 0.2, 59.6, 0, 1)]
 
 
-def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypatch, harness):
+@pytest.mark.parametrize("quality", [{}, {"source_height": 2160}, {"exact_source_height": True}])
+def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypatch, harness, quality):
     monkeypatch.setenv("STARWISH_MCP_URL", "https://example.invalid")
     monkeypatch.setenv("STARWISH_MCP_TOKEN", "test")
     workspace = harness.Workspace()
     calls = []
     result = {"content": [{"type": "text", "text": "STARWISH_CPU_CLIP_COMPLETE"}]}
     responses = {"initialize": {"protocolVersion": "2025-06-18"}, "notifications/initialized": None,
-                 "tools/list": {"tools": [{"name": "run_command"}]}, "tools/call": result}
+                 "tools/list": {"tools": [{"name": "run_command"},
+                            {"name": "youtube-source", "inputSchema": {"properties": {"action": {}, "params": {}}}}]}, "tools/call": result}
 
     def fake_rpc(method, params, **kwargs):
         calls.append((method, params))
         return responses[method]
 
     request = tmp_path / "request.json"
-    request.write_text(json.dumps({"params": {"youtube_url": "https://youtu.be/kR8bhkVAgBY", "subtitle_language": "en",
+    request.write_text(json.dumps({"params": {**quality, "youtube_url": "https://youtu.be/kR8bhkVAgBY", "subtitle_language": "en",
                                               "ranges": [{"start": "06:00", "end": "06:45"}]}}),
                        encoding="utf-8")
     monkeypatch.setenv("STARWISH_REQUEST_FILE", str(request))
     monkeypatch.setattr(workspace, "rpc", fake_rpc)
     monkeypatch.setattr(harness, "Workspace", lambda: workspace)
     harness.main()
-    assert [method for method, _ in calls] == list(responses)
+    assert [method for method, _ in calls] == [*responses, "tools/call"]
+    assert calls[-2][1] == {"name": "youtube-source", "arguments": {
+        "action": "download", "params": {"video_id": "kR8bhkVAgBY", "language": "en",
+                                         "source_height": str(quality.get("source_height", 1080)),
+                                         "height_mode": "exact" if quality.get("exact_source_height") else "up-to"}}}
     assert calls[0][1]["clientInfo"]["name"] == "opensource-clipping"
     call = calls[-1][1]
     assert call["name"] == "run_command"
@@ -169,32 +184,27 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
     import workspace_job
     from caption_timing import Cue, Word, write_captions
 
-    downloads = []
     rendered = []
     starts = (360, 1023, 2040)
     speech = [Cue(s + 1, s + 2, f"word{i}", (Word(s + 1, s + 2, f"word{i}"),))
               for i, s in enumerate(starts)]
-    read_tracks = []
     transcribed = []
     output = tmp_path / "output"
-
-    def fake_track(video_id, stage, language):
-        read_tracks.append((video_id, language))
-        if caption_source == "youtube_manual":
-            return speech, "en", "youtube_manual"
-        return [], None, "none"
+    source_dir = tmp_path / "tool-output" / "download"
+    source_dir.mkdir(parents=True)
+    media = source_dir / "kR8bhkVAgBY.mp4"
+    media.touch()
+    monkeypatch.setattr(workspace_job, "TOOL_OUTPUT", source_dir.parent)
+    if caption_source == "youtube_manual":
+        (source_dir / "captions.json").write_text(json.dumps({
+            "cues": [asdict(cue) for cue in speech], "language": "en", "source": caption_source}))
+    monkeypatch.setattr(workspace_job, "probe", lambda path: {"streams": [{"codec_type": "audio"}]})
 
     def fake_transcribe(model, path, stage, language, **kwargs):
-        assert path.is_file() and not kwargs
+        assert path == media and not kwargs
         model.source = caption_source
         transcribed.append((path.name, language))
         return speech, "en"
-
-    def fake_download(command, **kwargs):
-        downloads.append(command)
-        template = command[command.index("-o") + 1]
-        Path(template.replace("%(ext)s", "mp4")).touch()
-        return subprocess.CompletedProcess(command, 0)
 
     def fake_render(source, stage, start, end, *, source_offset, index, captions):
         assert source.is_file()
@@ -208,19 +218,12 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
         write_captions(captions, stage / (filename + ".srt"), stage / (filename + ".ass"))
         return {"video": filename + ".mp4", "thumbnail": filename + ".jpg", "subtitle": filename + ".srt"}
 
-    monkeypatch.setattr(workspace_job, "get_youtube_track", fake_track)
     monkeypatch.setattr(workspace_job, "transcribe_audio", fake_transcribe)
-    monkeypatch.setattr(workspace_job.subprocess, "run", fake_download)
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
     workspace_job.process(tmp_path / "input", output, "kR8bhkVAgBY",
                           [{"start": s, "end": s + 45} for s in starts], subtitle_language="en")
-    assert read_tracks == [("kR8bhkVAgBY", "en")]
-    assert transcribed == ([] if caption_source == "youtube_manual" else [("whole-audio.media", "en")])
-    assert rendered == [(s, s + 45, s - 5, i) for i, s in enumerate(starts, 1)]
-    sections = [cmd for cmd in downloads if "--download-sections" in cmd]
-    assert [cmd[cmd.index("--download-sections") + 1] for cmd in sections] == ["*355-410", "*1018-1073", "*2035-2090"]
-    assert all("--force-keyframes-at-cuts" in cmd for cmd in sections)
-    assert all(cmd[-1] == "https://www.youtube.com/watch?v=kR8bhkVAgBY" for cmd in downloads)
+    assert transcribed == ([] if caption_source == "youtube_manual" else [(media.name, "en")])
+    assert rendered == [(s, s + 45, 0, i) for i, s in enumerate(starts, 1)]
     metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
     transcript = json.loads((output / metadata["transcript"]).read_text(encoding="utf-8"))
     assert transcript["source"] == caption_source and transcript["coverage"] == "full_source"
@@ -230,24 +233,24 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
         assert "00:00:01,000 --> 00:00:02,000" in (output / clip["subtitle"]).read_text()
 
 
-def test_missing_audio_only_stream_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeypatch):
+def test_caption_gap_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(AGENT))
     import workspace_job
     from caption_timing import Cue, Word
 
-    monkeypatch.setattr(workspace_job, "get_youtube_track", lambda *args: ([], None, "none"))
-    monkeypatch.setattr(workspace_job.subprocess, "run", lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1))
+    source_dir = tmp_path / "tool-output" / "download"
+    source_dir.mkdir(parents=True)
+    (source_dir / "kR8bhkVAgBY.mp4").touch()
+    (source_dir / "captions.json").write_text(json.dumps({
+        "language": "en", "source": "youtube_auto", "cues": [asdict(Cue(1, 2, "Introduction"))]}))
+    monkeypatch.setattr(workspace_job, "TOOL_OUTPUT", source_dir.parent)
     monkeypatch.setattr(workspace_job, "probe", lambda path: {"streams": [{"codec_type": "audio"}]})
-
-    def fetch_section(video_id, path, start, end):
-        path.touch()
-        return 355
 
     cue = Cue(4, 5, "hello", (Word(4, 5, "hello"),))
 
     def transcribe(model, path, stage, language, *, local_start, length):
         assert path.is_file()
-        assert (local_start, length) == (5, 45)
+        assert (local_start, length) == (360, 45)
         model.source = "whisper_cuda"
         return [cue], "en"
 
@@ -256,14 +259,13 @@ def test_missing_audio_only_stream_uses_clip_whisper_and_absolute_transcript(tmp
         return {}
 
     saved = []
-    monkeypatch.setattr(workspace_job, "download_section", fetch_section)
     monkeypatch.setattr(workspace_job, "transcribe_audio", transcribe)
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
     monkeypatch.setattr(workspace_job, "finish_render", lambda stage, output, clips, transcript: saved.append((clips, transcript)))
     workspace_job.process(tmp_path / "input", tmp_path / "output", "kR8bhkVAgBY", [{"start": 360, "end": 405}])
     (clip,), transcript = saved[0]
     assert clip["caption_source"] == "whisper_cuda"
-    assert transcript["coverage"] == "requested_ranges"
+    assert transcript["coverage"] == "full_source"
     supplement, = transcript["supplements"]
     assert supplement["source"] == "whisper_cuda"
     word = supplement["cues"][0]["words"][0]

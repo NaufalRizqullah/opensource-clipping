@@ -23,7 +23,7 @@
 
 🟢 **Actively Maintained**: contributions, bug reports, and feature PRs are welcome.
 
-The experimental [Starwish clip renderer](starwish/README.md) turns one to three selected intervals into portrait clips with source audio and visible subtitles. It uses YouTube captions when available and Whisper medium on an NVIDIA T4 for speech without a usable caption track.
+The experimental Starwish agent accepts a public YouTube URL and selects one highlight from the full transcript using Qwen via vLLM on a T4. The portrait clip includes source audio and subtitles, and its metadata includes the source timestamps, title and reason for selection. You can also specify one to three intervals for a YouTube video or an attached MP4. [Starwish agent guide](starwish/README.md)
 
 ---
 

@@ -8,6 +8,31 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [Unreleased]
+
+- Starwish agent `0.5.10` feeds video through an ordinary pipe and gives FFmpeg a seekable audio file. While the audio occupies tool disk, the first MP4 parts stay in memory. Workspace setup gives uv a 360-second HTTP timeout for large downloads.
+
+- Starwish agent `0.5.9` transfers YouTube MP4s in 32 MiB parts. The workspace verifies the assembled file against the tool's SHA-256 before rendering. An exact-height request can stream-copy separate direct YouTube tracks into the parts.
+
+- Starwish agent `0.5.8` compares complete video/audio choices against the tool's available disk before downloading. The CPU check reports measured or estimated sizes and the peak staging space for each resolution.
+
+- Starwish agent `0.5.7` pins yt-dlp to `2026.11.23`. Its private downloader can inspect the selected audio and video formats on CPU using the same settings as the render job.
+
+- Starwish agent `0.5.6` uses the same checksum-verified Deno 2.9.8 release as Kaggle for its private YouTube tool. The tool reports the detected runtime and whether yt-dlp has a cookie header for the requested watch URL.
+
+- Starwish agent `0.5.5` caps YouTube sources at 1080p by default. Set `source_height` to 1440 or 2160 for higher resolutions. Source diagnostics report the configured JavaScript runtime, package versions, and sanitized yt-dlp warning categories.
+
+- Starwish agent `0.5.4` chooses the highest available YouTube resolution with audio, including non-MP4 sources and separate tracks. The private tool logs sanitized format summaries and delivers an MP4 to the workspace.
+
+- Starwish agent `0.5.3` reports the FFmpeg process exit code and recognized error messages for failed YouTube post-processing. The private tool also reports media sizes and free temporary disk space. It discards raw stderr, URLs and cookie headers.
+
+- Starwish agent `0.5.2` uses the private tool VM's system and runtime CA bundles for YouTube downloads and caption requests, with certificate and hostname verification enabled.
+
+- Starwish agent `0.5.1` requires a Netscape-format creator credential for its private YouTube downloader. The T4 receives the public video and cleaned captions. Both automatic and manual YouTube requests use this source.
+
+- Starwish agent `0.5.0` selects one 20–60 second highlight when a YouTube URL is supplied without ranges. Qwen3-4B-AWQ reads the full caption or Whisper transcript in overlapping windows on the job's T4. The clip metadata includes the title, selection reason, source timestamps, score and number of windows evaluated.
+- To reproduce the earlier URL-only result, send the explicit range `0.2` to `59.6` seconds. MP4 attachments still use that range by default.
+
 ## [v1.17.3]
 
 - Starwish agent `0.4.1` removes YouTube speaker markers, bracketed captions such as `[music]` and `[ __ ]`, and music symbols from the transcript and rendered subtitles. Spoken words keep their source timings.

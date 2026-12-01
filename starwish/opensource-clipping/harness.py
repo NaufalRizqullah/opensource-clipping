@@ -13,15 +13,22 @@ from clip_ranges import normalize_ranges
 
 # CTranslate2 uses CUDA 12 libraries from workspace.install with the host GPU driver.
 WORKSPACE_COMMAND = (
-    'LD_LIBRARY_PATH="/opt/whisper-cu12/nvidia/cublas/lib:/opt/whisper-cu12/nvidia/cudnn/lib:'
-    '/opt/whisper-cu12/nvidia/cuda_runtime/lib:/opt/whisper-cu12/nvidia/cuda_nvrtc/lib'
+    'LD_LIBRARY_PATH="/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cublas/lib:'
+    '/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cudnn/lib:'
+    '/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:'
+    '/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cuda_nvrtc/lib'
     '${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" python3 /usr/local/lib/opensource-clipping/workspace_job.py'
 )
 
 
 def requested_video(params):
-    if not isinstance(params, dict) or params.keys() - {"youtube_url", "ranges", "subtitle_language"}:
-        raise ValueError("Supported parameters are youtube_url, ranges and subtitle_language.")
+    if not isinstance(params, dict) or params.keys() - {"youtube_url", "ranges", "subtitle_language", "source_height", "exact_source_height"}:
+        raise ValueError("Supported parameters are youtube_url, ranges, subtitle_language and source_height.")
+    if "exact_source_height" in params and (type(params["exact_source_height"]) is not bool or "youtube_url" not in params):
+        raise ValueError("exact_source_height requires a YouTube URL and a boolean.")
+    if "source_height" in params:
+        if "youtube_url" not in params or type(params["source_height"]) is not int or params["source_height"] not in (1080, 1440, 2160):
+            raise ValueError("source_height requires a YouTube URL and a limit of 1080, 1440 or 2160.")
     if "youtube_url" not in params:
         return None
     url = params["youtube_url"]
@@ -85,10 +92,10 @@ class Workspace:
             raise RuntimeError(f"Workspace RPC failed during {method}.")
         return reply["result"]
 
-    def render(self, video_id, ranges=None, subtitle_language=None):
+    def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.4.1"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.5.10"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -96,6 +103,16 @@ class Workspace:
         if not any(tool["name"] == "run_command" for tool in available["tools"]):
             raise RuntimeError("The workspace does not offer run_command.")
         payload = {"video_id": video_id}
+        if video_id is not None:
+            tool = next((entry for entry in available["tools"] if entry["name"] == "youtube-source"), None)
+            if tool is None:
+                raise RuntimeError("The private YouTube download tool is unavailable.")
+            arguments = {"action": "download", "params": {
+                "video_id": video_id, "language": subtitle_language or "auto", "source_height": str(source_height),
+                "height_mode": "exact" if exact_source_height else "up-to"}}
+            download = self.rpc("tools/call", {"name": tool["name"], "arguments": arguments})
+            if download.get("isError"):
+                raise RuntimeError("The private YouTube download failed. Check the tool's status in the job log.")
         if ranges is not None:
             payload["ranges"] = ranges
         if subtitle_language is not None:
@@ -119,7 +136,8 @@ def main():
     language = params.get("subtitle_language")
     if "subtitle_language" in params and (not isinstance(language, str) or not re.fullmatch("[a-z]{2}", language)):
         raise ValueError("subtitle_language must be a two-letter lowercase language code.")
-    Workspace().render(video_id, ranges, language)
+    Workspace().render(video_id, ranges, language, params.get("source_height", 1080),
+                       params.get("exact_source_height", False))
 
 
 if __name__ == "__main__":

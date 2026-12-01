@@ -4,38 +4,54 @@ import json
 import math
 from dataclasses import asdict, replace
 from pathlib import Path
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
+from media_parts import join_parts
 from clip_ranges import normalize_ranges
-from caption_sources import WhisperTranscriber, get_youtube_track
-from caption_timing import clip_cues
-from render import FFMPEG, MP4_INPUT, RenderError, finish_render, probe, render_interval, run_media
+from caption_sources import WhisperTranscriber
+from caption_timing import Cue, Word, clip_cues
+from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, probe, render_interval, run_media, video_stream
 
 
-def download_section(video_id, source_path, start, end):
-    # Decode from the exact padded boundary; stream-copy can start at an earlier keyframe.
-    section_start = max(0, math.floor(start) - 5)
-    section_end = math.ceil(end) + 5
-    args = [
-        sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist", "--no-cache-dir", "--no-progress",
-        "--js-runtimes", "node", "--match-filters", "!is_live", "--download-sections",
-        f"*{section_start}-{section_end}",
-    ]
-    if section_start:
-        args.append("--force-keyframes-at-cuts")
-    args.extend([
-        "-f", "bv[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv[height<=720][ext=mp4]+ba/bv[height<=720][ext=mp4]",
-        "-S", "vcodec:h264,acodec:aac",
-        "--merge-output-format", "mp4", "-o", str(source_path.with_suffix(".%(ext)s")),
-        "--", "https://www.youtube.com/watch?v=" + video_id,
-    ])
-    result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if result.returncode or not source_path.is_file():
-        raise RenderError("Public YouTube section unavailable. Submit an authorized MP4 attachment instead.")
-    return section_start
+TOOL_OUTPUT = Path("/job/tool-output")
+
+
+def tool_media(video_id, stage):
+    candidates = list(TOOL_OUTPUT.glob(f"*/{video_id}.mp4"))
+    candidates.extend(TOOL_OUTPUT.glob(f"*/{video_id}.parts.json"))
+    if len(candidates) != 1:
+        raise RenderError("The private YouTube download did not deliver the requested MP4.")
+    source, = candidates
+    if not source.is_file() or source.is_symlink() or source.parent.is_symlink():
+        raise RenderError("Invalid private downloader output.")
+    if source.suffix == ".json":
+        assembled = stage / (video_id + ".mp4")
+        join_parts(source, video_id, assembled)
+        captions = source.with_name("captions.json")
+        if captions.is_file() and not captions.is_symlink():
+            shutil.copyfile(captions, stage / "captions.json")
+        return assembled
+    return source
+
+
+def choose_highlight(cues, stage):
+    if not cues:
+        raise RenderError("Automatic selection needs speech or captions across the full video.")
+    transcript = "\n".join(f"[{cue.start:.3f} - {cue.end:.3f}] {' '.join(cue.text.split())}" for cue in cues)
+    output = stage / "selection.json"
+    command = ["/opt/osc-qwen/bin/python", str(Path(__file__).with_name("qwen_worker.py")), str(output)]
+    env = os.environ | {"VLLM_USE_V1": "0", "VLLM_ATTENTION_BACKEND": "XFORMERS", "HF_HUB_OFFLINE": "1",
+                        "VLLM_NO_USAGE_STATS": "1", "XDG_CACHE_HOME": str(stage / "cache"),
+                        "PYTHONIOENCODING": "utf-8"}
+    result = subprocess.run(command, input=transcript, text=True, encoding="utf-8", env=env)
+    if result.returncode or not output.is_file():
+        raise RenderError("Qwen could not select a highlight. See the workspace log.")
+    return json.loads(output.read_text(encoding="utf-8"))
 
 
 def transcribe_audio(model, media_path, stage, language, *, local_start=0, length=None):
@@ -53,27 +69,19 @@ def transcribe_audio(model, media_path, stage, language, *, local_start=0, lengt
         wav.unlink(missing_ok=True)
 
 
-def prepare_transcript(video_id, attached, stage, model, language):
+def prepare_transcript(video_id, source, stage, model, language):
     if video_id is not None:
-        cues, detected, origin = get_youtube_track(video_id, stage, language)
-        if cues:
-            return cues, detected, origin, "full_source"
-        # Transcribe the complete audio-only stream once so later highlights can reuse it.
-        # If only combined video/audio is offered, use the already requested sections.
-        audio = stage / "whole-audio.media"
-        fetch = subprocess.run([
-            sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist", "--no-cache-dir",
-            "--js-runtimes", "node", "--match-filters", "!is_live", "-f", "ba[ext=m4a]/ba",
-            "-o", str(audio), "--", "https://www.youtube.com/watch?v=" + video_id,
-        ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if fetch.returncode or not audio.is_file():
-            return [], language, "none", "requested_ranges"
-    else:
-        audio = attached
-        if not any(s.get("codec_type") == "audio" for s in probe(audio).get("streams", [])):
-            return [], None, "none", "full_source"
-    cues, detected = transcribe_audio(model, audio, stage, language)
-    return cues, detected, model.source, "full_source"
+        track_path = source.with_name("captions.json")
+        if track_path.is_file() and not track_path.is_symlink():
+            track = json.loads(track_path.read_text(encoding="utf-8"))
+            cues = [Cue(c["start"], c["end"], c["text"], tuple(Word(**w) for w in c["words"]))
+                    for c in track["cues"]]
+            if cues:
+                return cues, track["language"], track["source"]
+    if not any(s.get("codec_type") == "audio" for s in probe(source).get("streams", [])):
+        return [], None, "none"
+    cues, detected = transcribe_audio(model, source, stage, language)
+    return cues, detected, model.source
 
 
 def to_source_clock(cue, offset):
@@ -82,7 +90,8 @@ def to_source_clock(cue, offset):
 
 
 def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None):
-    intervals = normalize_ranges([{"start": 0.2, "end": 59.6}] if ranges is None else ranges)
+    automatic = video_id is not None and ranges is None
+    intervals = normalize_ranges(ranges) if ranges is not None else [{"start": 0.2, "end": 59.6}]
     files = [p for p in input_dir.rglob("*") if p.is_file() or p.is_symlink()]
     if video_id is None:
         if (len(files) != 1 or files[0].is_symlink() or files[0].suffix.lower() != ".mp4"
@@ -90,38 +99,48 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             raise RenderError("Attach one MP4 or provide the youtube_url parameter.")
     elif files or not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
         raise RenderError("Choose exactly one source: an MP4 or a supported public YouTube video.")
-    with tempfile.TemporaryDirectory(prefix="cpu-video-job-") as temp:
+    with tempfile.TemporaryDirectory(prefix="cpu-video-job-", dir=output_dir.parent if video_id else None) as temp:
         stage = Path(temp)
-        source = files[0] if files else stage / "source.mp4"
+        source = files[0] if files else tool_media(video_id, stage)
         model = WhisperTranscriber()
-        cues, language, origin, scope = prepare_transcript(video_id, source, stage, model, subtitle_language)
-        transcript = {"timebase": "absolute_source_seconds", "coverage": scope, "source": origin,
+        cues, language, origin = prepare_transcript(video_id, source, stage, model, subtitle_language)
+        selection = None
+        if automatic:
+            # Release Whisper's GPU weights before starting the isolated vLLM process.
+            model.model = None
+            # A final subtitle can extend past the last video frame. Keep the
+            # candidates within the playable duration at our timestamp precision.
+            media = probe(source)
+            limit = math.floor(duration(media, video_stream(media)) * 1000) / 1000
+            selection_cues = [replace(c, end=min(c.end, limit)) for c in cues if c.start < limit]
+            selection = choose_highlight(selection_cues, stage)
+            intervals = normalize_ranges([{"start": selection["start"], "end": selection["end"]}])
+        transcript = {"timebase": "absolute_source_seconds", "coverage": "full_source", "source": origin,
                       "language": language, "cues": [asdict(c) for c in cues], "supplements": []}
         records = []
         for index, interval in enumerate(intervals, start=1):
             start, end = interval["start"], interval["end"]
-            source_offset = 0
-            if video_id is not None:
-                source_offset = download_section(video_id, source, start, end)
             local = clip_cues(cues, start, end)
             clip_origin, clip_language = origin, language
-            if not local and (scope == "requested_ranges" or origin.startswith("youtube_")):
+            if not local and origin.startswith("youtube_"):
                 has_audio = any(s.get("codec_type") == "audio" for s in probe(source).get("streams", []))
                 if has_audio:
                     extra, clip_language = transcribe_audio(model, source, stage, subtitle_language or language,
-                                                           local_start=start - source_offset, length=end - start)
+                                                           local_start=start, length=end - start)
                     absolute = [to_source_clock(c, start) for c in extra]
                     local = clip_cues(absolute, start, end)
                     clip_origin = model.source
                     transcript["supplements"].append({"source": clip_origin, "language": clip_language,
                         "start_seconds": start, "end_seconds": end, "cues": [asdict(c) for c in absolute]})
-            record = render_interval(source, stage, start, end, source_offset=source_offset, index=index,
+            record = render_interval(source, stage, start, end, source_offset=0, index=index,
                                      captions=local)
             record.update(caption_source=clip_origin, caption_language=clip_language,
                           caption_timebase="clip_seconds", word_timed_cues=sum(bool(c.words) for c in local))
+            if selection is not None:
+                record.update(selection_mode="automatic", model="Qwen/Qwen3-4B-AWQ", provider="vllm",
+                              title=selection["title"], reason=selection["reason"], viral_score=selection["viral_score"],
+                              windows_evaluated=selection["windows_evaluated"])
             records.append(record)
-            if video_id is not None:
-                source.unlink()
         finish_render(stage, output_dir, records, transcript)
 
 

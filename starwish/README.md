@@ -1,6 +1,6 @@
 # Render klip di Starwish
 
-Agen [opensource-clipping](opensource-clipping/agent.yaml) merender **1–3 rentang waktu pilihan pengguna** dari satu video. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280 dan mempertahankan suara sumber jika tersedia. Sejak versi `0.3.0`, subtitle tampil langsung pada gambar saat ada teks untuk rentang tersebut.
+Agen `opensource-clipping` versi `0.5.10` menerima satu URL YouTube untuk memilih satu highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
 
 ## Apa yang dikirim dan diterima pelanggan?
 
@@ -8,8 +8,36 @@ Pilih satu sumber yang Anda berhak proses. Waktu mulai dan akhir setiap klip dih
 
 | Sumber | Cara mengirim |
 | --- | --- |
-| MP4 | Lampirkan satu file MP4. Parameter boleh kosong. Ini jalur utama untuk pengujian. |
+| MP4 | Lampirkan satu file MP4. Jika parameter kosong, rentangnya 0,2–59,6 detik. |
 | YouTube publik | Kirim `{"youtube_url": "https://www.youtube.com/watch?v=kR8bhkVAgBY"}` melalui kolom `params`. Akses bergantung pada YouTube. Jika YouTube meminta login dari IP pusat data, gunakan lampiran MP4. |
+
+Agen memilih resolusi sumber tertinggi dengan audio sampai 1080p secara default. Sebelum mengunduh, tool membandingkan ukuran sumber dan kebutuhan ruang sementara dengan sisa disk. Jika 720p melebihi kapasitas dan 480p muat, agen mengambil 480p. Log CPU mencatat ukuran dalam byte, dasar pengukuran, dan format yang dipilih. Untuk 2K gunakan `"source_height": 1440` dan untuk 4K gunakan `"source_height": 2160` bersama `youtube_url`. Batas dihitung pada sisi pendek gambar. Klip keluaran berukuran 720 × 1280. Audio boleh tersedia terpisah. Pada resolusi sama, agen mengutamakan MP4. Sumber dalam kontainer lain dikonversi menjadi MP4 untuk render. Log tool mencatat resolusi, kontainer, dan codec yang ditawarkan dan dipilih, status runtime JavaScript, versi yt-dlp dan EJS, serta kategori warning yang disaring.
+
+### Cookie untuk sumber YouTube
+
+Tool privat menggunakan yt-dlp 2026.11.23 dan Deno 2.9.8 yang diverifikasi dengan SHA-256 seperti di Kaggle. Log mencatat apakah yt-dlp memiliki header cookie untuk URL video. Isi cookie tetap berada di tool privat.
+
+Tool memverifikasi sertifikat TLS dan nama host saat mengambil video dan subtitle. Versi `0.5.2` memakai CA sistem dan bundle CA yang diberikan oleh lingkungan tool Starwish. Jika verifikasi gagal, log menampilkan kode verifikasi OpenSSL bila tersedia.
+
+Jika FFmpeg gagal saat menyiapkan sumber, lihat hasil tool `youtube-source` di log job. Mulai versi `0.5.3`, log menampilkan kode keluar proses bila tersedia, pesan standar FFmpeg yang dikenali, ukuran berkas media sementara, dan sisa ruang disk saat gagal. Penyaring membuang teks bebas yang dapat memuat cookie atau URL bertanda tangan.
+
+Pemilik agen menyediakan satu kredensial file Starwish bernama `OSC_YOUTUBE_COOKIES` berupa ekspor Netscape. Tool privat `youtube-source` memakai sesi itu untuk mengunduh video publik dan mengambil subtitle. Tool memfilter cookie berdasarkan domain YouTube dan masa berlaku. T4 menerima MP4 serta teks dan waktu subtitle. Permintaan pengguna cukup memuat URL. Cookie berlaku pada akun pembuat agen dan dapat digunakan oleh job yang memakai tool tersebut. Starwish memeriksa ketersediaan kredensial saat menyiapkan agen, termasuk bila pengujian tertentu memakai lampiran MP4.
+
+Simpan ekspor di luar folder agen. Daftarkan melalui `starwish credentials file OSC_YOUTUBE_COOKIES /path/to/youtube_cookies.txt --agent ./starwish/opensource-clipping --yes`. Jika CLI masih melihat manifest versi lama, jalankan `dev` untuk mendaftarkan manifest terbaru, lalu daftarkan kredensial setelah CLI meminta file. Untuk satu percobaan, hapus salinan vault sesudah job selesai dengan `starwish credentials remove OSC_YOUTUBE_COOKIES`. YouTube tetap dapat menolak sesi yang kedaluwarsa atau akses dari pusat data. [Kredensial file Starwish](https://starwish.ing/docs/secrets-and-tool-logins.md)
+
+### Memilih satu highlight secara otomatis
+
+Kirim satu URL di `params`.
+
+```json
+{"youtube_url": "https://www.youtube.com/watch?v=kR8bhkVAgBY"}
+```
+
+Agen mengunduh video penuh satu kali. Ia menggunakan caption YouTube bila tersedia dan menjalankan Whisper medium pada audio penuh bila perlu. Qwen3-4B-AWQ melalui vLLM membaca seluruh transkrip di T4 Starwish dengan batas 16.384 token per permintaan. Transkrip panjang dibagi pada batas subtitle dengan sebagian teks yang sama di dua bagian berurutan. Qwen menominasikan satu rentang berdurasi 20–60 detik per bagian. Agen mengambil kandidat dengan skor tertinggi, lalu meminta Qwen menulis judul dan alasan dalam bahasa ucapan. Bila tidak ada ucapan atau durasi sumber terlalu pendek untuk menghasilkan kandidat, job melaporkan kegagalan. [Kode seleksi](opensource-clipping/highlight.py)
+
+Untuk meninjau hasil, putar `clip.mp4` dengan audio sumber dan buka `clip.srt` untuk melihat waktu subtitle relatif terhadap klip. Pada `metadata.json`, entri `clips[0]` memuat `start_seconds`, `end_seconds`, `title`, `reason`, `viral_score` dan `windows_evaluated`. Waktu mulai dan akhir mengacu pada video sumber. Skor adalah penilaian model. `transcript.json` memuat teks yang digunakan dengan `coverage: "full_source"`.
+
+### Merender rentang pilihan sendiri
 
 Contoh `params` berikut mengambil 45 detik di menit keenam dari video YouTube.
 
@@ -20,7 +48,7 @@ Contoh `params` berikut mengambil 45 detik di menit keenam dari video YouTube.
 }
 ```
 
-Isi `ranges` dengan satu sampai tiga pasangan `start` dan `end`. Keduanya menerima angka dalam detik (misalnya `360` dan `405`) atau teks dalam format `MM:SS` dan `HH:MM:SS`, dengan pecahan detik opsional seperti `"06:00.5"`. Nilai awal minimal nol dan nilai akhir harus lebih besar. Jika `ranges` dihilangkan, agen memakai rentang contoh 0,2–59,6 detik.
+Isi `ranges` dengan satu sampai tiga pasangan `start` dan `end`. Keduanya menerima angka dalam detik (misalnya `360` dan `405`) atau teks dalam format `MM:SS` dan `HH:MM:SS`, dengan pecahan detik opsional seperti `"06:00.5"`. Nilai awal minimal nol dan nilai akhir harus lebih besar. Untuk mengulang hasil URL dari versi lama, kirim `"ranges": [{"start": 0.2, "end": 59.6}]`.
 
 Untuk YouTube, agen memprioritaskan video H.264 hingga 720p dan audio AAC jika tersedia. Klip pertama mendapat nama `clip.mp4` dan `thumbnail.jpg` (frame pertama). Klip berikutnya memakai `clip_2.mp4`, `thumbnail_2.jpg`, lalu `clip_3.mp4`, `thumbnail_3.jpg`, sesuai urutan permintaan. `metadata.json` memuat daftar `clips` berisi nama file, waktu absolut di sumber, durasi hasil, dimensi, dan keberadaan audio per klip. Field tingkat atas tetap berisi data klip pertama agar permintaan lama dapat dibaca dengan cara yang sama. [Manifest agen](opensource-clipping/agent.yaml)
 
@@ -30,26 +58,28 @@ Sejak versi `0.4.1`, agen membersihkan caption YouTube sebelum membuat transkrip
 
 Agen mengambil caption YouTube untuk seluruh video dan mengutamakan bahasa asli, dengan pilihan track manual atau otomatis. Anda bisa menambahkan `"subtitle_language": "id"` atau `"en"` pada `params` untuk menyatakan bahasa yang diinginkan. Saat perlu transkripsi, kode ini menjadi petunjuk bahasa ucapan untuk Whisper. Bila tidak diisi, Whisper mendeteksi bahasanya.
 
-Untuk MP4 bersuara atau video YouTube tanpa caption yang bisa dipakai, Faster-Whisper `medium` multibahasa memakai `device=auto` dan `float16` saat CUDA terdeteksi. Pada mesin yang hanya menyediakan CPU, Whisper memakai `int8`. Agen memproses audio penuh bila tersedia. Jika YouTube hanya menyediakan audio bersama video, agen dapat mentranskripsi rentang yang diminta. Jika satu rentang yang bersuara tidak tercakup caption YouTube, agen mencoba Whisper untuk rentang itu. Klip tanpa teks yang terdeteksi tetap dapat diputar. [Pemilihan sumber](opensource-clipping/workspace_job.py)
+Untuk MP4 bersuara atau video YouTube tanpa caption yang bisa dipakai, Faster-Whisper `medium` multibahasa memakai `device=auto` dan `float16` saat CUDA terdeteksi. Pada mesin yang hanya menyediakan CPU, Whisper memakai `int8`. Agen mentranskripsi audio penuh bila tidak tersedia track subtitle. Jika satu rentang yang bersuara tidak tercakup caption YouTube, agen mencoba Whisper untuk rentang itu. Klip tanpa teks yang terdeteksi tetap dapat diputar. [Pemilihan sumber](opensource-clipping/workspace_job.py)
 
 | Hasil | Cara membacanya |
 | --- | --- |
 | MP4 dan SRT | Subtitle ditanam pada gambar agar langsung terlihat saat MP4 diputar. Klip dengan subtitle juga mendapat `clip.srt`, `clip_2.srt` atau `clip_3.srt`. Waktu SRT dihitung dari awal **klip**. Kata dengan penanda waktu dapat disorot sebagai karaoke. |
-| `transcript.json` | Waktu dalam detik dihitung dari awal **video sumber**. `source` dan `language` menjelaskan asal teks. `coverage` bernilai `full_source` atau `requested_ranges`. `supplements` berisi hasil tambahan untuk rentang tertentu. |
+| `transcript.json` | Waktu dalam detik dihitung dari awal **video sumber**. `source` dan `language` menjelaskan asal teks. `coverage` bernilai `full_source` untuk job versi ini. `supplements` berisi hasil tambahan untuk rentang tertentu. |
 | `metadata.json` | Untuk setiap klip, periksa `caption_source` (`youtube_manual`, `youtube_auto`, `whisper_cuda`, `whisper_cpu` atau `none`), `caption_language`, nama SRT pada `subtitle`, dan jumlah cue pada `caption_count`. |
 
 Untuk memeriksa sinkronisasi, putar MP4 dan cocokkan awal kata yang terdengar dengan teks di awal, tengah, dan akhir klip. Misalnya, kalimat yang mulai pada 06:03 di video sumber seharusnya tampil sekitar 00:03 pada klip 06:00–06:45. Isi SRT bisa diperiksa terpisah dari MP4.
+
+Untuk meminta tepat 1080p, gunakan `"source_height": 1080, "exact_source_height": true`. Tool mengirim MP4 dalam bagian berurutan hingga 32 MiB. Workspace menggabungkan bagian itu dan mencocokkan ukuran serta SHA-256 sebelum membaca transkrip. Jika resolusi yang diminta tidak muat, permintaan berhenti. Tanpa opsi tersebut, agen tetap memilih resolusi tertinggi yang muat di bawah atau sama dengan batas.
 
 ## Bagaimana Starwish menjalankannya?
 
 1. Pelanggan mengirim permintaan dan sumber video. Starwish menyiapkan dua mesin virtual untuk job tersebut. [Kontrak job](https://starwish.ing/docs/job-contract.md)
 2. Di mesin pengendali, [harness Python](opensource-clipping/harness.py) membaca parameter permintaan. Starwish memberikan token internal untuk job itu agar harness dapat memanggil `run_command` di mesin kerja. Pelanggan dan pemilik agen tidak perlu memasukkan API key model.
-3. Manifest meminta NVIDIA T4 dengan VRAM 16 GB. Mesin kerja GPU memiliki 2 CPU dan RAM 8 GB. [Program mesin kerja](opensource-clipping/workspace_job.py) membaca MP4 dari `/job/input/` atau meminta bagian video YouTube yang mencakup rentang pilihan. [Renderer](opensource-clipping/render.py) menjalankan FFmpeg pada CPU, memeriksa durasi dan format dengan ffprobe, lalu memastikan klip dapat didekode sebelum menyerahkan hasil. [Spesifikasi GPU](https://starwish.ing/docs/gpu)
+3. Manifest meminta NVIDIA T4 dengan VRAM 16 GB. Mesin kerja membaca MP4 dari `/job/input/` atau membaca video penuh hasil unduhan tool privat dari `/job/tool-output/`. Whisper dan Qwen memakai GPU secara bergantian. FFmpeg merender pada CPU dan memeriksa durasi, format serta kemampuan dekode hasil. [Program mesin kerja](opensource-clipping/workspace_job.py) · [Spesifikasi GPU](https://starwish.ing/docs/gpu)
 4. Starwish memeriksa hasil di `/job/output/` untuk menentukan penyelesaian job. Setelah agen terbit, pelanggan dapat memesannya dengan harga dalam *stars* dan batas waktu yang tercantum pada listing. [Kontrak hasil](https://starwish.ing/docs/job-contract.md)
 
 ## Dependensi, akses, dan isi paket
 
-Pengendali memakai pustaka standar Python. Saat Starwish membangun mesin kerja, resep di manifest memasang FFmpeg, ffprobe, font subtitle, yt-dlp dan Faster-Whisper. Build memasang pustaka CUDA 12 untuk CTranslate2 pada Python sistem, lalu mengambil model publik `medium` pada revisi tetap dan memverifikasi SHA-256. Build berlangsung tanpa GPU. Job memuat model dari disk saat transkripsi diperlukan. Opsi YouTube memerlukan akses jaringan. Jalur lampiran memproses media yang sudah ada di mesin kerja.
+Pengendali memakai pustaka standar Python. Saat Starwish membangun mesin kerja, manifest memasang FFmpeg, ffprobe, font subtitle dan Faster-Whisper. Build tool privat memasang yt-dlp dan FFmpeg untuk sumber YouTube. Build menyiapkan lingkungan Python terpisah untuk vLLM dan mengambil model publik Whisper medium dan Qwen dari revisi tetap, lalu memverifikasi bobot dengan SHA-256. Build juga mengambil modul shortlist proyek dari revisi GitHub yang dipatok. Saat job berjalan, model dimuat dari disk dan transkrip dianalisis di mesin kerja. Akses jaringan saat job diperlukan untuk mengambil sumber YouTube. [Resep build](opensource-clipping/agent.yaml)
 
 Folder yang diajukan untuk unggah hanya `starwish/opensource-clipping/`. [Daftar file paket](opensource-clipping/.starwishignore) mencakup manifest, instruksi, program Python termasuk pembaca rentang waktu, video uji sintetis, dan [salinan lisensi MIT proyek](opensource-clipping/LICENSE). Starwish menyediakan GPU untuk seluruh job. Agen dapat memproses lampiran tanpa API key, cookies, atau Kaggle.
 
@@ -68,7 +98,7 @@ Folder yang diajukan untuk unggah hanya `starwish/opensource-clipping/`. [Daftar
    starwish dev ./starwish/opensource-clipping "Render the default portrait clip" --file ./starwish/opensource-clipping/fixtures/color-bars.mp4 --json
    ```
 
-   Untuk contoh YouTube di atas, simpan JSON parameter sebagai `params.json` di luar folder paket lalu jalankan satu job dengan `starwish dev ./starwish/opensource-clipping "Render 06:00–06:45" --params @params.json --json`.
+   Untuk menguji seleksi otomatis, simpan contoh JSON yang hanya berisi `youtube_url` sebagai `params.json` di luar folder paket. Jalankan `starwish dev ./starwish/opensource-clipping "Select one highlight" --params @params.json --json`. Periksa `selection_mode=automatic`, judul, alasan, durasi 20–60 detik dan jumlah bagian yang dinilai di metadata. Cocokkan adegan awal dan akhir dengan waktu video sumber. Untuk uji manual, isi juga `ranges` dan gunakan perintah yang sama.
 
    Starwish menunggu T4 hingga 5 menit. Jika T4 tidak tersedia, job berakhir sebelum agen berjalan. Kuota GPU pengembang adalah 50 menit per bulan dengan batas 10 menit GPU per job. [Panduan GPU](https://starwish.ing/docs/gpu)
 

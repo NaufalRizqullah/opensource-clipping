@@ -2,11 +2,15 @@
 !agent.yaml
 !prompt.md
 !harness.py
+!youtube_download.py
 !clip_ranges.py
 !caption_sources.py
 !caption_timing.py
 !workspace_job.py
+!highlight.py
+!qwen_worker.py
 !render.py
+!media_parts.py
 !LICENSE
 !fixtures/
 fixtures/*

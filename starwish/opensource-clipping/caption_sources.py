@@ -115,37 +115,22 @@ def _tracks(info, preferred_language):
     return sorted(candidates, key=lambda item: item[:2])
 
 
-def get_youtube_track(video_id, stage, preferred_language=None):
-    """Get one usable full-video track. Empty/unavailable tracks allow ASR fallback."""
-    from yt_dlp import YoutubeDL
+def read_youtube_track(ydl, info, preferred_language=None):
+    """Read the best usable caption track in the same authenticated download session."""
     from yt_dlp.networking.exceptions import RequestError
-    from yt_dlp.utils import DownloadError, ExtractorError
 
-    if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-        raise ValueError("Invalid YouTube video ID.")
-    options = {
-        "quiet": True, "no_warnings": True, "noplaylist": True, "cachedir": False,
-        "skip_download": True, "ignore_no_formats_error": True, "socket_timeout": 15,
-        "extractor_retries": 1, "paths": {"temp": str(stage)},
-        "js_runtimes": {"node": {}}, "extractor_args": {"youtube": {"skip": ["translated_subs"]}},
-    }
     seen = set()
-    try:
-        with YoutubeDL(options) as ydl:
-            info = ydl.extract_info("https://www.youtube.com/watch?v=" + video_id, download=False)
-            for _, _, language, source, url in _tracks(info or {}, preferred_language):
-                if url in seen:
-                    continue
-                seen.add(url)
-                try:
-                    with ydl.urlopen(url) as response:
-                        cues = parse_json3(json.load(response))
-                except (ValueError, OSError, RequestError):
-                    continue
-                if cues:
-                    return cues, language, source
-    except (DownloadError, ExtractorError, OSError, RequestError):
-        pass
+    for _, _, language, source, url in _tracks(info, preferred_language):
+        if url in seen:
+            continue
+        seen.add(url)
+        try:
+            with ydl.urlopen(url) as response:
+                cues = parse_json3(json.load(response))
+        except (ValueError, OSError, RequestError):
+            continue
+        if cues:
+            return cues, language, source
     return [], None, "none"
 
 
