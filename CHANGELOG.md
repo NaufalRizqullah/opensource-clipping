@@ -10,6 +10,8 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 
 ## [Unreleased]
 
+- Starwish agent `0.6.0` accepts `clips` from 1 to 3 for automatic YouTube selection, defaulting to one. The ranked clips have separate media and subtitles. Metadata reports the requested and returned counts and explains a shortfall.
+
 - Starwish agent `0.5.10` feeds video through an ordinary pipe and gives FFmpeg a seekable audio file. While the audio occupies tool disk, the first MP4 parts stay in memory. Workspace setup gives uv a 360-second HTTP timeout for large downloads.
 
 - Starwish agent `0.5.9` transfers YouTube MP4s in 32 MiB parts. The workspace verifies the assembled file against the tool's SHA-256 before rendering. An exact-height request can stream-copy separate direct YouTube tracks into the parts.

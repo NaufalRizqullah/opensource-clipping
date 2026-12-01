@@ -115,7 +115,8 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     assert calls == [(source, 0.2, 59.6, 0, 1)]
 
 
-@pytest.mark.parametrize("quality", [{}, {"source_height": 2160}, {"exact_source_height": True}])
+@pytest.mark.parametrize("quality", [{}, {"source_height": 2160}, {"exact_source_height": True},
+                                     {"clips": 3, "source_height": 1080, "exact_source_height": True}])
 def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypatch, harness, quality):
     monkeypatch.setenv("STARWISH_MCP_URL", "https://example.invalid")
     monkeypatch.setenv("STARWISH_MCP_TOKEN", "test")
@@ -131,8 +132,9 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
         return responses[method]
 
     request = tmp_path / "request.json"
-    request.write_text(json.dumps({"params": {**quality, "youtube_url": "https://youtu.be/kR8bhkVAgBY", "subtitle_language": "en",
-                                              "ranges": [{"start": "06:00", "end": "06:45"}]}}),
+    mode = {} if "clips" in quality else {"ranges": [{"start": "06:00", "end": "06:45"}]}
+    request.write_text(json.dumps({"params": {**quality, **mode, "youtube_url": "https://youtu.be/kR8bhkVAgBY",
+                                              "subtitle_language": "en"}}),
                        encoding="utf-8")
     monkeypatch.setenv("STARWISH_REQUEST_FILE", str(request))
     monkeypatch.setattr(workspace, "rpc", fake_rpc)
@@ -146,12 +148,55 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     assert calls[0][1]["clientInfo"]["name"] == "opensource-clipping"
     call = calls[-1][1]
     assert call["name"] == "run_command"
-    assert call["arguments"]["command"] == harness.WORKSPACE_COMMAND
-    assert json.loads(call["arguments"]["stdin"]) == {
-        "video_id": "kR8bhkVAgBY", "ranges": [{"start": 360, "end": 405}], "subtitle_language": "en"}
+    assert harness.WORKSPACE_COMMAND in call["arguments"]["command"]
+    selection = {"clips": 3} if "clips" in quality else {"ranges": [{"start": 360, "end": 405}]}
+    assert json.loads(call["arguments"]["stdin"]) == {"video_id": "kR8bhkVAgBY", "subtitle_language": "en", **selection}
     result["isError"] = True
     with pytest.raises(RuntimeError, match="render did not finish"):
         workspace.render(None)
+
+
+@pytest.mark.parametrize(("states", "success"), [
+    (["running", "exit=0"], True), (["exit=1"], False), ([""], False),
+    (["unrecognized"], False), (["running"] * 14, False),
+])
+def test_workspace_checks_same_render_after_malformed_relay(monkeypatch, harness, states, success):
+    monkeypatch.setenv("STARWISH_MCP_URL", "https://example.invalid")
+    monkeypatch.setenv("STARWISH_MCP_TOKEN", "test")
+    workspace = harness.Workspace()
+    commands = []
+    elapsed = [0]
+    receipts = iter(states)
+    monkeypatch.setattr(harness.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(harness.time, "sleep", lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
+
+    def fake_rpc(method, params, **kwargs):
+        if method == "initialize":
+            return {"protocolVersion": "2025-06-18"}
+        if method == "notifications/initialized":
+            return
+        if method == "tools/list":
+            return {"tools": [{"name": "run_command"}]}
+        command = params["arguments"]["command"]
+        commands.append(command)
+        if len(commands) == 1:
+            return {"isError": True, "content": [{"type": "text", "text":
+                "Tool error (relay.malformed): The tool server sent a malformed answer."}]}
+        state = next(receipts)
+        response = {"exit_code": 0 if state else 1, "stdout": state + "\n"}
+        return {"content": [{"type": "text", "text": json.dumps(response)}]}
+
+    monkeypatch.setattr(workspace, "rpc", fake_rpc)
+    if success:
+        workspace.render(None)
+    else:
+        with pytest.raises(RuntimeError, match="relay.malformed"):
+            workspace.render(None)
+    assert len(commands) >= 2
+    check, = set(commands[1:])
+    assert check.startswith("cat /tmp/osc-render-")
+    assert check.removeprefix("cat ") in commands[0]
+    assert sum(harness.WORKSPACE_COMMAND in command for command in commands) == 1
 
 
 def test_render_seeks_in_section_using_absolute_timestamps(tmp_path, monkeypatch):
@@ -261,7 +306,7 @@ def test_caption_gap_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeyp
     saved = []
     monkeypatch.setattr(workspace_job, "transcribe_audio", transcribe)
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
-    monkeypatch.setattr(workspace_job, "finish_render", lambda stage, output, clips, transcript: saved.append((clips, transcript)))
+    monkeypatch.setattr(workspace_job, "finish_render", lambda stage, output, clips, transcript, requested: saved.append((clips, transcript)))
     workspace_job.process(tmp_path / "input", tmp_path / "output", "kR8bhkVAgBY", [{"start": 360, "end": 405}])
     (clip,), transcript = saved[0]
     assert clip["caption_source"] == "whisper_cuda"

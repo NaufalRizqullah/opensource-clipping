@@ -6,7 +6,7 @@ import sys
 
 from clipping.providers.base import ContextOverflowError, InvalidOutputError
 from clipping.providers.parsing import parse_clips
-from highlight import CONTEXT_LIMIT, select_highlight
+from highlight import CONTEXT_LIMIT, select_highlights
 
 
 class Qwen:
@@ -42,5 +42,5 @@ class Qwen:
 
 
 if __name__ == "__main__":
-    result = select_highlight(sys.stdin.read(), Qwen())
+    result = select_highlights(sys.stdin.read(), Qwen(), int(sys.argv[2]))
     Path(sys.argv[1]).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")

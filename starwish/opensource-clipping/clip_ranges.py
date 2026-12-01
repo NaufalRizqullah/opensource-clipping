@@ -28,6 +28,12 @@ def _seconds(value):
     return seconds
 
 
+def validate_clip_count(value):
+    if type(value) is not int or not 1 <= value <= 3:
+        raise ValueError("clips must be an integer from 1 to 3.")
+    return value
+
+
 def normalize_ranges(value):
     if not isinstance(value, list) or not 1 <= len(value) <= 3:
         raise ValueError("Provide between one and three ranges.")

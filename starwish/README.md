@@ -1,6 +1,6 @@
 # Render klip di Starwish
 
-Agen `opensource-clipping` versi `0.5.10` menerima satu URL YouTube untuk memilih satu highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+Agen `opensource-clipping` versi `0.6.0` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
 
 ## Apa yang dikirim dan diterima pelanggan?
 
@@ -25,17 +25,17 @@ Pemilik agen menyediakan satu kredensial file Starwish bernama `OSC_YOUTUBE_COOK
 
 Simpan ekspor di luar folder agen. Daftarkan melalui `starwish credentials file OSC_YOUTUBE_COOKIES /path/to/youtube_cookies.txt --agent ./starwish/opensource-clipping --yes`. Jika CLI masih melihat manifest versi lama, jalankan `dev` untuk mendaftarkan manifest terbaru, lalu daftarkan kredensial setelah CLI meminta file. Untuk satu percobaan, hapus salinan vault sesudah job selesai dengan `starwish credentials remove OSC_YOUTUBE_COOKIES`. YouTube tetap dapat menolak sesi yang kedaluwarsa atau akses dari pusat data. [Kredensial file Starwish](https://starwish.ing/docs/secrets-and-tool-logins.md)
 
-### Memilih satu highlight secara otomatis
+### Memilih 1–3 highlight secara otomatis
 
-Kirim satu URL di `params`.
+Kirim satu URL di `params`. Parameter `clips` menerima bilangan bulat 1–3 dan defaultnya 1. Gunakan `ranges` tersendiri untuk mode manual.
 
 ```json
-{"youtube_url": "https://www.youtube.com/watch?v=kR8bhkVAgBY"}
+{"youtube_url": "https://www.youtube.com/watch?v=mewsIHj4xmw", "clips": 3}
 ```
 
-Agen mengunduh video penuh satu kali. Ia menggunakan caption YouTube bila tersedia dan menjalankan Whisper medium pada audio penuh bila perlu. Qwen3-4B-AWQ melalui vLLM membaca seluruh transkrip di T4 Starwish dengan batas 16.384 token per permintaan. Transkrip panjang dibagi pada batas subtitle dengan sebagian teks yang sama di dua bagian berurutan. Qwen menominasikan satu rentang berdurasi 20–60 detik per bagian. Agen mengambil kandidat dengan skor tertinggi, lalu meminta Qwen menulis judul dan alasan dalam bahasa ucapan. Bila tidak ada ucapan atau durasi sumber terlalu pendek untuk menghasilkan kandidat, job melaporkan kegagalan. [Kode seleksi](opensource-clipping/highlight.py)
+Agen mengunduh video penuh satu kali. Ia menggunakan caption YouTube bila tersedia dan menjalankan Whisper medium pada audio penuh bila perlu. Qwen3-4B-AWQ melalui vLLM membaca seluruh transkrip di T4 Starwish dengan batas 16.384 token per permintaan. Transkrip panjang dibagi pada batas subtitle dengan sebagian teks yang sama di dua bagian berurutan. Qwen menominasikan hingga sejumlah `clips` rentang berdurasi 20–60 detik di setiap bagian. Agen memeringkat semua kandidat menurut skor, menyaring rentang yang bertumpuk, lalu meminta judul dan alasan untuk setiap pilihan. Bila tidak ada ucapan atau durasi sumber terlalu pendek untuk menghasilkan kandidat, job melaporkan kegagalan. [Kode seleksi](opensource-clipping/highlight.py)
 
-Untuk meninjau hasil, putar `clip.mp4` dengan audio sumber dan buka `clip.srt` untuk melihat waktu subtitle relatif terhadap klip. Pada `metadata.json`, entri `clips[0]` memuat `start_seconds`, `end_seconds`, `title`, `reason`, `viral_score` dan `windows_evaluated`. Waktu mulai dan akhir mengacu pada video sumber. Skor adalah penilaian model. `transcript.json` memuat teks yang digunakan dengan `coverage: "full_source"`.
+Untuk meninjau hasil, putar `clip.mp4` dengan audio sumber dan buka `clip.srt` untuk melihat waktu subtitle relatif terhadap klip. Pasangan kedua dan ketiga memakai akhiran `_2` dan `_3`. `metadata.json` mencatat `requested_clips`, `returned_clips`, dan `shortfall_reason` jika kandidat terpisah lebih sedikit dari permintaan. Setiap entri `clips` memuat `rank`, `start_seconds`, `end_seconds`, `title`, `reason`, `viral_score` dan `windows_evaluated`. Waktu mulai dan akhir mengacu pada video sumber. Skor adalah penilaian model. `transcript.json` memuat teks yang digunakan dengan `coverage: "full_source"`.
 
 ### Merender rentang pilihan sendiri
 
@@ -102,7 +102,7 @@ Folder yang diajukan untuk unggah hanya `starwish/opensource-clipping/`. [Daftar
 
    Starwish menunggu T4 hingga 5 menit. Jika T4 tidak tersedia, job berakhir sebelum agen berjalan. Kuota GPU pengembang adalah 50 menit per bulan dengan batas 10 menit GPU per job. [Panduan GPU](https://starwish.ing/docs/gpu)
 
-   Jika render gagal, jalankan `starwish logs <job_id> --json` untuk melihat tahap yang gagal, kode keluar, dan bagian akhir pesan error FFmpeg.
+   Jika render gagal, jalankan `starwish logs <job_id> --json` untuk melihat tahap yang gagal, kode keluar, dan bagian akhir pesan error FFmpeg. Jika Starwish mengembalikan `relay.malformed` untuk perintah render, harness membaca status perintah yang sama di workspace hingga satu menit. Job hanya dianggap selesai jika workspace mengonfirmasi proses render berhasil.
 
 4. Setelah 2–3 run, gunakan `starwish price` untuk melihat hasil pengukuran. Pemilik menentukan harga dan batas waktu. Keduanya masih `TODO` di manifest. Untuk memeriksa versi tersebut, jalankan `starwish test ./starwish/opensource-clipping --json` setelah kedua nilai terisi. Starwish menilai hasil terhadap kriteria `must` di manifest. [Prosedur pengujian](https://starwish.ing/docs/testing.md)
 5. Publikasi memerlukan persetujuan tersendiri. Perintah `starwish publish` menjalankan kembali suite dan memasang versi di marketplace jika semua uji lulus. [Proses publikasi](https://starwish.ing/docs/build-an-agent.md)

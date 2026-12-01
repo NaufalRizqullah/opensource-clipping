@@ -60,7 +60,7 @@ def test_long_transcript_covers_every_cue_and_selects_late_highlight():
 def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypatch, tmp_path):
     import workspace_job as job
     from caption_timing import Cue
-    from highlight import select_highlight
+    from highlight import select_highlights
 
     cues = [Cue(i, i+5, "PAYOFF" if i == 95 else "Speech") for i in range(0, 100, 5)]
     cues[-1] = Cue(95, 104, "PAYOFF")  # The last subtitle outlasts the media stream.
@@ -76,8 +76,9 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
 
     def run(cmd, **kwargs):
         assert cmd[0] == "/opt/osc-qwen/bin/python" and Path(cmd[1]).name == "qwen_worker.py"
-        selected = select_highlight(kwargs["input"], MockQwen())
-        Path(cmd[-1]).write_text(json.dumps(selected))
+        assert cmd[3] == "1"
+        selected = select_highlights(kwargs["input"], MockQwen(), int(cmd[3]))
+        Path(cmd[2]).write_text(json.dumps(selected))
         calls.append("select")
         return subprocess.CompletedProcess(cmd, 0)
 
@@ -111,10 +112,74 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
 
 
 def test_no_speech_fails_without_selecting_a_default_range(tmp_path):
-    from workspace_job import choose_highlight, RenderError
+    from workspace_job import choose_highlights, RenderError
 
     with pytest.raises(RenderError, match="needs speech"):
-        choose_highlight([], tmp_path)
+        choose_highlights([], tmp_path, 1)
+
+
+@pytest.mark.parametrize("params", [
+    {"clips": 2}, {"youtube_url": "https://youtu.be/kR8bhkVAgBY", "clips": 1, "ranges": []},
+    *[{"youtube_url": "https://youtu.be/kR8bhkVAgBY", "clips": n} for n in (0, 4, True, 2.5, "3", None)],
+])
+def test_invalid_automatic_count_rejected(params):
+    from harness import requested_video
+    with pytest.raises(ValueError, match="clips"):
+        requested_video(params)
+
+
+@pytest.mark.parametrize("requested,source_length,expected", [(1, 240, 1), (2, 240, 2), (3, 240, 3), (3, 35, 1)])
+def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expected, monkeypatch, tmp_path):
+    from caption_timing import Cue, write_captions
+    from highlight import select_highlights
+    import workspace_job as job
+
+    class RankedQwen(MockQwen):
+        def complete(self, messages, schema, budget):
+            if "choice" in schema["properties"]["clips"]["items"]["properties"]:
+                pick = super().complete(messages, schema, budget)
+                pick["viral_score"] = 100 - self.windows
+                return pick
+            cue = re.search(r"cue_\d+", messages[-1]["content"])[0]
+            return {"title": cue, "reason": f"Moment beginning at {cue}"}
+
+    model = RankedQwen()
+    video_id = "kR8bhkVAgBY"
+    directory = tmp_path / "tool-output" / "c1"
+    directory.mkdir(parents=True)
+    (directory / f"{video_id}.mp4").touch()
+    cues = [Cue(t, t+5, f"cue_{t} PAYOFF") for t in range(0, source_length, 5)]
+    (directory / "captions.json").write_text(json.dumps({"cues": [asdict(c) for c in cues],
+                                                       "language": "en", "source": "youtube_auto"}))
+    monkeypatch.setattr(job, "TOOL_OUTPUT", directory.parent)
+    monkeypatch.setattr(job, "probe", lambda p: {"streams": [{"codec_type": "video", "duration": str(source_length)}]})
+    def run(cmd, **kwargs):
+        assert int(cmd[3]) == requested
+        selected = select_highlights(kwargs["input"], model, int(cmd[3]))
+        Path(cmd[2]).write_text(json.dumps(selected))
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(job.subprocess, "run", run)
+    def render(path, stage, start, end, *, source_offset, index, captions):
+        assert captions and all(0 <= c.start < c.end <= end-start for c in captions)
+        suffix = "" if index == 1 else f"_{index}"
+        video, thumb, srt = f"clip{suffix}.mp4", f"thumbnail{suffix}.jpg", f"clip{suffix}.srt"
+        (stage / video).touch()
+        (stage / thumb).touch()
+        write_captions(captions, stage / srt, stage / f"clip{suffix}.ass")
+        return dict(start_seconds=start, end_seconds=end, video=video, thumbnail=thumb, subtitle=srt)
+    monkeypatch.setattr(job, "render_interval", render)
+    output = tmp_path / "out"
+    job.process(tmp_path / "input", output, video_id, clips=requested)
+    manifest = json.loads((output / "metadata.json").read_text())
+    results = manifest["clips"]
+    assert manifest["requested_clips"] == requested and manifest["returned_clips"] == len(results) == expected
+    assert bool(manifest.get("shortfall_reason")) == (expected < requested)
+    assert model.seen == {f"cue_{c.start}" for c in cues}
+    for index, result in enumerate(results):
+        assert result["rank"] == index + 1 and result["viral_score"] == 99-index
+        assert result["title"] in (output / result["subtitle"]).read_text() and (output / result["video"]).is_file()
+        for previous in results[:index]:
+            assert result["end_seconds"] <= previous["start_seconds"] or previous["end_seconds"] <= result["start_seconds"]
 
 
 def test_speech_after_long_silence_is_considered():

@@ -1,7 +1,7 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.5.10
-description: Select one YouTube highlight with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
+version: 0.6.0
+description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
 harness:
@@ -85,6 +85,12 @@ inputs:
         type: string
         format: uri
         description: A public YouTube video you may process. Omit when attaching an MP4.
+      clips:
+        type: integer
+        minimum: 1
+        maximum: 3
+        default: 1
+        description: Number of automatic highlights to request for a YouTube URL. Omit ranges when using clips.
       source_height:
         type: integer
         enum: [1080, 1440, 2160]
@@ -102,7 +108,7 @@ inputs:
         type: array
         minItems: 1
         maxItems: 3
-        description: Intervals from the beginning of the source. Omit for one automatic YouTube highlight or the default 0.2–59.6 second MP4 interval.
+        description: Manual intervals in request order. Omit for automatic YouTube highlights or the default 0.2–59.6 second MP4 interval.
         items:
           type: object
           additionalProperties: false
@@ -156,3 +162,9 @@ tests:
     params:
       youtube_url: "https://www.youtube.com/watch?v=kR8bhkVAgBY"
     must: One playable 20–60 second portrait clip has audio, a matching SRT and thumbnail. Its metadata includes source times, a nonempty title and reason, automatic selection mode and at least one evaluated window. The transcript records full_source coverage.
+  - name: select-three-youtube-highlights
+    request: Pick three distinct highlights from the full transcript and render each with source audio and subtitles.
+    params:
+      youtube_url: "https://www.youtube.com/watch?v=mewsIHj4xmw"
+      clips: 3
+    must: Three ranked 20–60 second MP4s have non-overlapping source times, audio, their own clip-relative SRT, thumbnails, titles and selection reasons.

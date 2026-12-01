@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from media_parts import join_parts
-from clip_ranges import normalize_ranges
+from clip_ranges import normalize_ranges, validate_clip_count
 from caption_sources import WhisperTranscriber
 from caption_timing import Cue, Word, clip_cues
 from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, probe, render_interval, run_media, video_stream
@@ -39,12 +39,12 @@ def tool_media(video_id, stage):
     return source
 
 
-def choose_highlight(cues, stage):
+def choose_highlights(cues, stage, count):
     if not cues:
         raise RenderError("Automatic selection needs speech or captions across the full video.")
     transcript = "\n".join(f"[{cue.start:.3f} - {cue.end:.3f}] {' '.join(cue.text.split())}" for cue in cues)
     output = stage / "selection.json"
-    command = ["/opt/osc-qwen/bin/python", str(Path(__file__).with_name("qwen_worker.py")), str(output)]
+    command = ["/opt/osc-qwen/bin/python", str(Path(__file__).with_name("qwen_worker.py")), str(output), str(count)]
     env = os.environ | {"VLLM_USE_V1": "0", "VLLM_ATTENTION_BACKEND": "XFORMERS", "HF_HUB_OFFLINE": "1",
                         "VLLM_NO_USAGE_STATS": "1", "XDG_CACHE_HOME": str(stage / "cache"),
                         "PYTHONIOENCODING": "utf-8"}
@@ -89,8 +89,11 @@ def to_source_clock(cue, offset):
     return replace(cue, start=cue.start + offset, end=cue.end + offset, words=words)
 
 
-def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None):
+def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None):
     automatic = video_id is not None and ranges is None
+    if not automatic and clips is not None:
+        raise ValueError("Use clips with a YouTube URL and omit manual ranges.")
+    requested = validate_clip_count(1 if clips is None else clips) if automatic else None
     intervals = normalize_ranges(ranges) if ranges is not None else [{"start": 0.2, "end": 59.6}]
     files = [p for p in input_dir.rglob("*") if p.is_file() or p.is_symlink()]
     if video_id is None:
@@ -104,7 +107,7 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
         source = files[0] if files else tool_media(video_id, stage)
         model = WhisperTranscriber()
         cues, language, origin = prepare_transcript(video_id, source, stage, model, subtitle_language)
-        selection = None
+        selections = []
         if automatic:
             # Release Whisper's GPU weights before starting the isolated vLLM process.
             model.model = None
@@ -113,8 +116,8 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             media = probe(source)
             limit = math.floor(duration(media, video_stream(media)) * 1000) / 1000
             selection_cues = [replace(c, end=min(c.end, limit)) for c in cues if c.start < limit]
-            selection = choose_highlight(selection_cues, stage)
-            intervals = normalize_ranges([{"start": selection["start"], "end": selection["end"]}])
+            selections = choose_highlights(selection_cues, stage, requested)
+            intervals = normalize_ranges([{"start": pick["start"], "end": pick["end"]} for pick in selections])
         transcript = {"timebase": "absolute_source_seconds", "coverage": "full_source", "source": origin,
                       "language": language, "cues": [asdict(c) for c in cues], "supplements": []}
         records = []
@@ -136,19 +139,20 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
                                      captions=local)
             record.update(caption_source=clip_origin, caption_language=clip_language,
                           caption_timebase="clip_seconds", word_timed_cues=sum(bool(c.words) for c in local))
-            if selection is not None:
-                record.update(selection_mode="automatic", model="Qwen/Qwen3-4B-AWQ", provider="vllm",
+            if automatic:
+                selection = selections[index - 1]
+                record.update(rank=index, selection_mode="automatic", model="Qwen/Qwen3-4B-AWQ", provider="vllm",
                               title=selection["title"], reason=selection["reason"], viral_score=selection["viral_score"],
                               windows_evaluated=selection["windows_evaluated"])
             records.append(record)
-        finish_render(stage, output_dir, records, transcript)
+        finish_render(stage, output_dir, records, transcript, requested)
 
 
 if __name__ == "__main__":
     try:
         job = json.load(sys.stdin)
         process(Path("/job/input"), Path("/job/output"), job["video_id"], job.get("ranges"),
-                job.get("subtitle_language"))
+                job.get("subtitle_language"), job.get("clips"))
     except (RenderError, ValueError, OSError) as exc:
         sys.exit(f"Render failed: {exc}")
     print("STARWISH_CPU_CLIP_COMPLETE")

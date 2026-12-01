@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
+import time
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
-from clip_ranges import normalize_ranges
+from clip_ranges import normalize_ranges, validate_clip_count
 
 
 # CTranslate2 uses CUDA 12 libraries from workspace.install with the host GPU driver.
@@ -22,8 +24,13 @@ WORKSPACE_COMMAND = (
 
 
 def requested_video(params):
-    if not isinstance(params, dict) or params.keys() - {"youtube_url", "ranges", "subtitle_language", "source_height", "exact_source_height"}:
-        raise ValueError("Supported parameters are youtube_url, ranges, subtitle_language and source_height.")
+    supported = {"youtube_url", "clips", "ranges", "subtitle_language", "source_height", "exact_source_height"}
+    if not isinstance(params, dict) or params.keys() - supported:
+        raise ValueError("Unsupported parameter. Supported: " + ", ".join(sorted(supported)))
+    if "clips" in params:
+        validate_clip_count(params["clips"])
+        if "youtube_url" not in params or "ranges" in params:
+            raise ValueError("Use clips with a YouTube URL and omit manual ranges.")
     if "exact_source_height" in params and (type(params["exact_source_height"]) is not bool or "youtube_url" not in params):
         raise ValueError("exact_source_height requires a YouTube URL and a boolean.")
     if "source_height" in params:
@@ -67,6 +74,17 @@ def rpc_reply(response, call_id):
     return json.load(response)
 
 
+def command_output(result):
+    text = "\n".join(part["text"] for part in result.get("content", []) if part.get("type") == "text")
+    try:
+        command = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(command, dict) and "stdout" in command:
+        return command["stdout"] if command.get("exit_code") == 0 else ""
+    return text
+
+
 class Workspace:
     def __init__(self):
         self.url = os.environ["STARWISH_MCP_URL"]
@@ -92,10 +110,25 @@ class Workspace:
             raise RuntimeError(f"Workspace RPC failed during {method}.")
         return reply["result"]
 
-    def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False):
+    def confirmed_after_relay_error(self, receipt):
+        # The original command may still be finishing. Only read its own receipt.
+        deadline = time.monotonic() + 60
+        while True:
+            result = self.rpc("tools/call", {"name": "run_command", "arguments": {
+                "command": f"cat {receipt}", "timeout_seconds": 10,
+            }})
+            state = command_output(result).strip()
+            if result.get("isError") or state != "running":
+                return not result.get("isError") and state == "exit=0"
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(5)
+
+    def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False,
+               clips=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.5.10"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.6.0"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -103,6 +136,8 @@ class Workspace:
         if not any(tool["name"] == "run_command" for tool in available["tools"]):
             raise RuntimeError("The workspace does not offer run_command.")
         payload = {"video_id": video_id}
+        if clips is not None:
+            payload["clips"] = clips
         if video_id is not None:
             tool = next((entry for entry in available["tools"] if entry["name"] == "youtube-source"), None)
             if tool is None:
@@ -117,11 +152,19 @@ class Workspace:
             payload["ranges"] = ranges
         if subtitle_language is not None:
             payload["subtitle_language"] = subtitle_language
+        receipt = "/tmp/osc-render-" + secrets.token_hex(16)
+        command = (f"(umask 077; printf 'running\\n' > {receipt}) && {WORKSPACE_COMMAND}; "
+                   f"rc=$?; (umask 077; printf 'exit=%d\\n' \"$rc\" > {receipt}.new) && mv {receipt}.new {receipt}; "
+                   'exit "$rc"')
         result = self.rpc("tools/call", {"name": "run_command", "arguments": {
-            "command": WORKSPACE_COMMAND, "timeout_seconds": 1710,
+            "command": command, "timeout_seconds": 1710,
             "stdin": json.dumps(payload),
         }})
-        text = "\n".join(part["text"] for part in result.get("content", []) if part.get("type") == "text")
+        text = command_output(result)
+        if text.startswith("Tool error (relay.malformed)"):
+            if self.confirmed_after_relay_error(receipt):
+                return
+            raise RuntimeError("Workspace relay.malformed. The workspace could not confirm render completion.")
         if result.get("isError") or "STARWISH_CPU_CLIP_COMPLETE" not in text:
             raise RuntimeError("Workspace render did not finish. Check the workspace command log and input media.")
 
@@ -137,7 +180,7 @@ def main():
     if "subtitle_language" in params and (not isinstance(language, str) or not re.fullmatch("[a-z]{2}", language)):
         raise ValueError("subtitle_language must be a two-letter lowercase language code.")
     Workspace().render(video_id, ranges, language, params.get("source_height", 1080),
-                       params.get("exact_source_height", False))
+                       params.get("exact_source_height", False), params.get("clips"))
 
 
 if __name__ == "__main__":

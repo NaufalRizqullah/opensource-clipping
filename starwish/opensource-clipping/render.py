@@ -65,9 +65,13 @@ def duration(media, video):
     raise RenderError("The video duration is unavailable.")
 
 
-def finish_render(stage, output_dir, records, transcript=None):
+def finish_render(stage, output_dir, records, transcript=None, requested_clips=None):
     metadata = stage / "metadata.json"
     manifest = {**records[0], "clips": records}
+    if requested_clips is not None:
+        manifest.update(requested_clips=requested_clips, returned_clips=len(records))
+        if len(records) < requested_clips:
+            manifest["shortfall_reason"] = "Fewer non-overlapping 20-60 second candidates were available in the shortlist."
     names = [record[field] for record in records for field in ("video", "thumbnail", "subtitle") if record.get(field)]
     if transcript is not None:
         manifest["transcript"] = "transcript.json"

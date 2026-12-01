@@ -1,9 +1,10 @@
-"""Choose one caption-aligned highlight using the project's whole-transcript shortlist."""
+"""Rank caption-aligned highlights across the full transcript."""
 
 from clipping.providers.base import InvalidOutputError
 from clipping.providers.chunking import TranscriptWindow, plan_windows, select_candidates
 from clipping.providers.shortlist import choices_for, one_clip_schema, selection_messages
 from clipping.providers.validation import _STAMP
+from clip_ranges import validate_clip_count
 
 
 CONTEXT_LIMIT = 16384
@@ -37,8 +38,10 @@ def interval_options(window):
     return choices
 
 
-def select_highlight(transcript, model):
+def select_highlights(transcript, model, requested_clips=1):
     """The model adapter counts the same chat tokens it uses for generation."""
+    validate_clip_count(requested_clips)
+
     def fits(window):
         choices = interval_options(window)
         # Reserve room for the longer description response as well, since even
@@ -49,14 +52,24 @@ def select_highlight(transcript, model):
     nominees = []
     for window in windows:
         choices = interval_options(window)
-        fields = {"choice": {"type": "integer", "enum": list(range(1, len(choices) + 1))},
-                  "viral_score": {"type": "integer", "enum": list(range(1, 101))}}
-        pick = model.complete(selection_messages(window, choices), one_clip_schema(fields), SELECTION_BUDGET)
-        excerpt = choices[pick["choice"] - 1]
-        nominees.append({"start_time": excerpt.start, "end_time": excerpt.end,
-                         "viral_score": pick["viral_score"], "excerpt": excerpt.text})
+        for _ in range(requested_clips):
+            if not choices:
+                break
+            fields = {"choice": {"type": "integer", "enum": list(range(1, len(choices) + 1))},
+                      "viral_score": {"type": "integer", "enum": list(range(1, 101))}}
+            pick = model.complete(selection_messages(window, choices), one_clip_schema(fields), SELECTION_BUDGET)
+            excerpt = choices[pick["choice"] - 1]
+            nominees.append({"start_time": excerpt.start, "end_time": excerpt.end,
+                             "viral_score": pick["viral_score"], "excerpt": excerpt.text})
+            choices = [c for c in choices if c.end <= excerpt.start or c.start >= excerpt.end]
 
-    best, = select_candidates(nominees, 1)
+    selected = select_candidates(nominees, requested_clips)
+    if not selected:
+        raise InvalidOutputError("No eligible highlight in the transcript.")
+    return [describe_highlight(clip, model, len(windows)) for clip in selected]
+
+
+def describe_highlight(best, model, window_count):
     messages = [
         {"role": "system", "content": "Describe this selected highlight in its spoken language. "
          "Write a short title and one specific reason why this moment stands on its own. "
@@ -70,4 +83,8 @@ def select_highlight(transcript, model):
     if not title or not reason:
         raise InvalidOutputError("Qwen returned an empty title or selection reason.")
     return {"start": best["start_time"], "end": best["end_time"], "title": title, "reason": reason,
-            "viral_score": best["viral_score"], "windows_evaluated": len(windows)}
+            "viral_score": best["viral_score"], "windows_evaluated": window_count}
+
+
+def select_highlight(transcript, model):
+    return select_highlights(transcript, model)[0]
