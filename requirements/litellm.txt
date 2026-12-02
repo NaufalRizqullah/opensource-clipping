@@ -1,0 +1,2 @@
+# Optional dependency for the LiteLLM AI provider.
+litellm>=1.97.0,<1.106.0

@@ -28,7 +28,10 @@ def validate_analysis_config(cfg, *, probe=False, check_cache=True):
         from .config import litellm_config_values
         litellm_config_values(vars(cfg))
         if find_spec("litellm") is None:
-            raise ProviderConfigError("The litellm package is not installed. Run: pip install litellm")
+            raise ProviderConfigError(
+                "The litellm package is not installed. "
+                "Run: pip install -r requirements/litellm.txt"
+            )
         return
     if provider not in {"gemini", "nvidia"}:
         raise ProviderConfigError("AI provider tidak dikenal.")

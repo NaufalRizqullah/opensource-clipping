@@ -30,6 +30,64 @@ Studio offers vLLM, a model/alias field and an output-token budget in New Job. S
 
 Compose forwards the same variables to the backend and defaults its endpoint to `http://host.docker.internal:8001` using a host-gateway mapping. The server must listen on an interface reachable from the container; a loopback-only Kaggle helper is for same-host notebook processes. Set an explicit private endpoint for remote serving. Compose does not install/start a vLLM server.
 
+## LiteLLM SDK (Optional)
+
+LiteLLM provides a unified interface for cloud-based
+and self-hosted AI models.
+
+### Installation
+
+```bash
+pip install -r requirements/litellm.txt
+```
+
+### Configuration
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `AI_PROVIDER` | `gemini` | Set to `litellm` to enable LiteLLM |
+| `LITELLM_MODEL` | unset | Model name with provider prefix (required) |
+| `LITELLM_MAX_TOKENS` | `16384` | Maximum output tokens per request |
+| `LITELLM_TIMEOUT` | `900` | Request timeout in seconds |
+
+### Model examples
+
+| Provider | LITELLM_MODEL | Credentials |
+| --- | --- | --- |
+| OpenAI | `openai/gpt-4o` | `OPENAI_API_KEY` |
+| Anthropic | `anthropic/claude-sonnet-4-5` | `ANTHROPIC_API_KEY` |
+| Vertex AI | `vertex_ai/gemini-2.5-flash` | Google Cloud credentials |
+| OpenRouter | `openrouter/deepseek/deepseek-chat` | `OPENROUTER_API_KEY` |
+| Ollama (Experimental) | `ollama_chat/qwen2.5:7b` | Local Ollama server |
+
+### CLI usage
+
+```bash
+python main.py --url "VIDEO_URL" \
+  --ai-provider litellm \
+  --litellm-model "openai/gpt-4o" \
+  --clips 5
+```
+
+### Notes
+
+- LiteLLM is an optional dependency.
+- Gemini remains the default AI provider.
+- Credentials are managed through the selected provider's
+  environment variables.
+- LiteLLM does not automatically fall back to Gemini.
+- Model responses must satisfy the clipping JSON schema
+  and timestamp validation.
+- Cloud providers may charge for API usage.
+- Local models require sufficient hardware resources.
+- Web Studio and notebook integration are not yet included
+  in this implementation.
+- Keep API keys private and do not commit credentials.
+
+See the [LiteLLM documentation](https://docs.litellm.ai/)
+for additional provider and model configurations.
+
+
 ## Quick Start and Lib notebooks
 
 [Quick Start](../notebooks/Quick_Start.ipynb) and [Lib](../notebooks/Lib_OpenSource_Clipping.ipynb) expose the same provider settings before dependency installation. The default is `AI_PROVIDER = "gemini"` and `START_LOCAL_VLLM = False`.

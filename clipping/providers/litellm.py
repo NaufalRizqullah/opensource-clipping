@@ -36,7 +36,10 @@ class LiteLLMProvider:
             try:
                 import litellm
             except ImportError:
-                raise ProviderConfigError("The litellm package is not installed. Run: pip install litellm") from None
+                raise ProviderConfigError(
+                    "The litellm package is not installed. "
+                    "Run: pip install -r requirements/litellm.txt"
+                ) from None
             completion = litellm.completion
         self._completion_fn = completion
 
