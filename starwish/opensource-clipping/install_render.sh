@@ -43,3 +43,8 @@ touch "$lib/clipping/__init__.py"
 project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
 curl -fsSL --retry 3 --max-time 60 "$project_url/config.py" -o "$lib/clipping/config.py"
 echo "719185f932c61d7c1fa07ea7f155cc5ae1a934babad958f297a023537dbbc330  $lib/clipping/config.py" | sha256sum --check -
+
+python3 -m pip install --no-cache-dir --only-binary=:all: --no-deps --target /opt/osc-render-cuda \
+  'nvidia-cublas-cu12==12.8.4.1' 'nvidia-cudnn-cu12==9.10.2.21' \
+  'nvidia-cuda-runtime-cu12==12.8.90' 'nvidia-cuda-nvrtc-cu12==12.8.93'
+ln -s /opt/osc-render-cuda/nvidia /opt/osc-nvidia

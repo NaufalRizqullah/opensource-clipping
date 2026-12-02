@@ -16,10 +16,6 @@ PACKAGE_FILES = (
 INSTALL = """\
 set -eu
 sh install_render.sh
-python3 -m pip install --no-cache-dir --only-binary=:all: --no-deps --target /opt/osc-render-cuda \\
-  'nvidia-cublas-cu12==12.8.4.1' 'nvidia-cudnn-cu12==9.10.2.21' \\
-  'nvidia-cuda-runtime-cu12==12.8.90' 'nvidia-cuda-nvrtc-cu12==12.8.93'
-ln -s /opt/osc-render-cuda/nvidia /opt/osc-nvidia
 """
 
 

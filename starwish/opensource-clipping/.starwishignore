@@ -1,6 +1,7 @@
 *
 !agent.yaml
 !install_render.sh
+!install_qwen.sh
 !prompt.md
 !harness.py
 !youtube_download.py

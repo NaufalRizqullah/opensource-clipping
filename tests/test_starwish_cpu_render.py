@@ -15,12 +15,14 @@ AGENT = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
 FIXTURE = AGENT / "fixtures" / "color-bars.mp4"
 
 
-def test_workspace_sets_uv_download_timeout_before_install():
+def test_workspace_has_one_quantized_model_and_enforces_disk_budget():
     yaml = pytest.importorskip("yaml")
-    workspace = yaml.safe_load((AGENT / "agent.yaml").read_text(encoding="utf-8"))["workspace"]
-    commands = workspace["install"].splitlines()
-    first_uv = next(i for i, command in enumerate(commands) if command.startswith("uv "))
-    assert "export UV_HTTP_TIMEOUT=360" in commands[:first_uv]
+    install = yaml.safe_load((AGENT / "agent.yaml").read_text(encoding="utf-8"))["workspace"]["install"]
+    assert "sh install_qwen.sh" in install and 'test "$used" -le 14000000000' in install
+    assert "du -sb --total /opt /usr" in install and 'test "$used" -gt "$model_bytes"' in install
+    setup = (AGENT / "install_qwen.sh").read_text(encoding="utf-8")
+    assert "Qwen3-4B-Q4_K_M.gguf" in setup and "sha256sum -c" in setup
+    assert not any(dep in (install + setup).lower() for dep in ("vllm", "torch", "model.safetensors"))
 
 
 @pytest.fixture
@@ -166,7 +168,8 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
 
 @pytest.mark.parametrize(("states", "success"), [
     (["running", "exit=0"], True), (["exit=1"], False), ([""], False),
-    (["unrecognized"], False), (["running"] * 14, False),
+    (["unrecognized"], False), (["running selecting"] * 10 + ["running render-3", "exit=0"], True),
+    (["running"] * 12, False),
 ])
 def test_workspace_checks_same_render_after_malformed_relay(monkeypatch, harness, states, success):
     monkeypatch.setenv("STARWISH_MCP_URL", "https://example.invalid")
@@ -174,6 +177,7 @@ def test_workspace_checks_same_render_after_malformed_relay(monkeypatch, harness
     workspace = harness.Workspace()
     commands = []
     elapsed = [0]
+    monkeypatch.setattr(harness, "WORKSPACE_TIMEOUT", 240)
     receipts = iter(states)
     monkeypatch.setattr(harness.time, "monotonic", lambda: elapsed[0])
     monkeypatch.setattr(harness.time, "sleep", lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
@@ -188,6 +192,7 @@ def test_workspace_checks_same_render_after_malformed_relay(monkeypatch, harness
         command = params["arguments"]["command"]
         commands.append(command)
         if len(commands) == 1:
+            elapsed[0] += 130  # A long-running render has already lost its initial relay.
             return {"isError": True, "content": [{"type": "text", "text":
                 "Tool error (relay.malformed): The tool server sent a malformed answer."}]}
         state = next(receipts)

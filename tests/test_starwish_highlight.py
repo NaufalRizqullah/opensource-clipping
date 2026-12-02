@@ -1,4 +1,4 @@
-"""Offline checks for the Starwish URL-only entry point and the vLLM shortlist."""
+"""Offline checks for the Starwish URL-only entry point and the GGUF shortlist."""
 
 from dataclasses import asdict
 import json
@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -75,7 +74,7 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
                                                           "source": "youtube_auto", "language": "en"}))
 
     def run(cmd, **kwargs):
-        assert cmd[0] == "/opt/osc-qwen/bin/python" and Path(cmd[1]).name == "qwen_worker.py"
+        assert cmd[0] == sys.executable and Path(cmd[1]).name == "qwen_worker.py"
         assert cmd[3] == "1"
         selected = select_highlights(kwargs["input"], MockQwen(), int(cmd[3]))
         Path(cmd[2]).write_text(json.dumps(selected))
@@ -108,7 +107,7 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
     record, = json.loads((out / "metadata.json").read_text())["clips"]
     assert record["caption_source"] == ("youtube_auto" if with_track else "whisper_cuda")
     assert record["selection_mode"] == "automatic" and record["title"] and record["reason"]
-    assert record["model"] == "Qwen/Qwen3-4B-AWQ"
+    assert record["model"] == "Qwen/Qwen3-4B-GGUF" and record["provider"] == "llama.cpp"
     assert len(json.loads((out / "transcript.json").read_text())["cues"]) == len(cues)
 
 
@@ -208,24 +207,29 @@ def test_adapter_budgets_exact_input_and_rejects_bad_choices(monkeypatch):
     from clipping.providers.shortlist import one_clip_schema
     from qwen_worker import Qwen
 
-    model = Qwen.__new__(Qwen)
+    model = Qwen("test.sock")
     ids = [1, 5, 42]
-    def tokenize(messages, **kwargs):
-        assert kwargs == dict(tokenize=True, add_generation_prompt=True, enable_thinking=False)
-        return ids
-
-    def generate(inputs, params, use_tqdm):
-        assert inputs == [{"prompt_token_ids": ids}] and params["max_tokens"] == 128
-        output = SimpleNamespace(text='{"clips":[{"choice":0}]}', finish_reason="stop")
-        return [SimpleNamespace(outputs=[output])]
-
-    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(SamplingParams=dict))
-    monkeypatch.setitem(sys.modules, "vllm.sampling_params", SimpleNamespace(GuidedDecodingParams=dict))
-    model.engine = SimpleNamespace(generate=generate)
-    model.tokenizer = SimpleNamespace(apply_chat_template=tokenize)
     schema = one_clip_schema({"choice": {"type": "integer", "minimum": 1, "maximum": 2}})
+    reply = {"content": '{"clips":[{"choice":2}]}', "stop_type": "eos"}
+
+    def request(path, payload):
+        if path == "/apply-template":
+            return {"prompt": "formatted"}
+        if path == "/tokenize":
+            assert payload == {"content": "formatted", "add_special": True, "parse_special": True}
+            return {"tokens": ids}
+        assert path == "/completion" and payload["prompt"] == ids and payload["n_predict"] == 128
+        assert payload["json_schema"] == schema
+        return reply
+
+    monkeypatch.setattr(model, "request", request)
     assert model.token_count([]) == 3
+    assert model.complete([], schema, 128) == {"choice": 2}
+    reply["content"] = '{"clips":[{"choice":0}]}'
     with pytest.raises(InvalidOutputError):
+        model.complete([], schema, 128)
+    reply["stop_type"] = "limit"
+    with pytest.raises(InvalidOutputError, match="did not finish"):
         model.complete([], schema, 128)
     with pytest.raises(ContextOverflowError):
         model.complete([], schema, 16384)

@@ -1,6 +1,6 @@
 # Render klip di Starwish
 
-Agen `opensource-clipping` versi `0.7.1` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+Agen `opensource-clipping` versi `0.7.2` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
 
 ### Build untuk rentang manual
 
@@ -37,7 +37,7 @@ Kirim satu URL di `params`. Parameter `clips` menerima bilangan bulat 1–3 dan 
 {"youtube_url": "https://www.youtube.com/watch?v=mewsIHj4xmw", "clips": 3}
 ```
 
-Agen mengunduh video penuh satu kali. Ia menggunakan caption YouTube bila tersedia dan menjalankan Whisper medium pada audio penuh bila perlu. Qwen3-4B-AWQ melalui vLLM membaca seluruh transkrip di T4 Starwish dengan batas 16.384 token per permintaan. Transkrip panjang dibagi pada batas subtitle dengan sebagian teks yang sama di dua bagian berurutan. Qwen menominasikan hingga sejumlah `clips` rentang berdurasi 20–60 detik di setiap bagian. Agen memeringkat semua kandidat menurut skor, menyaring rentang yang bertumpuk, lalu meminta judul dan alasan untuk setiap pilihan. Bila tidak ada ucapan atau durasi sumber terlalu pendek untuk menghasilkan kandidat, job melaporkan kegagalan. [Kode seleksi](opensource-clipping/highlight.py)
+Agen mengunduh video penuh satu kali. Ia menggunakan caption YouTube bila tersedia dan menjalankan Whisper medium pada audio penuh bila perlu. Qwen3-4B-GGUF Q4_K_M melalui llama.cpp membaca seluruh transkrip di T4 Starwish dengan batas 16.384 token per permintaan. Transkrip panjang dibagi pada batas subtitle dengan sebagian teks yang sama di dua bagian berurutan. Qwen menominasikan hingga sejumlah `clips` rentang berdurasi 20–60 detik di setiap bagian. Agen memeringkat semua kandidat menurut skor, menyaring rentang yang bertumpuk, lalu meminta judul dan alasan untuk setiap pilihan. Bila tidak ada ucapan atau durasi sumber terlalu pendek untuk menghasilkan kandidat, job melaporkan kegagalan. [Kode seleksi](opensource-clipping/highlight.py)
 
 Untuk meninjau hasil, putar `clip.mp4` dengan audio sumber dan buka `clip.srt` untuk melihat waktu subtitle relatif terhadap klip. Pasangan kedua dan ketiga memakai akhiran `_2` dan `_3`. `metadata.json` mencatat `requested_clips`, `returned_clips`, dan `shortfall_reason` jika kandidat terpisah lebih sedikit dari permintaan. Setiap entri `clips` memuat `rank`, `start_seconds`, `end_seconds`, `title`, `reason`, `viral_score` dan `windows_evaluated`. Waktu mulai dan akhir mengacu pada video sumber. Skor adalah penilaian model. `transcript.json` memuat teks yang digunakan dengan `coverage: "full_source"`.
 
@@ -100,7 +100,7 @@ Untuk meminta tepat 1080p, gunakan `"source_height": 1080, "exact_source_height"
 
 ## Dependensi, akses, dan isi paket
 
-Pengendali memakai pustaka standar Python. Saat Starwish membangun mesin kerja, manifest memasang FFmpeg, ffprobe, font subtitle dan Faster-Whisper. Build tool privat memasang yt-dlp dan FFmpeg untuk sumber YouTube. Build menyiapkan lingkungan Python terpisah untuk vLLM dan mengambil model publik Whisper medium dan Qwen dari revisi tetap, lalu memverifikasi bobot dengan SHA-256. Build juga mengambil modul shortlist proyek dari revisi GitHub yang dipatok. Saat job berjalan, model dimuat dari disk dan transkrip dianalisis di mesin kerja. Akses jaringan saat job diperlukan untuk mengambil sumber YouTube. [Resep build](opensource-clipping/agent.yaml)
+Pengendali memakai pustaka standar Python. Saat Starwish membangun mesin kerja, manifest memasang FFmpeg, ffprobe, font subtitle dan Faster-Whisper. Build tool privat memasang yt-dlp dan FFmpeg untuk sumber YouTube. Build memakai satu salinan pustaka CUDA untuk Whisper dan llama.cpp. Model Whisper medium, berkas Qwen GGUF 2,50 GB dan biner llama.cpp diambil dari rilis tetap dan diperiksa dengan SHA-256. Setup otomatis mencatat pemakaian disk dan berhenti jika melebihi 14 GB (desimal). Build juga mengambil modul shortlist proyek dari revisi GitHub yang dipatok. Saat job berjalan, model dimuat dari disk dan transkrip dianalisis di mesin kerja. Akses jaringan saat job diperlukan untuk mengambil sumber YouTube. [Resep build](opensource-clipping/agent.yaml)
 
 Folder yang diajukan untuk unggah hanya `starwish/opensource-clipping/`. [Daftar file paket](opensource-clipping/.starwishignore) mencakup manifest, instruksi, program Python termasuk pembaca rentang waktu, video uji sintetis, dan [salinan lisensi MIT proyek](opensource-clipping/LICENSE). Starwish menyediakan GPU untuk seluruh job. Agen dapat memproses lampiran tanpa API key, cookies, atau Kaggle.
 
@@ -123,7 +123,7 @@ Folder yang diajukan untuk unggah hanya `starwish/opensource-clipping/`. [Daftar
 
    Starwish menunggu T4 hingga 5 menit. Jika T4 tidak tersedia, job berakhir sebelum agen berjalan. Kuota GPU pengembang adalah 50 menit per bulan dengan batas 10 menit GPU per job. [Panduan GPU](https://starwish.ing/docs/gpu)
 
-   Jika render gagal, jalankan `starwish logs <job_id> --json` untuk melihat tahap yang gagal, kode keluar, dan bagian akhir pesan error FFmpeg. Jika Starwish mengembalikan `relay.malformed` untuk perintah render, harness membaca status perintah yang sama di workspace hingga satu menit. Job hanya dianggap selesai jika workspace mengonfirmasi proses render berhasil.
+   Jika render gagal, jalankan `starwish logs <job_id> --json` untuk melihat tahap yang gagal, kode keluar, dan bagian akhir pesan error FFmpeg. Jika Starwish mengembalikan `relay.malformed` untuk perintah render, harness memeriksa status perintah yang sama sampai batas waktu perintah semula. Log membedakan tahap verifikasi sumber, pembacaan subtitle, seleksi Qwen, dan render tiap klip. Job hanya dianggap selesai jika workspace mengonfirmasi proses render berhasil.
 
 4. Setelah 2–3 run, gunakan `starwish price` untuk melihat hasil pengukuran. Pemilik menentukan harga dan batas waktu. Keduanya masih `TODO` di manifest. Untuk memeriksa versi tersebut, jalankan `starwish test ./starwish/opensource-clipping --json` setelah kedua nilai terisi. Starwish menilai hasil terhadap kriteria `must` di manifest. [Prosedur pengujian](https://starwish.ing/docs/testing.md)
 5. Publikasi memerlukan persetujuan tersendiri. Perintah `starwish publish` menjalankan kembali suite dan memasang versi di marketplace jika semua uji lulus. [Proses publikasi](https://starwish.ing/docs/build-an-agent.md)

@@ -15,6 +15,7 @@ from caption_timing import validate_font_style
 
 
 # CTranslate2 uses CUDA 12 libraries from workspace.install with the host GPU driver.
+WORKSPACE_TIMEOUT = 1710
 WORKSPACE_COMMAND = (
     'LD_LIBRARY_PATH="/opt/osc-nvidia/cublas/lib:'
     '/opt/osc-nvidia/cudnn/lib:'
@@ -113,25 +114,25 @@ class Workspace:
             raise RuntimeError(f"Workspace RPC failed during {method}.")
         return reply["result"]
 
-    def confirmed_after_relay_error(self, receipt):
+    def confirmed_after_relay_error(self, receipt, deadline):
         # The original command may still be finishing. Only read its own receipt.
-        deadline = time.monotonic() + 60
         while True:
             result = self.rpc("tools/call", {"name": "run_command", "arguments": {
                 "command": f"cat {receipt}", "timeout_seconds": 10,
             }})
             state = command_output(result).strip()
-            if result.get("isError") or state != "running":
+            if result.get("isError") or not re.fullmatch(r"running(?: (?:source|captions|selecting|render-[1-3]))?", state):
                 return not result.get("isError") and state == "exit=0"
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return False
-            time.sleep(5)
+            time.sleep(min(10, remaining))
 
     def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False,
                clips=None, font_style=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.7.1"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.7.2"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -158,16 +159,17 @@ class Workspace:
         if subtitle_language is not None:
             payload["subtitle_language"] = subtitle_language
         receipt = "/tmp/osc-render-" + secrets.token_hex(16)
-        command = (f"(umask 077; printf 'running\\n' > {receipt}) && {WORKSPACE_COMMAND}; "
+        command = (f"umask 077; printf 'running\\n' > {receipt} && OSC_RENDER_RECEIPT={receipt} {WORKSPACE_COMMAND}; "
                    f"rc=$?; (umask 077; printf 'exit=%d\\n' \"$rc\" > {receipt}.new) && mv {receipt}.new {receipt}; "
                    'exit "$rc"')
+        deadline = time.monotonic() + WORKSPACE_TIMEOUT
         result = self.rpc("tools/call", {"name": "run_command", "arguments": {
-            "command": command, "timeout_seconds": 1710,
+            "command": command, "timeout_seconds": WORKSPACE_TIMEOUT,
             "stdin": json.dumps(payload),
         }})
         text = command_output(result)
         if text.startswith("Tool error (relay.malformed)"):
-            if self.confirmed_after_relay_error(receipt):
+            if self.confirmed_after_relay_error(receipt, deadline):
                 return
             raise RuntimeError("Workspace relay.malformed. The workspace could not confirm render completion.")
         if result.get("isError") or "STARWISH_CPU_CLIP_COMPLETE" not in text:

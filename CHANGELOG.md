@@ -10,6 +10,8 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 
 ## [v1.17.4]
 
+- Starwish agent `0.7.2` selects automatic highlights with Qwen3-4B Q4_K_M and CUDA llama.cpp, shares the render build's CUDA libraries, and checks the workspace against a 14 GB setup budget.
+
 - Starwish agent `0.7.1` supports a separate manual-range T4 build with the same typography, audio and Whisper fallback. It installs the CUDA libraries directly and omits the automatic highlight model and its runtime.
 
 - Starwish agent `0.7.1` uses the Studio portrait font size, margins, wrapping, outline, shadow and standard yellow karaoke highlight for HORMOZI and CINEMATIC subtitles.

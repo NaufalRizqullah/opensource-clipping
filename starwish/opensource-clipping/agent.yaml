@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.7.1
+version: 0.7.2
 description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
@@ -38,21 +38,7 @@ workspace:
   install: |
     set -eu
     sh install_render.sh
-    apt-get install -y --no-install-recommends gcc libc6-dev
-    python3 -m pip install --no-cache-dir 'uv==0.9.13'
-    export UV_HTTP_TIMEOUT=360
-    export UV_PYTHON_INSTALL_DIR=/opt/osc-python
-    uv venv --managed-python --python 3.12.11 /opt/osc-qwen
-    uv pip install --no-cache --only-binary=:all: --python /opt/osc-qwen/bin/python 'vllm==0.10.2' 'transformers==4.55.4' 'jsonschema>=4.18,<5'
-    # Torch 2.8 supplies the same CUDA 12.8 and cuDNN 9 libraries used by Whisper.
-    ls /opt/osc-qwen/lib/python3.12/site-packages/nvidia/cudnn/lib/libcudnn.so.9
-    qwen_url=https://huggingface.co/Qwen/Qwen3-4B-AWQ/resolve/74d4bd2bd4bff9cafc9345221320bffb08b406a3
-    install -d /opt/qwen3-4b-awq
-    for file in config.json generation_config.json tokenizer.json tokenizer_config.json vocab.json merges.txt model.safetensors LICENSE; do
-      curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 "$qwen_url/$file?download=true" -o "/opt/qwen3-4b-awq/$file"
-    done
-    echo 'a7043493ebd993f5fea18794ad7b5b3e064a52023f392a7fcce7ce0984c341f0  /opt/qwen3-4b-awq/model.safetensors' | sha256sum --check -
-    ln -s /opt/osc-qwen/lib/python3.12/site-packages/nvidia /opt/osc-nvidia
+    sh install_qwen.sh
     install -m 644 highlight.py qwen_worker.py /usr/local/lib/opensource-clipping/
     providers=/usr/local/lib/opensource-clipping/clipping/providers
     install -d "$providers"
@@ -61,6 +47,14 @@ workspace:
     for module in base chunking parsing shortlist validation; do
       curl -fsSL --retry 3 --max-time 60 "$project_url/providers/$module.py" -o "$providers/$module.py"
     done
+    # Starwish mounts installed files separately from /. Count logical file sizes across mounts.
+    sizes=$(du -sb --total /opt /usr /etc /var /home)
+    used=$(printf '%s\n' "$sizes" | awk '$2=="total" {print $1}')
+    model_bytes=$(stat -c %s /opt/osc-llama/Qwen3-4B-Q4_K_M.gguf)
+    test "$used" -gt "$model_bytes"
+    printf '%s\n' "$sizes"
+    echo "WORKSPACE_INSTALL_BYTES=$used TARGET_BYTES=14000000000"
+    test "$used" -le 14000000000
 private: [harness.py, prompt.md, youtube_download.py]
 inputs:
   description: Attach one MP4 or provide one public YouTube URL in params.youtube_url. The source must cover every requested interval.

@@ -2,9 +2,9 @@
 
 import json
 import math
+import os
 from dataclasses import asdict, replace
 from pathlib import Path
-import os
 import re
 import shutil
 import subprocess
@@ -19,6 +19,13 @@ from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, prob
 
 
 TOOL_OUTPUT = Path("/job/tool-output")
+
+
+def report_stage(stage):
+    if dest := os.environ.get("OSC_RENDER_RECEIPT"):
+        pending = Path(dest + ".new")
+        pending.write_text(f"running {stage}\n", encoding="ascii")
+        pending.replace(dest)
 
 
 def tool_media(video_id, stage):
@@ -44,11 +51,8 @@ def choose_highlights(cues, stage, count):
         raise RenderError("Automatic selection needs speech or captions across the full video.")
     transcript = "\n".join(f"[{cue.start:.3f} - {cue.end:.3f}] {' '.join(cue.text.split())}" for cue in cues)
     output = stage / "selection.json"
-    command = ["/opt/osc-qwen/bin/python", str(Path(__file__).with_name("qwen_worker.py")), str(output), str(count)]
-    env = os.environ | {"VLLM_USE_V1": "0", "VLLM_ATTENTION_BACKEND": "XFORMERS", "HF_HUB_OFFLINE": "1",
-                        "VLLM_NO_USAGE_STATS": "1", "XDG_CACHE_HOME": str(stage / "cache"),
-                        "PYTHONIOENCODING": "utf-8"}
-    result = subprocess.run(command, input=transcript, text=True, encoding="utf-8", env=env)
+    command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), str(count)]
+    result = subprocess.run(command, input=transcript, text=True, encoding="utf-8")
     if result.returncode or not output.is_file():
         raise RenderError("Qwen could not select a highlight. See the workspace log.")
     return json.loads(output.read_text(encoding="utf-8"))
@@ -105,18 +109,21 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
         raise RenderError("Choose exactly one source: an MP4 or a supported public YouTube video.")
     with tempfile.TemporaryDirectory(prefix="cpu-video-job-", dir=output_dir.parent if video_id else None) as temp:
         stage = Path(temp)
+        report_stage("source")
         source = files[0] if files else tool_media(video_id, stage)
         model = WhisperTranscriber()
+        report_stage("captions")
         cues, language, origin = prepare_transcript(video_id, source, stage, model, subtitle_language)
         selections = []
         if automatic:
-            # Release Whisper's GPU weights before starting the isolated vLLM process.
+            # Release Whisper's GPU weights before starting the llama.cpp process.
             model.model = None
             # A final subtitle can extend past the last video frame. Keep the
             # candidates within the playable duration at our timestamp precision.
             media = probe(source)
             limit = math.floor(duration(media, video_stream(media)) * 1000) / 1000
             selection_cues = [replace(c, end=min(c.end, limit)) for c in cues if c.start < limit]
+            report_stage("selecting")
             selections = choose_highlights(selection_cues, stage, requested)
             intervals = normalize_ranges([{"start": pick["start"], "end": pick["end"]} for pick in selections])
         transcript = {"timebase": "absolute_source_seconds", "coverage": "full_source", "source": origin,
@@ -138,13 +145,15 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
                         "start_seconds": start, "end_seconds": end, "cues": [asdict(c) for c in absolute]})
             style = interval.get("font_style", font_style)
             title = selections[index - 1]["title"] if automatic else interval.get("title")
+            report_stage(f"render-{index}")
             record = render_interval(source, stage, start, end, source_offset=0, index=index,
                                      captions=local, font_style=style, thumbnail_title=title)
             record.update(caption_source=clip_origin, caption_language=clip_language,
                           caption_timebase="clip_seconds", word_timed_cues=sum(bool(c.words) for c in local))
             if automatic:
                 selection = selections[index - 1]
-                record.update(rank=index, selection_mode="automatic", model="Qwen/Qwen3-4B-AWQ", provider="vllm",
+                record.update(rank=index, selection_mode="automatic", model="Qwen/Qwen3-4B-GGUF",
+                              quantization="Q4_K_M", provider="llama.cpp",
                               title=selection["title"], reason=selection["reason"], viral_score=selection["viral_score"],
                               windows_evaluated=selection["windows_evaluated"])
             records.append(record)
