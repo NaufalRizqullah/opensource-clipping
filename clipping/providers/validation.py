@@ -23,6 +23,13 @@ def validate_analysis_config(cfg, *, probe=False, check_cache=True):
             with VllmProvider.from_cfg(cfg) as local:
                 local.validate()
         return
+    if provider == "litellm":
+        from importlib.util import find_spec
+        from .config import litellm_config_values
+        litellm_config_values(vars(cfg))
+        if find_spec("litellm") is None:
+            raise ProviderConfigError("The litellm package is not installed. Run: pip install litellm")
+        return
     if provider not in {"gemini", "nvidia"}:
         raise ProviderConfigError("AI provider tidak dikenal.")
     if voiceover and not getattr(cfg, "api_key_gemini", ""):
