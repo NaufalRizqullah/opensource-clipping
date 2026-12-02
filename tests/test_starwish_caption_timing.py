@@ -15,6 +15,28 @@ def timing(monkeypatch):
     return caption_timing
 
 
+@pytest.mark.parametrize(("style", "normal", "accent"), [
+    ("HORMOZI", "Montserrat", "Anton"), ("CINEMATIC", "Roboto", "Bebas Neue"),
+])
+def test_presets_share_srt_and_render_safe_thumbnail_title(timing, tmp_path, style, normal, accent):
+    cues = [timing.Cue(0, 1, "word", (timing.Word(0.2, 0.8, "word"),))]
+    srt, ass = tmp_path / "clip.srt", tmp_path / "clip.ass"
+    timing.write_captions(cues, srt, ass)
+    baseline = srt.read_bytes()
+    timing.write_captions(cues, srt, ass, style)
+    assert srt.read_bytes() == baseline
+    styled = ass.read_text(encoding="utf-8")
+    assert "WrapStyle: 1\n" in styled
+    assert (f"Style: Default,{normal},60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
+            "0,0,0,0,100,100,0,0,1,3,2.5,2,40,40,300,1\n") in styled
+    assert r"{\1c&H00FFFF&}word{\r}" in styled
+    assert r"\fn" not in styled and r"\fs" not in styled
+    cover = tmp_path / "cover.ass"
+    timing.write_thumbnail_title(cover, r"A {\pos(0,0)} title", style)
+    text = cover.read_text(encoding="utf-8")
+    assert f"Style: Default,{accent}," in text and r"{\pos" not in text and "title" in text
+
+
 @pytest.mark.parametrize("rate,frames", [(16000, (-32768, -16384, 0, 16384, 32767)), (16000, ()), (8000, (0,))])
 def test_whisper_consumes_normalized_pcm_without_reopening_media(timing, monkeypatch, tmp_path, rate, frames):
     np = pytest.importorskip("numpy")

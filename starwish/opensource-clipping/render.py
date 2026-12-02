@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from caption_timing import write_captions
+from caption_timing import write_captions, write_thumbnail_title
 
 
 WIDTH, HEIGHT = 720, 1280
@@ -100,7 +100,8 @@ def finish_render(stage, output_dir, records, transcript=None, requested_clips=N
         raise
 
 
-def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, captions=()):
+def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, captions=(),
+                    font_style="CLASSIC", thumbnail_title=None):
     if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end:
         raise RenderError("Use a finite interval with 0 <= start < end (seconds).")
     if not math.isfinite(source_offset) or not 0 <= source_offset <= start:
@@ -123,7 +124,7 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
     encode_options = {}
     if captions:
         srt, ass = clip.with_suffix(".srt"), clip.with_suffix(".ass")
-        write_captions(captions, srt, ass)
+        write_captions(captions, srt, ass, font_style)
         # The ASS events use clip-relative time. Only a generated basename enters this filter.
         vf += f",setpts=PTS-STARTPTS,ass=filename={ass.name}"
         encode_options["cwd"] = stage
@@ -147,14 +148,24 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
         raise RenderError("The rendered duration does not match the requested interval.")
     run_media([*FFMPEG, "-i", str(clip), "-map", "0:v:0", "-map", "0:a:0?", "-f", "null", "-"],
               "Clip decode verification")
-    run_media([*FFMPEG, "-i", str(clip), "-map", "0:v:0", "-frames:v", "1", "-q:v", "2", str(thumb)],
-              "Thumbnail encoding")
+    if thumbnail_title:
+        title_track = thumb.with_suffix(".ass")
+        write_thumbnail_title(title_track, thumbnail_title, font_style)
+        # Sample the source so burned-in subtitles cannot collide with the cover title.
+        seek = start - source_offset + min(5, length / 2)
+        vf = f"{PORTRAIT_FILTER},setpts=PTS-STARTPTS,drawbox=color=black@0.5:t=fill,ass=filename={title_track.name}"
+        run_media([*FFMPEG, "-ss", f"{seek:.6f}", *MP4_INPUT, "-i", str(source), "-map", f"0:{original['index']}",
+                   "-vf", vf, "-frames:v", "1", "-q:v", "2", str(thumb)], "Titled thumbnail encoding", cwd=stage)
+    else:
+        run_media([*FFMPEG, "-i", str(clip), "-map", "0:v:0", "-frames:v", "1", "-q:v", "2", str(thumb)],
+                  "Thumbnail encoding")
     image = video_stream(probe(thumb))
     if (image["codec_name"], image["width"], image["height"]) != ("mjpeg", WIDTH, HEIGHT):
         raise RenderError("The thumbnail failed verification.")
     return {
         "start_seconds": start, "end_seconds": end, "duration_seconds": actual,
         "width": WIDTH, "height": HEIGHT, "has_audio": has_audio,
+        "font_style": font_style, "thumbnail_title": thumbnail_title,
         "video": clip.name, "thumbnail": thumb.name, "subtitle": subtitle, "caption_count": len(captions),
     }
 

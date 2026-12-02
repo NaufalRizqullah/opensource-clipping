@@ -1,6 +1,10 @@
 # Render klip di Starwish
 
-Agen `opensource-clipping` versi `0.6.0` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+Agen `opensource-clipping` versi `0.7.1` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+
+### Build untuk rentang manual
+
+Untuk merender 1–3 rentang yang sudah diketahui, jalankan `python starwish/build_manual.py <direktori-baru>` dari akar repo (memerlukan PyYAML). Gunakan direktori hasil sebagai paket `starwish doctor` dan `starwish dev`. Profil T4 ini memasang FFmpeg, font Studio, dan Whisper medium dengan CTranslate2 serta pustaka CUDA. Paket tidak mengunduh Qwen, vLLM, atau PyTorch. Isi `params.ranges` untuk setiap job. Tiap rentang dapat menyertakan `title` dan `font_style`. Untuk pemilihan otomatis, gunakan paket utama di `starwish/opensource-clipping`.
 
 ## Apa yang dikirim dan diterima pelanggan?
 
@@ -50,7 +54,24 @@ Contoh `params` berikut mengambil 45 detik di menit keenam dari video YouTube.
 
 Isi `ranges` dengan satu sampai tiga pasangan `start` dan `end`. Keduanya menerima angka dalam detik (misalnya `360` dan `405`) atau teks dalam format `MM:SS` dan `HH:MM:SS`, dengan pecahan detik opsional seperti `"06:00.5"`. Nilai awal minimal nol dan nilai akhir harus lebih besar. Untuk mengulang hasil URL dari versi lama, kirim `"ranges": [{"start": 0.2, "end": 59.6}]`.
 
-Untuk YouTube, agen memprioritaskan video H.264 hingga 720p dan audio AAC jika tersedia. Klip pertama mendapat nama `clip.mp4` dan `thumbnail.jpg` (frame pertama). Klip berikutnya memakai `clip_2.mp4`, `thumbnail_2.jpg`, lalu `clip_3.mp4`, `thumbnail_3.jpg`, sesuai urutan permintaan. `metadata.json` memuat daftar `clips` berisi nama file, waktu absolut di sumber, durasi hasil, dimensi, dan keberadaan audio per klip. Field tingkat atas tetap berisi data klip pertama agar permintaan lama dapat dibaca dengan cara yang sama. [Manifest agen](opensource-clipping/agent.yaml)
+Klip pertama mendapat nama `clip.mp4` dan `thumbnail.jpg`. Klip berikutnya memakai akhiran `_2` dan `_3` sesuai urutan permintaan. Setiap entri dalam `metadata.json` mencatat nama file, waktu sumber, dimensi, audio, `font_style`, dan `thumbnail_title`. [Manifest agen](opensource-clipping/agent.yaml)
+
+### Preset subtitle dan thumbnail berjudul
+
+`font_style` berlaku untuk seluruh job. Defaultnya `CLASSIC`. Preset `HORMOZI` memakai Montserrat dan `CINEMATIC` memakai Roboto. Keduanya mengikuti karaoke standar Studio. Pada video vertikal 720 × 1280, ukuran font ASS adalah 60 dan margin bawah 300. Kata aktif disorot kuning selama waktu kata dari sumber. Judul thumbnail memakai Anton atau Bebas Neue sesuai preset. File SRT menggunakan teks biasa dan waktu relatif terhadap klip.
+
+Pada mode otomatis, Qwen memberi judul untuk setiap thumbnail. Untuk merender ulang, salin waktu dan judul dari metadata hasil sebelumnya ke `ranges`. Satu rentang dapat mengganti preset job. Thumbnail berjudul mengambil frame sumber pada detik ke-5 atau pertengahan klip, mana yang lebih awal, lalu menambahkan lapisan gelap dan judul. Rentang tanpa judul mendapat thumbnail frame pertama.
+
+```json
+{
+  "youtube_url": "https://www.youtube.com/watch?v=mewsIHj4xmw",
+  "font_style": "HORMOZI",
+  "ranges": [
+    {"start": 788.699, "end": 818.699, "title": "I'm So Ready"},
+    {"start": 1212.418, "end": 1245.605, "title": "Overwhelmed Reaction", "font_style": "CINEMATIC"}
+  ]
+}
+```
 
 ## Subtitle, transkrip, dan sinkronisasi
 

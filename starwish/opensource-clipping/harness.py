@@ -11,26 +11,29 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 from clip_ranges import normalize_ranges, validate_clip_count
+from caption_timing import validate_font_style
 
 
 # CTranslate2 uses CUDA 12 libraries from workspace.install with the host GPU driver.
 WORKSPACE_COMMAND = (
-    'LD_LIBRARY_PATH="/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cublas/lib:'
-    '/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cudnn/lib:'
-    '/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:'
-    '/opt/osc-qwen/lib/python3.12/site-packages/nvidia/cuda_nvrtc/lib'
+    'LD_LIBRARY_PATH="/opt/osc-nvidia/cublas/lib:'
+    '/opt/osc-nvidia/cudnn/lib:'
+    '/opt/osc-nvidia/cuda_runtime/lib:'
+    '/opt/osc-nvidia/cuda_nvrtc/lib'
     '${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" python3 /usr/local/lib/opensource-clipping/workspace_job.py'
 )
 
 
 def requested_video(params):
-    supported = {"youtube_url", "clips", "ranges", "subtitle_language", "source_height", "exact_source_height"}
+    supported = {"youtube_url", "clips", "ranges", "subtitle_language", "source_height", "exact_source_height", "font_style"}
     if not isinstance(params, dict) or params.keys() - supported:
         raise ValueError("Unsupported parameter. Supported: " + ", ".join(sorted(supported)))
     if "clips" in params:
         validate_clip_count(params["clips"])
         if "youtube_url" not in params or "ranges" in params:
             raise ValueError("Use clips with a YouTube URL and omit manual ranges.")
+    if "font_style" in params:
+        validate_font_style(params["font_style"])
     if "exact_source_height" in params and (type(params["exact_source_height"]) is not bool or "youtube_url" not in params):
         raise ValueError("exact_source_height requires a YouTube URL and a boolean.")
     if "source_height" in params:
@@ -125,10 +128,10 @@ class Workspace:
             time.sleep(5)
 
     def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False,
-               clips=None):
+               clips=None, font_style=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.6.0"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.7.1"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -136,6 +139,8 @@ class Workspace:
         if not any(tool["name"] == "run_command" for tool in available["tools"]):
             raise RuntimeError("The workspace does not offer run_command.")
         payload = {"video_id": video_id}
+        if font_style is not None:
+            payload["font_style"] = validate_font_style(font_style)
         if clips is not None:
             payload["clips"] = clips
         if video_id is not None:
@@ -169,22 +174,24 @@ class Workspace:
             raise RuntimeError("Workspace render did not finish. Check the workspace command log and input media.")
 
 
-def main():
+def main(*, manual_only=False):
     request_file = Path(os.environ.get("STARWISH_REQUEST_FILE", "/job/request.json"))
     job = json.loads(request_file.read_text(encoding="utf-8"))
     params = job.get("params")
     params = {} if params is None else params
     video_id = requested_video(params)
     ranges = normalize_ranges(params["ranges"]) if "ranges" in params else None
+    if manual_only and (ranges is None or "clips" in params):
+        raise ValueError("The manual render build requires one to three explicit ranges.")
     language = params.get("subtitle_language")
     if "subtitle_language" in params and (not isinstance(language, str) or not re.fullmatch("[a-z]{2}", language)):
         raise ValueError("subtitle_language must be a two-letter lowercase language code.")
     Workspace().render(video_id, ranges, language, params.get("source_height", 1080),
-                       params.get("exact_source_height", False), params.get("clips"))
+                       params.get("exact_source_height", False), params.get("clips"), params.get("font_style"))
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main(manual_only=sys.argv[1:] == ["--manual"])
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
         sys.exit(f"Job failed: {exc}")

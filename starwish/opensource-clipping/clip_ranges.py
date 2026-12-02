@@ -3,6 +3,8 @@
 import math
 import re
 
+from caption_timing import validate_font_style
+
 
 _CLOCK = re.compile(r"(?:(?P<hours>[0-9]+):)?(?P<minutes>[0-9]+):(?P<seconds>[0-5][0-9](?:\.[0-9]+)?)")
 
@@ -39,10 +41,19 @@ def normalize_ranges(value):
         raise ValueError("Provide between one and three ranges.")
     result = []
     for index, item in enumerate(value, start=1):
-        if not isinstance(item, dict) or item.keys() != {"start", "end"}:
-            raise ValueError(f"Range {index} requires exactly start and end.")
+        if (not isinstance(item, dict) or not {"start", "end"} <= item.keys()
+                or item.keys() - {"start", "end", "title", "font_style"}):
+            raise ValueError(f"Range {index} requires start and end, with optional title and font_style.")
         start, end = _seconds(item["start"]), _seconds(item["end"])
         if end <= start:
             raise ValueError(f"Range {index} must end after its start.")
-        result.append({"start": start, "end": end})
+        interval = {"start": start, "end": end}
+        if "title" in item:
+            title = item["title"]
+            if not isinstance(title, str) or not title.strip() or len(title) > 160 or not title.isprintable():
+                raise ValueError(f"Range {index} title must contain 1 to 160 printable characters.")
+            interval["title"] = title.strip()
+        if "font_style" in item:
+            interval["font_style"] = validate_font_style(item["font_style"])
+        result.append(interval)
     return result

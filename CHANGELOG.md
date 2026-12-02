@@ -8,7 +8,13 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
-## [Unreleased]
+## [v1.17.4]
+
+- Starwish agent `0.7.1` supports a separate manual-range T4 build with the same typography, audio and Whisper fallback. It installs the CUDA libraries directly and omits the automatic highlight model and its runtime.
+
+- Starwish agent `0.7.1` uses the Studio portrait font size, margins, wrapping, outline, shadow and standard yellow karaoke highlight for HORMOZI and CINEMATIC subtitles.
+
+- Starwish agent `0.7.0` adds HORMOZI and CINEMATIC subtitle presets and JPEG covers with each Qwen highlight title. Manual ranges can reuse a saved title and set their own preset.
 
 - Starwish agent `0.6.0` accepts `clips` from 1 to 3 for automatic YouTube selection, defaulting to one. The ranked clips have separate media and subtitles. Metadata reports the requested and returned counts and explains a shortfall.
 
