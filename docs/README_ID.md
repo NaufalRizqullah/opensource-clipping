@@ -54,7 +54,7 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 | Fitur | Deskripsi |
 |---|---|
 | **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (large-v3) |
-| **AI Content Curator** | **Google Gemini**, **NVIDIA NIM**, atau **vLLM** milik sendiri menganalisis konteks, memilih momen, dan membuat metadata |
+| **AI Content Curator** | Menganalisis transkrip video, memilih momen highlight, dan membuat metadata menggunakan Google Gemini, NVIDIA NIM, vLLM self-hosted, atau LiteLLM. |
 | **Smart Auto-Framing** | Pelacakan wajah via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** dengan algoritma Smooth Pan, Deadzone & anti-jitter |
 | **Cinematic Teaser Hook** | Hook 3 detik dengan overlay gelap, cinematic bars, dan transisi **TV Glitch** |
 | **Karaoke Subtitles** | Subtitle `.ASS` yang menyala per-kata (gaya Alex Hormozi / Veed) |
@@ -286,6 +286,70 @@ python main.py --url "https://www.instagram.com/reel/123456789/" --source instag
 python main.py --url "https://drive.google.com/file/d/1234567890/view" --source gdrive --clips 3
 ```
 
+### Menggunakan LiteLLM (Provider AI Opsional)
+
+LiteLLM memungkinkan penggunaan berbagai model AI dari
+OpenAI, Anthropic, Google Vertex AI, OpenRouter, serta
+model lokal melalui inference server seperti Ollama.
+
+Instal dependensi opsional dari direktori utama proyek:
+
+```bash
+pip install -r requirements/litellm.txt
+```
+
+**Contoh 1: OpenAI**
+
+Tambahkan konfigurasi berikut pada file `.env`:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=openai/gpt-4o
+OPENAI_API_KEY=your_openai_api_key
+```
+
+Jalankan proses clipping:
+
+```bash
+python main.py --url "URL_VIDEO" --ai-provider litellm --litellm-model "openai/gpt-4o" --clips 5
+```
+
+**Contoh 2: Model lokal dengan Ollama (Eksperimental)**
+
+Instal Ollama dan unduh model:
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+Pastikan server Ollama sudah berjalan, kemudian
+tambahkan konfigurasi berikut pada file `.env`:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=ollama_chat/qwen2.5:7b
+OLLAMA_API_BASE=http://localhost:11434
+```
+
+Jalankan proses clipping:
+
+```bash
+python main.py --url "URL_VIDEO" --ai-provider litellm --litellm-model "ollama_chat/qwen2.5:7b" --clips 5
+```
+
+Model lokal tidak memerlukan API cloud berbayar, tetapi
+membutuhkan kapasitas RAM, VRAM, dan context length
+yang memadai.
+
+> LiteLLM bersifat opsional. Gemini tetap menjadi
+> provider AI default.
+> Jaga kerahasiaan API key dan jangan commit file `.env`.
+
+Lihat [Konfigurasi AI Provider](providers.md) dan
+[Dokumentasi LiteLLM](https://docs.litellm.ai/)
+untuk informasi lebih lanjut.
+
+
 ## ⚙️ Opsi CLI
 
 ```
@@ -300,7 +364,8 @@ python main.py --help
 | `--clips`, `-n` | `7` | Jumlah klip highlight yang dihasilkan |
 | `--ratio`, `-r` | `9:16` | Rasio aspek output (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Batas tinggi resolusi source saat download (`max`, `1080`, `1440`, `2160`, dst.) |
-| `--ai-provider` | `gemini` | Provider analisis (`gemini`, `nvidia`, atau `vllm`). Lihat [konfigurasi provider](providers.md). |
+| `--ai-provider` | `gemini` | Provider analisis (`gemini`, `nvidia`, `vllm`, atau `litellm`). Lihat [konfigurasi provider](providers.md). |
+| `--litellm-model` | `LITELLM_MODEL` | Nama model LiteLLM beserta prefix provider (misal `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Nama model untuk NVIDIA NIM API (misal `deepseek-ai/deepseek-v3`). |
 | `--render-height` | `1080` | Target tinggi output render (`1080`, `1440`, `2160`, `source`) |
 | `--video-bitrate` | `auto` | Target bitrate video (misal 8M, 12M, auto). 'auto' menyesuaikan resolusi. |

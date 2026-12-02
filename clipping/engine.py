@@ -977,12 +977,30 @@ def analyze_with_vllm(transkrip_lengkap: str, cfg) -> list[dict]:
         )
 
 
+def analyze_with_litellm(transcript: str, cfg) -> list[dict]:
+    """Analyze through the LiteLLM SDK (provider chosen by LITELLM_MODEL), with no cloud fallback."""
+    from clipping.providers.litellm import LiteLLMProvider
+    from clipping.providers.schema import build_clips_schema
+
+    prompt = get_analysis_prompt(transcript, cfg.jumlah_clip, cfg.durasi_hook, cfg=cfg)
+    return LiteLLMProvider.from_cfg(cfg).generate_clips(
+        prompt,
+        build_clips_schema(TARGET_ACCOUNTS),
+        transcript=transcript,
+        requested_clips=cfg.jumlah_clip,
+        min_duration=MIN_CLIP_DURATION,
+        max_duration=MAX_CLIP_DURATION,
+    )
+
+
 def analyze_with_ai(transkrip_lengkap: str, cfg) -> list[dict]:
     """Dispatch analysis; retain legacy NVIDIA-to-Gemini fallback only."""
     cfg.ai_run_meta = None
     provider = getattr(cfg, "ai_provider", "gemini")
     if provider == "vllm":
         return analyze_with_vllm(transkrip_lengkap, cfg)
+    if provider == "litellm":
+        return analyze_with_litellm(transkrip_lengkap, cfg)
 
     if provider == "nvidia":
         if not cfg.api_key_nvidia:

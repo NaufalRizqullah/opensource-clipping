@@ -209,6 +209,7 @@ def test_gemini_facade_keeps_live_prompt_retry_and_timeout_patch_points(engine, 
         ("nvidia", False, False, ["gemini"]),
         ("nvidia", True, True, ["nvidia", "gemini"]),
         ("vllm", False, False, ["vllm"]),
+        ("litellm", False, False, ["litellm"]),
     ],
 )
 def test_dispatch_preserves_cloud_fallback(
@@ -230,7 +231,7 @@ def test_dispatch_preserves_cloud_fallback(
             return CLIPS
         return analyze
 
-    for name in ("gemini", "nvidia", "vllm"):
+    for name in ("gemini", "nvidia", "vllm", "litellm"):
         monkeypatch.setattr(engine, f"analyze_with_{name}", implementation(name))
     assert engine.analyze_with_ai("Test transcript", cfg) is CLIPS
     assert calls == expected_calls

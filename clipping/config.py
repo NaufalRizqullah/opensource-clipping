@@ -457,9 +457,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--ai-provider",
-        choices=["gemini", "nvidia", "vllm"],
+        choices=["gemini", "nvidia", "vllm", "litellm"],
         default=AI_PROVIDER,
-        help="AI provider for video analysis (gemini, nvidia, or self-hosted vllm).",
+        help="AI provider for video analysis (gemini, nvidia, self-hosted vllm, or litellm).",
     )
     p.add_argument(
         "--nvidia-model",
@@ -467,6 +467,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Model name for NVIDIA NIM API (e.g. deepseek-ai/deepseek-v3).",
     )
     p.add_argument("--gemini-model", default=GEMINI_MODEL, help="Gemini model name")
+    p.add_argument("--litellm-model", default=None,
+                   help="LiteLLM model with provider prefix, e.g. anthropic/claude-sonnet-4-5 (default: LITELLM_MODEL).")
     p.add_argument("--vllm-model", default=None, help="vLLM served model/alias (default: VLLM_MODEL or Gemma 4 E2B QAT 4-bit).")
     p.add_argument("--vllm-chunk-transcript", action="store_true",
                    help="Analyze the full transcript in sections if it exceeds the vLLM context limit.")
@@ -960,4 +962,7 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
     if cfg.ai_provider == "vllm" and (not cfg.load_gemini_json or cfg.voiceover):
         from clipping.providers.config import vllm_config_values
         vars(cfg).update(vllm_config_values(vars(args)))
+    if cfg.ai_provider == "litellm" and (not cfg.load_gemini_json or cfg.voiceover):
+        from clipping.providers.config import litellm_config_values
+        vars(cfg).update(litellm_config_values(vars(args)))
     return cfg

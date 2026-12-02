@@ -52,7 +52,7 @@ Special thanks to our sponsors for supporting this project.
 | Feature | Description |
 |---|---|
 | **AI Transcriber** | Word-level transcription using **Faster-Whisper** (large-v3) |
-| **AI Content Curator** | **Google Gemini**, **NVIDIA NIM**, or self-hosted **vLLM** analyzes context, selects highlights, and generates metadata |
+| **AI Content Curator** | Analyzes video transcripts, selects highlights, and generates metadata using Google Gemini, NVIDIA NIM, self-hosted vLLM, or LiteLLM. |
 | **Smart Auto-Framing** | Face-tracking via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** with Smooth Pan, Deadzone & anti-jitter algorithms |
 | **Cinematic Teaser Hook** | 3-second hook with dark overlay, cinematic bars, and **TV Glitch** transition |
 | **Karaoke Subtitles** | Word-by-word highlighted `.ASS` subtitles (Alex Hormozi / Veed style) |
@@ -284,6 +284,66 @@ python main.py --url "https://www.instagram.com/reel/123456789/" --source instag
 python main.py --url "https://drive.google.com/file/d/1234567890/view" --source gdrive --clips 3
 ```
 
+### Using LiteLLM (Optional AI Provider)
+
+LiteLLM provides access to additional AI models from OpenAI,
+Anthropic, Google Vertex AI, OpenRouter, and self-hosted
+inference servers such as Ollama.
+
+Install the optional dependency from the project root:
+
+```bash
+pip install -r requirements/litellm.txt
+```
+
+**Example 1: OpenAI**
+
+Add the following configuration to your `.env` file:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=openai/gpt-4o
+OPENAI_API_KEY=your_openai_api_key
+```
+
+Run the clipping pipeline:
+
+```bash
+python main.py --url "VIDEO_URL" --ai-provider litellm --litellm-model "openai/gpt-4o" --clips 5
+```
+
+**Example 2: Local model with Ollama (Experimental)**
+
+Install Ollama and download the model:
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+Ensure the Ollama server is running, then configure `.env`:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=ollama_chat/qwen2.5:7b
+OLLAMA_API_BASE=http://localhost:11434
+```
+
+Run the clipping pipeline:
+
+```bash
+python main.py --url "VIDEO_URL" --ai-provider litellm --litellm-model "ollama_chat/qwen2.5:7b" --clips 5
+```
+
+Local models do not require a paid cloud API, but sufficient
+RAM, GPU memory, and context length are required.
+
+> LiteLLM is optional. Gemini remains the default AI provider.
+> Keep API keys private and never commit your `.env` file.
+
+See [AI Provider Configuration](docs/providers.md) and
+[LiteLLM Documentation](https://docs.litellm.ai/)
+for more information.
+
 ## ⚙️ CLI Options
 
 ```
@@ -298,7 +358,8 @@ python main.py --help
 | `--clips`, `-n` | `7` | Number of highlight clips to generate |
 | `--ratio`, `-r` | `9:16` | Output aspect ratio (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Preferred source download max height (`max`, `1080`, `1440`, `2160`, etc.) |
-| `--ai-provider` | `gemini` | AI provider for analysis (`gemini`, `nvidia`, or `vllm`). See [provider settings](docs/providers.md). |
+| `--ai-provider` | `gemini` | AI provider for analysis (`gemini`, `nvidia`, `vllm`, or `litellm`). See [provider settings](docs/providers.md). |
+| `--litellm-model` | `LITELLM_MODEL` | LiteLLM model name with provider prefix (e.g. `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Model name for NVIDIA NIM API (e.g. `deepseek-ai/deepseek-v3`). |
 | `--render-height` | `1080` | Target render output height (`1080`, `1440`, `2160`, `source`) |
 | `--video-bitrate` | `auto` | Target video bitrate (e.g. 8M, 12M, auto). 'auto' scales based on resolution. |
