@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from html import escape
 from math import isfinite
 from pathlib import Path
+import textwrap
 
 
 @dataclass(frozen=True)
@@ -88,20 +89,46 @@ def clip_cues(cues, start, end):
     return sorted(result, key=lambda c: c.start)
 
 
-_ASS_HEADER = """[Script Info]
+_PLAY_RES_Y = 1280
+
+
+def validate_font_style(value):
+    if value not in ("CLASSIC", "HORMOZI", "CINEMATIC"):
+        raise ValueError("font_style must be CLASSIC, HORMOZI or CINEMATIC.")
+    return value
+
+
+def _ass_header(font, size, *, bold=0, outline=3, shadow=1, align=2, margin_v,
+                margin_lr=42, wrap=0, outline_color="&H00191919"):
+    return f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 720
-PlayResY: 1280
-WrapStyle: 0
+PlayResY: {_PLAY_RES_Y}
+WrapStyle: {wrap}
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,45,&H00FFFFFF,&H00FFFFFF,&H00191919,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,42,42,104,1
+Style: Default,{font},{size},&H00FFFFFF,&H00FFFFFF,{outline_color},&H80000000,{bold},0,0,0,100,100,0,0,1,{outline},{shadow},{align},{margin_lr},{margin_lr},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+
+
+def _caption_header(font_style):
+    if validate_font_style(font_style) == "CLASSIC":
+        return _ass_header("DejaVu Sans", 45, bold=-1, margin_v=104)
+
+    # The harness and the YouTube tool also import this module, but only the
+    # render workspace needs the same config that Web Studio imports.
+    from clipping import config
+
+    scale = _PLAY_RES_Y / 1920
+    return _ass_header(config.DAFTAR_FONT[font_style]["utama"]["nama"],
+                       int(config.ASS_FONT_916 * scale), align=config.ASS_ALIGN_916,
+                       margin_v=int(config.ASS_MARGIN_916 * scale), margin_lr=int(60 * scale),
+                       wrap=1, outline_color="&H00000000", outline=3, shadow=2.5)
 
 
 def _stamp(ticks, resolution):
@@ -141,8 +168,9 @@ def _ass_events(cue):
         yield cursor, cue.end, "".join(plain).strip()
 
 
-def write_captions(cues, srt_path, ass_path):
+def write_captions(cues, srt_path, ass_path, font_style="CLASSIC"):
     """Write a plain SRT sidecar and an ASS subtitle track for the portrait renderer."""
+    header = _caption_header(font_style)
     srt = []
     dialogues = []
     for cue in cues:
@@ -156,4 +184,18 @@ def write_captions(cues, srt_path, ass_path):
             if end_cs > begin_cs:
                 dialogues.append(f"Dialogue: 0,{_stamp(begin_cs, 100)},{_stamp(end_cs, 100)},Default,,0,0,0,,{line}\n")
     Path(srt_path).write_text("".join(srt), encoding="utf-8")
-    Path(ass_path).write_text(_ASS_HEADER + "".join(dialogues), encoding="utf-8")
+    Path(ass_path).write_text(header + "".join(dialogues), encoding="utf-8")
+
+
+def write_thumbnail_title(path, title, font_style):
+    font = "DejaVu Sans"
+    if validate_font_style(font_style) != "CLASSIC":
+        from clipping.config import DAFTAR_FONT
+
+        font = DAFTAR_FONT[font_style]["khusus"]["nama"]
+    # Escape the title before adding our own ASS line breaks.
+    lines = textwrap.wrap(_ass_text(_clean(title)), width=14)
+    size = min(82, 990 // max(1, len(lines)))
+    header = _ass_header(font, size, outline=4, align=5, margin_v=0)
+    text = r"\N".join(lines)
+    path.write_text(header + f"Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{text}\n", encoding="utf-8")

@@ -1,5 +1,6 @@
 *
 !agent.yaml
+!install_render.sh
 !prompt.md
 !harness.py
 !youtube_download.py

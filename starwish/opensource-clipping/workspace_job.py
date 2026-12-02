@@ -14,7 +14,7 @@ import tempfile
 from media_parts import join_parts
 from clip_ranges import normalize_ranges, validate_clip_count
 from caption_sources import WhisperTranscriber
-from caption_timing import Cue, Word, clip_cues
+from caption_timing import Cue, Word, clip_cues, validate_font_style
 from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, probe, render_interval, run_media, video_stream
 
 
@@ -89,7 +89,8 @@ def to_source_clock(cue, offset):
     return replace(cue, start=cue.start + offset, end=cue.end + offset, words=words)
 
 
-def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None):
+def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None, font_style="CLASSIC"):
+    validate_font_style(font_style)
     automatic = video_id is not None and ranges is None
     if not automatic and clips is not None:
         raise ValueError("Use clips with a YouTube URL and omit manual ranges.")
@@ -135,8 +136,10 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
                     clip_origin = model.source
                     transcript["supplements"].append({"source": clip_origin, "language": clip_language,
                         "start_seconds": start, "end_seconds": end, "cues": [asdict(c) for c in absolute]})
+            style = interval.get("font_style", font_style)
+            title = selections[index - 1]["title"] if automatic else interval.get("title")
             record = render_interval(source, stage, start, end, source_offset=0, index=index,
-                                     captions=local)
+                                     captions=local, font_style=style, thumbnail_title=title)
             record.update(caption_source=clip_origin, caption_language=clip_language,
                           caption_timebase="clip_seconds", word_timed_cues=sum(bool(c.words) for c in local))
             if automatic:
@@ -152,7 +155,7 @@ if __name__ == "__main__":
     try:
         job = json.load(sys.stdin)
         process(Path("/job/input"), Path("/job/output"), job["video_id"], job.get("ranges"),
-                job.get("subtitle_language"), job.get("clips"))
+                job.get("subtitle_language"), job.get("clips"), job.get("font_style", "CLASSIC"))
     except (RenderError, ValueError, OSError) as exc:
         sys.exit(f"Render failed: {exc}")
     print("STARWISH_CPU_CLIP_COMPLETE")

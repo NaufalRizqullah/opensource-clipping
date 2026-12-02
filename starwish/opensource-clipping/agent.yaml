@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.6.0
+version: 0.7.1
 description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
@@ -37,9 +37,8 @@ workspace:
   gpu: t4
   install: |
     set -eu
-    apt-get update
-    apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core ca-certificates curl gcc libc6-dev
-    python3 -m pip install --no-cache-dir --only-binary=:all: 'faster-whisper==1.2.1' 'ctranslate2==4.6.3' 'huggingface-hub>=0.21,<1'
+    sh install_render.sh
+    apt-get install -y --no-install-recommends gcc libc6-dev
     python3 -m pip install --no-cache-dir 'uv==0.9.13'
     export UV_HTTP_TIMEOUT=360
     export UV_PYTHON_INSTALL_DIR=/opt/osc-python
@@ -53,26 +52,14 @@ workspace:
       curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 "$qwen_url/$file?download=true" -o "/opt/qwen3-4b-awq/$file"
     done
     echo 'a7043493ebd993f5fea18794ad7b5b3e064a52023f392a7fcce7ce0984c341f0  /opt/qwen3-4b-awq/model.safetensors' | sha256sum --check -
-    model_url=https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f
-    install -d /opt/whisper-medium
-    for file in config.json vocabulary.txt tokenizer.json model.bin; do
-      curl --fail --silent --show-error --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 420 \
-        "$model_url/$file?download=true" --output "/opt/whisper-medium/$file"
-    done
-    sha256sum --check - <<'SHA256'
-    3622a2ddc41ec0e0fd4e68c13c6830f03b90c38d89aaad184de02c8c642cf807  /opt/whisper-medium/config.json
-    34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913  /opt/whisper-medium/vocabulary.txt
-    fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab  /opt/whisper-medium/tokenizer.json
-    9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae  /opt/whisper-medium/model.bin
-    SHA256
-    install -d /usr/local/lib/opensource-clipping
-    install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py render.py workspace_job.py highlight.py qwen_worker.py /usr/local/lib/opensource-clipping/
-    # Copy the same MIT-licensed shortlist helpers used by the project CLI at this revision.
+    ln -s /opt/osc-qwen/lib/python3.12/site-packages/nvidia /opt/osc-nvidia
+    install -m 644 highlight.py qwen_worker.py /usr/local/lib/opensource-clipping/
     providers=/usr/local/lib/opensource-clipping/clipping/providers
     install -d "$providers"
-    touch "$providers/../__init__.py" "$providers/__init__.py"
+    touch "$providers/__init__.py"
+    project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
     for module in base chunking parsing shortlist validation; do
-      curl -fsSL --retry 3 --max-time 60 "https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping/providers/$module.py" -o "$providers/$module.py"
+      curl -fsSL --retry 3 --max-time 60 "$project_url/providers/$module.py" -o "$providers/$module.py"
     done
 private: [harness.py, prompt.md, youtube_download.py]
 inputs:
@@ -104,6 +91,11 @@ inputs:
         type: string
         pattern: '^[a-z]{2}$'
         description: Optional preferred two-letter source language, such as en or id. Subtitles are in the spoken language.
+      font_style:
+        type: string
+        enum: [CLASSIC, HORMOZI, CINEMATIC]
+        default: CLASSIC
+        description: Subtitle and thumbnail typography for all clips. A range may override it.
       ranges:
         type: array
         minItems: 1
@@ -114,6 +106,15 @@ inputs:
           additionalProperties: false
           required: [start, end]
           properties:
+            title:
+              type: string
+              minLength: 1
+              maxLength: 160
+              description: Title to print on the thumbnail, such as the Qwen title from a previous job.
+            font_style:
+              type: string
+              enum: [CLASSIC, HORMOZI, CINEMATIC]
+              description: Typography for this range.
             start:
               type: [number, string]
               minimum: 0
@@ -130,7 +131,7 @@ inputs:
       min_count: 0
       max_count: 1
 outputs:
-  description: Each interval produces a portrait MP4, its first-frame JPEG and an SRT when captions are present. Metadata includes the source times and, for an automatic highlight, its title and selection reason. The transcript uses the source timeline.
+  description: Each interval produces a portrait MP4, a JPEG with the Qwen or supplied range title when available, and an SRT when captions are present. Metadata records the typography, cover title and source times. Automatic clips also include a selection reason.
   files:
     - {name: clip.mp4, type: video/mp4, required: true}
     - {name: thumbnail.jpg, type: image/jpeg, required: true}
