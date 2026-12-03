@@ -1,6 +1,6 @@
 # Render klip di Starwish
 
-Agen `opensource-clipping` versi `0.7.2` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Setiap klip mengambil bagian tengah gambar dalam format vertikal 720 × 1280, memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+Agen `opensource-clipping` versi `0.14.0` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Secara default, setiap klip mengambil bagian tengah gambar sesuai rasio yang dipilih (default vertikal 1080 × 1920), memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
 
 ### Build untuk rentang manual
 
@@ -15,7 +15,7 @@ Pilih satu sumber yang Anda berhak proses. Waktu mulai dan akhir setiap klip dih
 | MP4 | Lampirkan satu file MP4. Jika parameter kosong, rentangnya 0,2–59,6 detik. |
 | YouTube publik | Kirim `{"youtube_url": "https://www.youtube.com/watch?v=kR8bhkVAgBY"}` melalui kolom `params`. Akses bergantung pada YouTube. Jika YouTube meminta login dari IP pusat data, gunakan lampiran MP4. |
 
-Agen memilih resolusi sumber tertinggi dengan audio sampai 1080p secara default. Sebelum mengunduh, tool membandingkan ukuran sumber dan kebutuhan ruang sementara dengan sisa disk. Jika 720p melebihi kapasitas dan 480p muat, agen mengambil 480p. Log CPU mencatat ukuran dalam byte, dasar pengukuran, dan format yang dipilih. Untuk 2K gunakan `"source_height": 1440` dan untuk 4K gunakan `"source_height": 2160` bersama `youtube_url`. Batas dihitung pada sisi pendek gambar. Klip keluaran berukuran 720 × 1280. Audio boleh tersedia terpisah. Pada resolusi sama, agen mengutamakan MP4. Sumber dalam kontainer lain dikonversi menjadi MP4 untuk render. Log tool mencatat resolusi, kontainer, dan codec yang ditawarkan dan dipilih, status runtime JavaScript, versi yt-dlp dan EJS, serta kategori warning yang disaring.
+Agen memilih resolusi sumber tertinggi dengan audio sampai 1080p secara default. Sebelum mengunduh, tool membandingkan ukuran sumber dan kebutuhan ruang sementara dengan sisa disk. Jika 720p melebihi kapasitas dan 480p muat, agen mengambil 480p. Log CPU mencatat ukuran dalam byte, dasar pengukuran, dan format yang dipilih. Untuk 2K gunakan `"source_height": 1440` dan untuk 4K gunakan `"source_height": 2160` bersama `youtube_url`. Batas dihitung pada sisi pendek gambar. Parameter `ratio` berlaku untuk semua MP4 dan thumbnail dalam satu job. Pada resolusi ekspor default 1080p, ukurannya adalah `9:16` (1080 × 1920, default), `16:9` (1920 × 1080), `1:1` (1080 × 1080), `4:5` (1080 × 1350), atau `3:4` (1080 × 1440). Untuk ekspor yang lebih kecil, isi `render_height` dengan 720, 480, atau 360. Nilainya mengatur sisi pendek hasil, terpisah dari resolusi unduhan YouTube. Waktu subtitle SRT tetap relatif terhadap awal klip. Audio boleh tersedia terpisah. Pada resolusi sama, agen mengutamakan MP4. Sumber dalam kontainer lain dikonversi menjadi MP4 untuk render. Log tool mencatat resolusi, kontainer, dan codec yang ditawarkan dan dipilih, status runtime JavaScript, versi yt-dlp dan EJS, serta kategori warning yang disaring.
 
 ### Cookie untuk sumber YouTube
 
@@ -56,7 +56,23 @@ Isi `ranges` dengan satu sampai tiga pasangan `start` dan `end`. Keduanya meneri
 
 Klip pertama mendapat nama `clip.mp4` dan `thumbnail.jpg`. Klip berikutnya memakai akhiran `_2` dan `_3` sesuai urutan permintaan. Setiap entri dalam `metadata.json` mencatat nama file, waktu sumber, dimensi, audio, `font_style`, dan `thumbnail_title`. [Manifest agen](opensource-clipping/agent.yaml)
 
+### Pelacakan wajah untuk podcast
+
+Untuk gameplay, biarkan `face_tracking` mati (default). Untuk podcast, kirim `"ratio": "9:16", "face_tracking": true`. Agen memeriksa wajah empat kali per detik pada setiap rentang terpilih dengan BlazeFace di CPU, lalu menggeser crop secara horizontal mengikuti wajah terbesar. Gerakan kecil di tengah crop diabaikan. Jika wajah menghilang, kamera menahan posisi sebentar lalu kembali perlahan ke tengah. Klip tanpa wajah memakai crop tengah sepanjang video. Pilihan ini bisa dipakai pada rentang manual dan hasil Qwen. Hook dan thumbnail memakai posisi dari waktu sumber yang sama. SRT dan audio tetap mengikuti waktu klip. Dalam metadata, `samples_with_face` menghitung sampel dengan wajah terdeteksi dan `framing` menunjukkan `face` atau `center` saat opsi aktif.
+
+### Cuplikan pembuka
+
+Untuk menambahkan cuplikan pembuka (*hook*), sertakan `"hook": {"start": "00:43.201", "end": "00:45.801"}` dalam parameter job. Waktu dihitung dari awal setiap klip terpilih. Rentang harus muat di setiap klip dan berdurasi minimal satu frame pada 30 fps. Tanpa parameter ini, video langsung memutar adegan utama.
+
+Contoh tersebut menambahkan 2,6 detik dari klip yang sama. Empat frame terakhir pembuka menampilkan efek glitch, lalu klip diputar utuh dari awal. Audio asli, subtitle tertanam dan SRT mengikuti urutan ini. Durasi pembuka dibulatkan ke frame terdekat dan dicatat di `hook.duration_seconds` pada metadata. Musik, bila diaktifkan, berjalan terus melewati sambungan.
+
+### Musik latar
+
+Musik nonaktif secara default (`"bgm_mode": "off"`). Pilih `"background"` untuk musik dengan volume tetap atau `"ducking"` untuk mengecilkan musik ketika audio sumber menguat. Keduanya memakai `alex-morgan-background-music-545525.mp3` dari koleksi Studio dengan volume dasar 25%. Musik dimulai dari awal trek pada setiap klip dan diulang bila perlu. Pada video tanpa suara, kedua mode hanya memutar musik. Parameter berlaku juga untuk klip yang dipilih Qwen.
+
 ### Preset subtitle dan thumbnail berjudul
+
+Untuk memberi watermark pada seluruh MP4, sertakan `"watermark": {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}` di parameter job. Contoh ini menghasilkan teks putih yang 60% transparan. `opacity` menerima bilangan bulat 1–100 dan defaultnya 70. Garis tepi mengikuti opasitas teks. Watermark menerima satu baris hingga 80 karakter dan hanya diterapkan bila diisi. Posisi default kanan atas. Sembilan pilihan posisi tercantum di manifest. SRT dan thumbnail dibuat terpisah.
 
 `font_style` berlaku untuk seluruh job. Defaultnya `CLASSIC`. Preset `HORMOZI` memakai Montserrat dan `CINEMATIC` memakai Roboto. Keduanya mengikuti karaoke standar Studio. Pada video vertikal 720 × 1280, ukuran font ASS adalah 60 dan margin bawah 300. Kata aktif disorot kuning selama waktu kata dari sumber. Judul thumbnail memakai Anton atau Bebas Neue sesuai preset. File SRT menggunakan teks biasa dan waktu relatif terhadap klip.
 

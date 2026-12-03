@@ -11,10 +11,12 @@ import subprocess
 import sys
 import tempfile
 
+from bgm import validate_bgm_mode
+from framing import validate_face_tracking
 from media_parts import join_parts
 from clip_ranges import normalize_ranges, validate_clip_count
 from caption_sources import WhisperTranscriber
-from caption_timing import Cue, Word, clip_cues, validate_font_style
+from caption_timing import DEFAULT_RENDER_HEIGHT, Cue, Word, clip_cues, render_dimensions, shift_cue, validate_font_style
 from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, probe, render_interval, run_media, video_stream
 
 
@@ -88,12 +90,12 @@ def prepare_transcript(video_id, source, stage, model, language):
     return cues, detected, model.source
 
 
-def to_source_clock(cue, offset):
-    words = tuple(replace(w, start=w.start + offset, end=w.end + offset) for w in cue.words)
-    return replace(cue, start=cue.start + offset, end=cue.end + offset, words=words)
-
-
-def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None, font_style="CLASSIC"):
+def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None, font_style="CLASSIC",
+            ratio="9:16", watermark=None, render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None,
+            face_tracking=False):
+    validate_bgm_mode(bgm_mode)
+    validate_face_tracking(face_tracking, ratio)
+    render_dimensions(ratio, render_height)
     validate_font_style(font_style)
     automatic = video_id is not None and ranges is None
     if not automatic and clips is not None:
@@ -138,7 +140,7 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
                 if has_audio:
                     extra, clip_language = transcribe_audio(model, source, stage, subtitle_language or language,
                                                            local_start=start, length=end - start)
-                    absolute = [to_source_clock(c, start) for c in extra]
+                    absolute = [shift_cue(c, start) for c in extra]
                     local = clip_cues(absolute, start, end)
                     clip_origin = model.source
                     transcript["supplements"].append({"source": clip_origin, "language": clip_language,
@@ -147,9 +149,11 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             title = selections[index - 1]["title"] if automatic else interval.get("title")
             report_stage(f"render-{index}")
             record = render_interval(source, stage, start, end, source_offset=0, index=index,
-                                     captions=local, font_style=style, thumbnail_title=title)
+                                     captions=local, font_style=style, thumbnail_title=title, ratio=ratio,
+                                     watermark=watermark, render_height=render_height, bgm_mode=bgm_mode, hook=hook,
+                                     face_tracking=face_tracking)
             record.update(caption_source=clip_origin, caption_language=clip_language,
-                          caption_timebase="clip_seconds", word_timed_cues=sum(bool(c.words) for c in local))
+                          caption_timebase="clip_seconds")
             if automatic:
                 selection = selections[index - 1]
                 record.update(rank=index, selection_mode="automatic", model="Qwen/Qwen3-4B-GGUF",
@@ -164,7 +168,9 @@ if __name__ == "__main__":
     try:
         job = json.load(sys.stdin)
         process(Path("/job/input"), Path("/job/output"), job["video_id"], job.get("ranges"),
-                job.get("subtitle_language"), job.get("clips"), job.get("font_style", "CLASSIC"))
+                job.get("subtitle_language"), job.get("clips"), job.get("font_style", "CLASSIC"),
+                job.get("ratio", "9:16"), job.get("watermark"), job.get("render_height", DEFAULT_RENDER_HEIGHT),
+                job.get("bgm_mode", "off"), job.get("hook"), job.get("face_tracking", False))
     except (RenderError, ValueError, OSError) as exc:
         sys.exit(f"Render failed: {exc}")
     print("STARWISH_CPU_CLIP_COMPLETE")

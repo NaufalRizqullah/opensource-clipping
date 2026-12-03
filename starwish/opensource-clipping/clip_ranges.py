@@ -36,6 +36,15 @@ def validate_clip_count(value):
     return value
 
 
+def normalize_hook(value):
+    if not isinstance(value, dict) or value.keys() != {"start", "end"}:
+        raise ValueError("hook requires start and end relative to the selected clip.")
+    start, end = _seconds(value["start"]), _seconds(value["end"])
+    if end - start < 1 / 30 - 1e-9:
+        raise ValueError("The hook must last at least one video frame (1/30 second).")
+    return {"start": start, "end": end}
+
+
 def normalize_ranges(value):
     if not isinstance(value, list) or not 1 <= len(value) <= 3:
         raise ValueError("Provide between one and three ranges.")

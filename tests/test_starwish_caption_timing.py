@@ -15,6 +15,17 @@ def timing(monkeypatch):
     return caption_timing
 
 
+def test_hook_rebases_intersecting_words_and_shifts_the_full_original(timing):
+    cue = timing.Cue(1, 4, "a b c", (timing.Word(1, 2, "a"), timing.Word(2, 3, " b"),
+                                     timing.Word(3, 4, " c")))
+    intro, main = timing.prepend_hook_cues([cue], {"start": 2.5, "end": 3.5}, 1)
+    assert (intro.start, intro.end, intro.text) == (0, 1, "b c")
+    assert intro.words == (timing.Word(0, 0.5, "b"), timing.Word(0.5, 1, " c"))
+    assert (main.start, main.end, main.text) == (2, 5, "a b c")
+    assert [w.start for w in main.words] == [2, 3, 4]
+    assert cue.start == 1
+
+
 @pytest.mark.parametrize(("style", "normal", "accent"), [
     ("HORMOZI", "Montserrat", "Anton"), ("CINEMATIC", "Roboto", "Bebas Neue"),
 ])
@@ -35,6 +46,38 @@ def test_presets_share_srt_and_render_safe_thumbnail_title(timing, tmp_path, sty
     timing.write_thumbnail_title(cover, r"A {\pos(0,0)} title", style)
     text = cover.read_text(encoding="utf-8")
     assert f"Style: Default,{accent}," in text and r"{\pos" not in text and "title" in text
+
+
+@pytest.mark.parametrize("ratio,default_size,low_size", [
+    ("9:16", (1080, 1920), (480, 854)), ("16:9", (1920, 1080), (854, 480)),
+    ("1:1", (1080, 1080), (480, 480)), ("3:4", (1080, 1440), (480, 640)),
+    ("4:5", (1080, 1350), (480, 600)),
+])
+def test_export_dimensions(timing, ratio, default_size, low_size):
+    assert timing.render_dimensions(ratio) == default_size
+    assert timing.render_dimensions(ratio, 480) == low_size
+    for short_edge in (360, 720):
+        size = timing.render_dimensions(ratio, short_edge)
+        assert min(size) == short_edge and all(side % 2 == 0 for side in size)
+
+
+@pytest.mark.parametrize("ratio,width,height", [
+    ("9:16", 720, 1280), ("16:9", 1280, 720), ("1:1", 720, 720),
+    ("3:4", 720, 960), ("4:5", 720, 900),
+])
+def test_ratio_sizes_ass_and_cover_without_changing_srt(timing, tmp_path, ratio, width, height):
+    cue = timing.Cue(0.5, 2, "Ready")
+    srt, ass, cover = (tmp_path / name for name in ("clip.srt", "clip.ass", "cover.ass"))
+    timing.write_captions([cue], srt, ass, "HORMOZI")
+    baseline = srt.read_bytes()
+    timing.write_captions([cue], srt, ass, "HORMOZI", ratio)
+    timing.write_thumbnail_title(cover, "Crisis Request for Help", "HORMOZI", ratio)
+    assert srt.read_bytes() == baseline
+    for path in (ass, cover):
+        assert f"PlayResX: {width}\nPlayResY: {height}\n" in path.read_text(encoding="utf-8")
+    if ratio == "16:9":
+        header = ass.read_text(encoding="utf-8")
+        assert "Style: Default,Montserrat,53," in header and ",2,26,26,46,1\n" in header
 
 
 @pytest.mark.parametrize("rate,frames", [(16000, (-32768, -16384, 0, 16384, 32767)), (16000, ()), (8000, (0,))])

@@ -10,7 +10,7 @@ import yaml
 SOURCE = Path(__file__).resolve().parent / "opensource-clipping"
 PACKAGE_FILES = (
     "LICENSE", "harness.py", "youtube_download.py", "workspace_job.py", "media_parts.py",
-    "caption_sources.py", "caption_timing.py", "clip_ranges.py", "render.py",
+    "caption_sources.py", "caption_timing.py", "clip_ranges.py", "render.py", "framing.py", "watermark.py", "bgm.py",
     "install_render.sh", "fixtures/color-bars.mp4",
 )
 INSTALL = """\
@@ -30,7 +30,7 @@ def build_manual(destination: Path):
     ranges = params["properties"]["ranges"]
     ranges["description"] = "One to three explicit source intervals in output order."
     ranges["items"]["properties"]["title"]["description"] = "Title to print on this clip's thumbnail."
-    manifest["outputs"]["description"] = "Each range produces a portrait MP4 and a JPEG. Speech cues produce a clip-relative SRT."
+    manifest["outputs"]["description"] = "Each range produces an MP4 and a JPEG in the selected ratio. Speech cues produce a clip-relative SRT."
     manifest["tests"] = [case for case in manifest["tests"] if "ranges" in case.get("params", {})]
     destination.mkdir(parents=True, exist_ok=False)
     for name in PACKAGE_FILES:

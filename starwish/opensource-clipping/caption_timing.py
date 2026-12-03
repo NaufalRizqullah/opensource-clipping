@@ -1,6 +1,6 @@
 """Clip subtitle cues to a source interval and write subtitles on its local timeline."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 from math import isfinite
 from pathlib import Path
@@ -24,6 +24,16 @@ class Cue:
 
 def _clean(text):
     return " ".join("".join(c for c in text if c.isprintable() or c.isspace() or c in "\u200c\u200d").split())
+
+
+def shift_cue(cue, offset):
+    words = tuple(replace(w, start=w.start + offset, end=w.end + offset) for w in cue.words)
+    return replace(cue, start=cue.start + offset, end=cue.end + offset, words=words)
+
+
+def prepend_hook_cues(cues, hook, duration):
+    intro = clip_cues(cues, hook["start"], min(hook["end"], hook["start"] + duration))
+    return [*intro, *(shift_cue(cue, duration) for cue in cues)]
 
 
 def _local_words(cue, start, end, seen):
@@ -89,7 +99,22 @@ def clip_cues(cues, start, end):
     return sorted(result, key=lambda c: c.start)
 
 
-_PLAY_RES_Y = 1280
+ASPECT_RATIOS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1), "4:5": (4, 5), "3:4": (3, 4)}
+RENDER_HEIGHTS = (360, 480, 720, 1080)
+DEFAULT_RENDER_HEIGHT = 1080
+# libass scales this reference canvas, including line wrapping, margins and outlines, to the video.
+ASS_REFERENCE_HEIGHT = 720
+
+
+def render_dimensions(ratio, render_height=DEFAULT_RENDER_HEIGHT):
+    if not isinstance(ratio, str) or ratio not in ASPECT_RATIOS:
+        raise ValueError("ratio must be one of " + ", ".join(ASPECT_RATIOS) + ".")
+    if type(render_height) is not int or render_height not in RENDER_HEIGHTS:
+        raise ValueError("render_height must be one of " + ", ".join(map(str, RENDER_HEIGHTS)) + ".")
+    width, height = ASPECT_RATIOS[ratio]
+    # Round to even dimensions for H.264/yuv420p, e.g. 854 x 480 for 16:9.
+    scale = render_height / min(width, height)
+    return 2 * round(width * scale / 2), 2 * round(height * scale / 2)
 
 
 def validate_font_style(value):
@@ -98,12 +123,12 @@ def validate_font_style(value):
     return value
 
 
-def _ass_header(font, size, *, bold=0, outline=3, shadow=1, align=2, margin_v,
+def _ass_header(width, height, font, size, *, bold=0, outline=3, shadow=1, align=2, margin_v,
                 margin_lr=42, wrap=0, outline_color="&H00191919"):
     return f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: 720
-PlayResY: {_PLAY_RES_Y}
+PlayResX: {width}
+PlayResY: {height}
 WrapStyle: {wrap}
 ScaledBorderAndShadow: yes
 
@@ -116,18 +141,23 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 
-def _caption_header(font_style):
+def _caption_header(font_style, ratio):
+    width, height = render_dimensions(ratio, ASS_REFERENCE_HEIGHT)
     if validate_font_style(font_style) == "CLASSIC":
-        return _ass_header("DejaVu Sans", 45, bold=-1, margin_v=104)
+        return _ass_header(width, height, "DejaVu Sans", 45, bold=-1, margin_v=round(104 * height / 1280))
 
     # The harness and the YouTube tool also import this module, but only the
     # render workspace needs the same config that Web Studio imports.
     from clipping import config
 
-    scale = _PLAY_RES_Y / 1920
-    return _ass_header(config.DAFTAR_FONT[font_style]["utama"]["nama"],
-                       int(config.ASS_FONT_916 * scale), align=config.ASS_ALIGN_916,
-                       margin_v=int(config.ASS_MARGIN_916 * scale), margin_lr=int(60 * scale),
+    if ratio == "16:9":
+        scale = height / 1080
+        size, align, bottom, side = config.ASS_FONT_169, config.ASS_ALIGN_169, config.ASS_MARGIN_169, 40
+    else:
+        scale = height / 1920
+        size, align, bottom, side = config.ASS_FONT_916, config.ASS_ALIGN_916, config.ASS_MARGIN_916, 60
+    return _ass_header(width, height, config.DAFTAR_FONT[font_style]["utama"]["nama"],
+                       int(size * scale), align=align, margin_v=int(bottom * scale), margin_lr=int(side * scale),
                        wrap=1, outline_color="&H00000000", outline=3, shadow=2.5)
 
 
@@ -168,9 +198,9 @@ def _ass_events(cue):
         yield cursor, cue.end, "".join(plain).strip()
 
 
-def write_captions(cues, srt_path, ass_path, font_style="CLASSIC"):
-    """Write a plain SRT sidecar and an ASS subtitle track for the portrait renderer."""
-    header = _caption_header(font_style)
+def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16"):
+    """Write a clip-relative SRT and an ASS track sized to the output frame."""
+    header = _caption_header(font_style, ratio)
     srt = []
     dialogues = []
     for cue in cues:
@@ -187,15 +217,16 @@ def write_captions(cues, srt_path, ass_path, font_style="CLASSIC"):
     Path(ass_path).write_text(header + "".join(dialogues), encoding="utf-8")
 
 
-def write_thumbnail_title(path, title, font_style):
+def write_thumbnail_title(path, title, font_style, ratio="9:16"):
+    width, height = render_dimensions(ratio, ASS_REFERENCE_HEIGHT)
     font = "DejaVu Sans"
     if validate_font_style(font_style) != "CLASSIC":
         from clipping.config import DAFTAR_FONT
 
         font = DAFTAR_FONT[font_style]["khusus"]["nama"]
     # Escape the title before adding our own ASS line breaks.
-    lines = textwrap.wrap(_ass_text(_clean(title)), width=14)
-    size = min(82, 990 // max(1, len(lines)))
-    header = _ass_header(font, size, outline=4, align=5, margin_v=0)
+    lines = textwrap.wrap(_ass_text(_clean(title)), width=14 * width // 720)
+    size = min(82, 990 * height // (1280 * max(1, len(lines))))
+    header = _ass_header(width, height, font, size, outline=4, align=5, margin_v=0)
     text = r"\N".join(lines)
     path.write_text(header + f"Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{text}\n", encoding="utf-8")

@@ -10,6 +10,20 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 
 ## [v1.17.4]
 
+- Starwish agent `0.14.0` adds opt-in CPU face tracking for 9:16 manual and automatic clips. Gameplay uses a fixed center crop by default. The teaser and thumbnail follow the same source framing.
+
+- Starwish agent `0.13.0` adds an optional clip-relative opening teaser with its original dialogue, timed subtitles and a short visual glitch. Background music plays continuously across the cut.
+
+- Starwish agent `0.12.0` adds opt-in `background` and `ducking` music for manual and automatic clips. Both use the same Studio track at 25% base volume.
+
+- Starwish agent `0.11.0` accepts `watermark.opacity` from 1 to 100 percent. The default is 70 percent.
+
+- Starwish agent `0.10.0` exports MP4s and thumbnails at 1080p by default. Set `render_height` to 720, 480 or 360 for a smaller output across all five aspect ratios.
+
+- Starwish agent `0.9.0` supports an optional, positioned text watermark on manual and automatic video clips.
+
+- Starwish agent `0.8.0` accepts a job-wide `ratio` for manual and automatic clipping. Video, subtitle layout and thumbnails support the five Studio aspect ratios, with 9:16 as the default.
+
 - Starwish agent `0.7.2` selects automatic highlights with Qwen3-4B Q4_K_M and CUDA llama.cpp, shares the render build's CUDA libraries, and checks the workspace against a 14 GB setup budget.
 
 - Starwish agent `0.7.1` supports a separate manual-range T4 build with the same typography, audio and Whisper fallback. It installs the CUDA libraries directly and omits the automatic highlight model and its runtime.

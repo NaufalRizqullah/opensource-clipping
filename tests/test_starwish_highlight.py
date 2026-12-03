@@ -87,7 +87,7 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
         calls.append("whisper")
         return cues, "en"
 
-    def render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title):
+    def render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
         assert thumbnail_title == "A final answer"
         assert path.is_file() and source_offset == 0 and index == 1 and end == 100
         assert 20 <= end-start <= 60 and any(c.text == "PAYOFF" for c in captions)
@@ -159,7 +159,7 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
         Path(cmd[2]).write_text(json.dumps(selected))
         return subprocess.CompletedProcess(cmd, 0)
     monkeypatch.setattr(job.subprocess, "run", run)
-    def render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title):
+    def render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
         assert thumbnail_title.startswith("cue_")
         assert captions and all(0 <= c.start < c.end <= end-start for c in captions)
         suffix = "" if index == 1 else f"_{index}"

@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.7.2
+version: 0.14.0
 description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
@@ -85,6 +85,60 @@ inputs:
         type: string
         pattern: '^[a-z]{2}$'
         description: Optional preferred two-letter source language, such as en or id. Subtitles are in the spoken language.
+      ratio:
+        type: string
+        enum: ["9:16", "16:9", "1:1", "4:5", "3:4"]
+        default: "9:16"
+        description: Output aspect ratio for all video clips and thumbnails. The short edge is set by render_height.
+      render_height:
+        type: integer
+        enum: [360, 480, 720, 1080]
+        default: 1080
+        description: Short edge of every output MP4 and JPEG in pixels. Independent of YouTube source_height.
+      watermark:
+        type: object
+        additionalProperties: false
+        required: [text]
+        description: Optional text watermark on every output MP4. Omit to disable.
+        properties:
+          text:
+            type: string
+            minLength: 1
+            maxLength: 80
+            description: One printable line of text.
+          position:
+            type: string
+            enum: [top-left, top-center, top-right, center-left, center, center-right, bottom-left, bottom-center, bottom-right]
+            default: top-right
+          opacity:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 70
+            description: Text opacity in percent. Use 40 for 60% transparency.
+      face_tracking:
+        type: boolean
+        default: false
+        description: Opt in to horizontal face following on 9:16 clips. Leave off for gameplay. Clips with no detected face use the center crop.
+      hook:
+        type: object
+        additionalProperties: false
+        required: [start, end]
+        description: Optional teaser from within each selected clip. Times are relative to its start. The teaser plays before the full clip with a brief glitch at the cut.
+        properties:
+          start:
+            type: [number, string]
+            minimum: 0
+            pattern: '^[0-9]+:([0-5][0-9]:)?[0-5][0-9]([.][0-9]+)?$'
+          end:
+            type: [number, string]
+            minimum: 0
+            pattern: '^[0-9]+:([0-5][0-9]:)?[0-5][0-9]([.][0-9]+)?$'
+      bgm_mode:
+        type: string
+        enum: ["off", background, ducking]
+        default: "off"
+        description: Optional Alex Morgan music at 25% base volume on each clip. Ducking lowers the music when the source audio gets louder.
       font_style:
         type: string
         enum: [CLASSIC, HORMOZI, CINEMATIC]
@@ -125,7 +179,7 @@ inputs:
       min_count: 0
       max_count: 1
 outputs:
-  description: Each interval produces a portrait MP4, a JPEG with the Qwen or supplied range title when available, and an SRT when captions are present. Metadata records the typography, cover title and source times. Automatic clips also include a selection reason.
+  description: Each interval produces an MP4 and JPEG in the selected ratio, and an SRT when captions are present. Metadata records the output dimensions, typography, cover title and source times. Automatic clips also include a selection reason.
   files:
     - {name: clip.mp4, type: video/mp4, required: true}
     - {name: thumbnail.jpg, type: image/jpeg, required: true}
@@ -142,7 +196,7 @@ tests:
   - name: render-attached-sample
     request: Render the default interval of this synthetic video as a portrait clip.
     input: ./fixtures/color-bars.mp4
-    must: The silent synthetic input yields a playable 720x1280 clip around 59.4 seconds, a JPEG, metadata for source times 0.2 and 59.6, and a transcript with zero speech cues.
+    must: The silent synthetic input yields a playable 1080x1920 clip around 59.4 seconds, a JPEG, metadata for source times 0.2 and 59.6, and a transcript with zero speech cues.
   - name: render-three-intervals
     request: Render the three intervals in the supplied order.
     input: ./fixtures/color-bars.mp4

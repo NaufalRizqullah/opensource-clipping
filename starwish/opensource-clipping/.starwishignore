@@ -12,6 +12,9 @@
 !highlight.py
 !qwen_worker.py
 !render.py
+!framing.py
+!watermark.py
+!bgm.py
 !media_parts.py
 !LICENSE
 !fixtures/

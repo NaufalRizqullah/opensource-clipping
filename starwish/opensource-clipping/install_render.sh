@@ -1,6 +1,8 @@
 set -eu
 apt-get update
 apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core ca-certificates curl
+# MediaPipe's Python vision API imports OpenCV on Linux.
+apt-get install -y --no-install-recommends libgl1 libglib2.0-0
 fonts=/usr/local/share/fonts/opensource-clipping
 install -d "$fonts"
 # libass requests the family "Montserrat". Use the upstream static Regular face.
@@ -24,6 +26,21 @@ for family in Montserrat Anton Roboto 'Bebas Neue'; do
   test "$selected" = "$family"
 done
 python3 -m pip install --no-cache-dir --only-binary=:all: 'faster-whisper==1.2.1' 'ctranslate2==4.6.3' 'huggingface-hub>=0.21,<1'
+python3 -m pip install --no-cache-dir --only-binary=:all: 'mediapipe==0.10.32' 'opencv-contrib-python==4.11.0.86'
+install -d /opt/osc-framing
+face_model=/opt/osc-framing/blaze_face_short_range_v1.tflite
+curl -fsSL --retry 3 --max-time 90 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite' -o "$face_model"
+echo "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f  $face_model" | sha256sum --check -
+# Exercise a real inference while building, including the native library and model.
+python3 - "$face_model" <<'FACE'
+import sys
+import mediapipe as mp
+import numpy as np
+
+options = mp.tasks.vision.FaceDetectorOptions(base_options=mp.tasks.BaseOptions(model_asset_path=sys.argv[1]))
+with mp.tasks.vision.FaceDetector.create_from_options(options) as detector:
+    detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.zeros((128, 128, 3), dtype=np.uint8)))
+FACE
 model_url=https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f
 install -d /opt/whisper-medium
 for file in config.json vocabulary.txt tokenizer.json model.bin; do
@@ -38,11 +55,19 @@ fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab  /opt/whisper-m
 SHA256
 lib=/usr/local/lib/opensource-clipping
 install -d "$lib/clipping"
-install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py render.py workspace_job.py "$lib/"
+install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py render.py framing.py watermark.py bgm.py workspace_job.py "$lib/"
 touch "$lib/clipping/__init__.py"
 project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
 curl -fsSL --retry 3 --max-time 60 "$project_url/config.py" -o "$lib/clipping/config.py"
 echo "719185f932c61d7c1fa07ea7f155cc5ae1a934babad958f297a023537dbbc330  $lib/clipping/config.py" | sha256sum --check -
+track=alex-morgan-background-music-545525.mp3
+install -d "$lib/clipping/studio" "$lib/assets/bgm/chill"
+curl -fsSL --retry 3 --max-time 60 "$project_url/studio/audio_bgm.py" -o "$lib/clipping/studio/audio_bgm.py"
+curl -fsSL --retry 3 --max-time 120 "${project_url%/clipping}/assets/bgm/chill/$track" -o "$lib/assets/bgm/chill/$track"
+(cd "$lib" && sha256sum -c -) <<'BGM'
+b7245893fcc640323d3ecfa45d383360128177a590d90b9c72f771b6c93794a4  clipping/studio/audio_bgm.py
+4eb9fcfd68823b73a1fff5bf599025258bfd5a59acc57e536aa359f47739b4b1  assets/bgm/chill/alex-morgan-background-music-545525.mp3
+BGM
 
 python3 -m pip install --no-cache-dir --only-binary=:all: --no-deps --target /opt/osc-render-cuda \
   'nvidia-cublas-cu12==12.8.4.1' 'nvidia-cudnn-cu12==9.10.2.21' \

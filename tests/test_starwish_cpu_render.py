@@ -42,6 +42,62 @@ def test_only_supported_video_sources_are_accepted(harness):
             harness.requested_video({"youtube_url": url})
 
 
+@pytest.mark.parametrize("hook", [None, {}, {"start": True, "end": 2}, {"start": 2, "end": 2},
+                                  {"start": 2, "end": 1}, {"start": 2, "end": 2.001},
+                                  {"start": 0, "end": float("inf")}, {"start": 0, "end": 1, "extra": 3}])
+def test_rejects_invalid_hook(harness, hook):
+    with pytest.raises(ValueError):
+        harness.requested_video({"hook": hook})
+
+
+def test_hook_must_fit_selected_clip(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(AGENT))
+    import render
+
+    monkeypatch.setattr(render, "probe", lambda path: {"streams": [{"index": 0, "codec_type": "video", "duration": 60}]})
+    with pytest.raises(render.RenderError, match="duration of clip 2"):
+        render.render_interval(FIXTURE, tmp_path, 10, 15, index=2, hook={"start": 4, "end": 6})
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+def test_hook_on_silent_video_preserves_frames_and_applies_glitch_only_at_cut(monkeypatch):
+    monkeypatch.syspath_prepend(str(AGENT))
+    from render import FFMPEG, hook_media_args
+
+    # Decode the two original intervals separately for a pixel reference. Even
+    # stationary bars have small differences between compressed source frames.
+    args = hook_media_args(FIXTURE, 1, 0.4, 0, False, {"start": 0.1, "end": 0.4}, 9, "scale=160:90")
+    data = subprocess.check_output([*FFMPEG, *args, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    frame_size = 160 * 90 * 3
+    frames = [data[i:i + frame_size] for i in range(0, len(data), frame_size)]
+    assert len(frames) == 9 + 12
+    reference = b"".join(subprocess.check_output([
+        *FFMPEG, "-ss", str(seek), "-t", str(length), "-i", str(FIXTURE),
+        "-vf", "setpts=PTS-STARTPTS,fps=30,scale=160:90", "-frames:v", str(round(length * 30)),
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ]) for seek, length in ((1.1, 0.3), (1, 0.4)))
+    assert len(data) == len(reference)
+    changed = [i for i, frame in enumerate(frames) if frame != reference[i * frame_size:(i + 1) * frame_size]]
+    assert changed == [5, 6, 7, 8]
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+def test_one_frame_hook_after_last_video_timestamp(monkeypatch):
+    monkeypatch.syspath_prepend(str(AGENT))
+    from render import FFMPEG, hook_media_args
+
+    # The last frame of the 5 fps fixture is still visible at 59.94 s.
+    start = 59.94
+    args = hook_media_args(FIXTURE, 0, 60, 0, False, {"start": start, "end": start + 1 / 30},
+                           1, "scale=64:36")
+    pixels = subprocess.check_output([*FFMPEG, *args, "-frames:v", "2", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    frame_size = 64 * 36 * 3
+    first = subprocess.check_output([*FFMPEG, "-i", str(FIXTURE), "-vf", "fps=30,scale=64:36", "-frames:v", "1",
+                                     "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    assert len(pixels) == 2 * frame_size
+    assert pixels[:frame_size] != first and pixels[frame_size:] == first
+
+
 def test_normalizes_mixed_range_formats_in_request_order(monkeypatch):
     monkeypatch.syspath_prepend(str(AGENT))
     from clip_ranges import normalize_ranges
@@ -107,9 +163,10 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     source.touch()
     calls = []
 
-    def fake_render(local_source, stage, start, end, *, source_offset=0.0, index=1, captions, font_style, thumbnail_title):
-        assert font_style == "CLASSIC" and thumbnail_title is None
+    def fake_render(local_source, stage, start, end, *, source_offset=0.0, index=1, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
+        assert font_style == "CLASSIC" and thumbnail_title is None and ratio == "9:16" and watermark is None and render_height == 1080
         assert not captions
+        assert bgm_mode == "off" and hook is None and face_tracking is False
         calls.append((local_source, start, end, source_offset, index))
         return {}
 
@@ -120,7 +177,12 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     assert calls == [(source, 0.2, 59.6, 0, 1)]
 
 
-@pytest.mark.parametrize("quality", [{}, {"source_height": 2160}, {"exact_source_height": True}, {"font_style": "HORMOZI"},
+@pytest.mark.parametrize("quality", [{}, {"watermark": {"text": "OpenSource Clipping", "position": "top-right"}},
+                                     {"watermark": {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}},
+                                     {"bgm_mode": "background"}, {"bgm_mode": "ducking"},
+                                     {"hook": {"start": "00:01.5", "end": 3}},
+                                     {"face_tracking": True}, {"face_tracking": False},
+                                     {"ratio": "16:9", "render_height": 480}, {"source_height": 2160}, {"exact_source_height": True}, {"font_style": "HORMOZI"},
                                      {"clips": 3, "source_height": 1080, "exact_source_height": True}])
 def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypatch, harness, quality):
     monkeypatch.setenv("STARWISH_MCP_URL", "https://example.invalid")
@@ -157,6 +219,18 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     assert call["name"] == "run_command"
     assert harness.WORKSPACE_COMMAND in call["arguments"]["command"]
     selection = {"clips": 3} if "clips" in quality else {"ranges": [{"start": 360, "end": 405}]}
+    if "bgm_mode" in quality:
+        selection["bgm_mode"] = quality["bgm_mode"]
+    if "face_tracking" in quality:
+        selection["face_tracking"] = quality["face_tracking"]
+    if "hook" in quality:
+        selection["hook"] = {"start": 1.5, "end": 3}
+    if "watermark" in quality:
+        selection["watermark"] = {"opacity": 70, **quality["watermark"]}
+    if "render_height" in quality:
+        selection["render_height"] = quality["render_height"]
+    if "ratio" in quality:
+        selection["ratio"] = quality["ratio"]
     if "font_style" in quality:
         selection["font_style"] = "HORMOZI"
         selection["ranges"][0].update(title="Saved Qwen title", font_style="CINEMATIC")
@@ -212,7 +286,79 @@ def test_workspace_checks_same_render_after_malformed_relay(monkeypatch, harness
     assert sum(harness.WORKSPACE_COMMAND in command for command in commands) == 1
 
 
-def test_render_seeks_in_section_using_absolute_timestamps(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ratio", ["square", None, 1, []])
+def test_invalid_ratio_rejected_before_downloading(harness, ratio):
+    with pytest.raises(ValueError, match="ratio"):
+        harness.requested_video({"youtube_url": "https://youtu.be/mewsIHj4xmw", "ratio": ratio})
+
+
+@pytest.mark.parametrize("height", [None, True, 1080.0, "720", 1440, 0])
+def test_invalid_render_height_rejected_before_downloading(harness, height):
+    with pytest.raises(ValueError, match="render_height"):
+        harness.requested_video({"youtube_url": "https://youtu.be/mewsIHj4xmw", "render_height": height})
+
+
+@pytest.mark.parametrize("mode", [None, True, "", "random"])
+def test_rejects_invalid_bgm_before_download(harness, mode):
+    with pytest.raises(ValueError, match="bgm_mode"):
+        harness.requested_video({"bgm_mode": mode})
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+@pytest.mark.parametrize("has_audio", [False, True])
+def test_background_and_ducking_use_same_track_and_duration(monkeypatch, has_audio):
+    monkeypatch.syspath_prepend(str(AGENT))
+    from bgm import music_input_and_filter
+
+    samples = []
+    for mode in ("background", "ducking"):
+        options = music_input_and_filter(mode, has_audio, 1)
+        # Loud source audio must activate the sidechain compressor.
+        samples.append(subprocess.check_output([
+            "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(440*2*PI*t):d=1",
+            *options, "-t", "1", "-map", "[a_out]", "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
+        ]))
+    assert len(samples[0]) == len(samples[1]) == 16000
+    assert (samples[0] != samples[1]) == has_audio
+
+
+@pytest.mark.parametrize("value", [None, {}, {"text": " "}, {"text": "one\ntwo"}, {"text": "x" * 81},
+                                   {"text": "ok", "position": "outside"}, {"text": "ok", "image": "x"}])
+def test_invalid_watermark_rejected_before_download(harness, value):
+    with pytest.raises(ValueError, match="watermark"):
+        harness.requested_video({"youtube_url": "https://youtu.be/mewsIHj4xmw", "watermark": value})
+
+
+@pytest.mark.parametrize("opacity", [0, 101, -1, True, 40.5, "40", None])
+def test_invalid_watermark_opacity_rejected(harness, opacity):
+    with pytest.raises(ValueError, match=r"watermark\.opacity"):
+        harness.requested_video({"watermark": {"text": "example", "opacity": opacity}})
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+@pytest.mark.parametrize("settings,expected", [({}, 178), ({"opacity": 40}, 102)])
+def test_watermark_pixels_match_opacity(tmp_path, monkeypatch, settings, expected):
+    monkeypatch.syspath_prepend(str(AGENT))
+    from watermark import drawtext_filter, normalize_watermark
+
+    watermark = normalize_watermark({"text": "OpenSource Clipping", **settings})
+    vf = drawtext_filter(watermark, tmp_path, 1280, 720)
+    pixels = subprocess.check_output([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:s=1280x720,format=rgb24",
+        "-vf", vf, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ], cwd=tmp_path)
+    # Solid white glyphs over black reach opacity * 255. Allow one rounding level.
+    assert abs(max(pixels) - expected) <= 1
+
+
+@pytest.mark.parametrize("enabled,settings,colors", [
+    (False, {}, None),
+    (True, {}, "white@0.7:borderw=1:bordercolor=black@0.5:"),
+    (True, {"opacity": 40}, "white@0.4:borderw=1:bordercolor=black@0.285714:"),
+    (True, {"opacity": 1}, "white@0.01:borderw=1:bordercolor=black@0.00714286:"),
+    (True, {"opacity": 100}, "white@1:borderw=1:bordercolor=black@0.714286:"),
+])
+def test_render_seeks_in_section_using_absolute_timestamps(tmp_path, monkeypatch, enabled, settings, colors):
     monkeypatch.syspath_prepend(str(AGENT))
     import render
 
@@ -224,16 +370,25 @@ def test_render_seeks_in_section_using_absolute_timestamps(tmp_path, monkeypatch
     ]})
     commands = []
 
-    def intercept(command, stage):
+    def intercept(command, stage, *, cwd=None):
         commands.append(command)
+        assert cwd == (tmp_path if enabled else None)
         raise render.RenderError("Intercepted before encoding")
 
     monkeypatch.setattr(render, "run_media", intercept)
+    text = "Channel's 100%: %{pts}, [brackets]"
+    watermark = {"text": text, **settings} if enabled else None
     with pytest.raises(render.RenderError, match="Intercepted before encoding"):
-        render.render_interval(source, tmp_path, 360, 405, source_offset=355)
+        render.render_interval(source, tmp_path, 360, 405, source_offset=355, watermark=watermark)
     command, = commands
     assert float(command[command.index("-ss") + 1]) == 5
     assert float(command[command.index("-t") + 1]) == 45
+    vf = command[command.index("-vf") + 1]
+    assert ("drawtext=" in vf) == enabled
+    if enabled:
+        assert colors in vf
+        assert "expansion=none" in vf and "x=w-tw-22:y=22" in vf and text not in vf
+        assert (tmp_path / "watermark.txt").read_text(encoding="utf-8") == text
 
 
 @pytest.mark.parametrize("caption_source", ["youtube_manual", "whisper_cpu", "whisper_cuda"])
@@ -264,7 +419,7 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
         transcribed.append((path.name, language))
         return speech, "en"
 
-    def fake_render(source, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title):
+    def fake_render(source, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
         assert font_style == ("CINEMATIC" if index == 2 else "HORMOZI")
         assert thumbnail_title == f"Saved title {index}"
         assert source.is_file()
@@ -276,7 +431,8 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
         for ext in (".mp4", ".jpg"):
             (stage / (filename + ext)).touch()
         write_captions(captions, stage / (filename + ".srt"), stage / (filename + ".ass"))
-        return {"video": filename + ".mp4", "thumbnail": filename + ".jpg", "subtitle": filename + ".srt"}
+        return {"video": filename + ".mp4", "thumbnail": filename + ".jpg", "subtitle": filename + ".srt",
+                "word_timed_cues": sum(bool(c.words) for c in captions)}
 
     monkeypatch.setattr(workspace_job, "transcribe_audio", fake_transcribe)
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
@@ -316,7 +472,7 @@ def test_caption_gap_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeyp
         model.source = "whisper_cuda"
         return [cue], "en"
 
-    def fake_render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title):
+    def fake_render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
         assert captions == [cue]
         return {}
 
@@ -381,8 +537,10 @@ def test_error_in_later_range_cannot_deliver_partial_results(tmp_path, monkeypat
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg is required")
-@pytest.mark.parametrize("with_audio", [False, True])
-def test_render_outputs_and_preserves_audio(tmp_path, with_audio):
+@pytest.mark.parametrize("with_audio,ratio,render_height,size", [
+    (False, None, None, (1080, 1920)), (True, "16:9", 480, (854, 480)),
+])
+def test_render_outputs_and_preserves_audio(tmp_path, with_audio, ratio, render_height, size):
     source = FIXTURE
     if with_audio:
         source = tmp_path / "audio.mp4"
@@ -392,10 +550,20 @@ def test_render_outputs_and_preserves_audio(tmp_path, with_audio):
     output = tmp_path / "output"
     cmd = [sys.executable, str(AGENT / "render.py"), "--input", str(source),
            "--output-dir", str(output), "--start", "0.2", "--end", "1.6"]
+    if render_height:
+        cmd.extend(["--render-height", str(render_height)])
+    if ratio:
+        cmd.extend(["--ratio", ratio])
+    if with_audio:
+        cmd.extend(["--watermark-text", "OpenSource Clipping", "--watermark-opacity", "40"])
     subprocess.run(cmd, check=True)
     assert {p.name for p in output.iterdir()} == {"clip.mp4", "metadata.json", "thumbnail.jpg"}
     record = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
-    assert (record["width"], record["height"], record["has_audio"]) == (720, 1280, with_audio)
+    if with_audio:
+        assert record["watermark"] == {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}
+    assert record["render_height"] == (render_height or 1080)
+    assert (record["width"], record["height"]) == size
+    assert record["ratio"] == (ratio or "9:16") and record["has_audio"] == with_audio
     assert record["duration_seconds"] == pytest.approx(1.4, abs=0.1)
     assert (output / "thumbnail.jpg").read_bytes().startswith(b"\xff\xd8")
     assert subprocess.run(cmd).returncode != 0

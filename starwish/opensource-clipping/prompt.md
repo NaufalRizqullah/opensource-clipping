@@ -6,8 +6,16 @@ For YouTube use the best available source up to 1080p. An explicit `params.sourc
 
 Read one to three intervals from `params.ranges` in request order. Each interval has `start` and `end`, measured from the beginning of the source in seconds or timestamps such as `06:00` and `01:06:00.5`. Each end must follow its start. For a YouTube URL without ranges, use local Qwen3-4B GGUF through llama.cpp to select up to `params.clips` distinct 20–60 second highlights across the full transcript. The count is an integer from 1 to 3 and defaults to 1. Rank by score and include each title, reason and source times in metadata. Report the returned count and explain any shortfall. An MP4 without ranges uses the default 0.2 to 59.6 seconds.
 
-Center-crop each interval to 9:16 and encode to 720 × 1280. Keep the source audio when present. Use the public video's original-language captions where available, with `params.subtitle_language` as an optional language preference. Use multilingual Faster-Whisper medium with automatic device selection and FP16 on CUDA when a usable caption source is unavailable. Keep silence free of invented captions.
+Center-crop each interval to the requested params.ratio (default 9:16). The MP4 and JPEG share the same frame dimensions with the short edge set by params.render_height (default 1080, also 720, 480 or 360). Keep the source audio when present. Use the public video's original-language captions where available, with `params.subtitle_language` as an optional language preference. Use multilingual Faster-Whisper medium with automatic device selection and FP16 on CUDA when a usable caption source is unavailable. Keep silence free of invented captions.
 
 Use `params.font_style` for the burned-in subtitles and cover typography. Supported styles are CLASSIC (default), HORMOZI and CINEMATIC. Each manual range can override the style with `font_style` and reuse a previous Qwen title via `title`. For automatic highlights, use the selected Qwen title on each cover.
+
+Apply the optional `params.watermark` text at its requested position on each MP4, using `watermark.opacity` as a percentage (1–100, default 70).
+
+Use a fixed center crop by default, including gameplay. Only enable CPU face tracking when `params.face_tracking` is explicitly true and the output is 9:16. Follow the largest visible face horizontally. Use the center when the clip contains no detections.
+
+For an optional opening teaser, read `params.hook.start` and `params.hook.end` relative to each selected clip. Play that excerpt with its dialogue and captions, apply a brief visual glitch at the end, then play the full clip from its beginning. Mix music continuously across the cut.
+
+Background music is off by default. For `params.bgm_mode` set to `background` or `ducking`, mix the packaged Alex Morgan track at 25% base volume. Ducking responds to the original soundtrack. Apply music after caption timing and highlight selection.
 
 Place subtitles on the clip timeline. Deliver `clip.mp4`, `thumbnail.jpg` and, for an interval with captions, `clip.srt`. Append `_2` or `_3` before the extensions for additional intervals. Deliver `transcript.json` with source-clock cues and coverage, plus `metadata.json` with the ordered clips, their times and filenames. Report success after verifying the complete set.
