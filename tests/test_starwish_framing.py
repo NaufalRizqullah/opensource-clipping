@@ -7,6 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 
+def detection(x, size, score):
+    return SimpleNamespace(bounding_box=SimpleNamespace(origin_x=x, origin_y=0, width=size, height=size),
+                           categories=[SimpleNamespace(score=score)])
+
+
 @pytest.fixture
 def framing(monkeypatch):
     agent = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
@@ -23,6 +28,113 @@ def test_opt_in_requires_portrait_and_boolean(framing):
     assert framing.validate_face_tracking(False, "16:9") is False
     with pytest.raises(ValueError, match="9:16"):
         framing.validate_face_tracking(True, "16:9")
+
+
+def test_visual_rule_shipped_in_agent_matches_studio():
+    repo = Path(__file__).resolve().parents[1]
+    assert (repo / "starwish/opensource-clipping/visual_layout.py").read_text() == (
+        repo / "clipping/studio/visual_layout.py").read_text()
+
+
+def test_sparse_studio_tracks_do_not_borrow_faces_from_another_shot(framing):
+    from visual_layout import surrounding_samples
+
+    times = [0.1, 0.3, 1.0, 1.2]
+    def bracket(t):
+        return surrounding_samples(times, t, float, cuts=[0.4, 0.8])
+
+    assert bracket(0.2) == (0.1, 0.3)
+    assert bracket(0.39) == (0.3, 0.3)
+    assert bracket(0.4) == (None, None)
+    assert bracket(0.8) == (1.0, 1.0)
+
+
+def test_distinct_faces_require_separate_targets(framing):
+    from dynamic_split import distinct_faces
+
+    face = framing._Face
+    speaker = face(0.74, 0.26, 0.08, 0.14, 0.97)
+    profile = face(0.36, 0.28, 0.06, 0.11, 0.81)
+    detections = [speaker, speaker._replace(center=0.735), profile,
+                  profile._replace(y=0.29, score=0.75), face(0.42, 0.84, 0.05, 0.08, 0.77)]
+    assert distinct_faces(detections) == [speaker, profile]
+
+
+def test_dynamic_layout_tracks_two_of_three_and_holds_brief_profile(framing):
+    from dynamic_split import CENTER, plan_layout
+
+    left = framing._Face(0.26, 0.3, 0.1, 0.2, 0.9)
+    right = left._replace(center=0.76)
+    far = left._replace(center=0.9, width=0.04)
+    observations = [(0, [left], True), (0.2, [right, left, far], True),
+                    (0.5, [right], False), (0.8, [right], True), (2, [], False)]
+    solo, two, profile, after_cut, missing = plan_layout(observations)
+    assert not solo.split and solo.top == (left.center, left.y)
+    assert two.split and (two.top, two.bottom) == ((left.center, left.y), (right.center, right.y))
+    assert profile.split and (profile.top, profile.bottom) == (two.top, two.bottom)
+    assert not after_cut.split and after_cut.top == (right.center, right.y)
+    assert not missing.split and missing.top == CENTER
+
+
+def test_deadzone_suppresses_minor_pan_and_resets_on_camera_cut(framing):
+    from dynamic_split import plan_layout
+
+    face = framing._Face(0.5, 0.4, 0.1, 0.2, 0.94)
+    moving = face._replace(center=0.52, y=0.44)
+    far = face._replace(center=0.6)
+    shots = [(0, [face], True), (0.25, [moving], False), (0.5, [far], False), (0.75, [moving], True)]
+    first, slight, follow, cut = plan_layout(shots, track_deadzone=0.08, aspect=16/9)
+    assert first.top == slight.top == (0.5, 0.4)
+    assert 0.5 < follow.top[0] < far.center
+    assert cut.top == (moving.center, moving.y)
+    assert plan_layout(shots, track_deadzone=0)[1].top[0] > slight.top[0]
+    for value in (False, "0.1", float("nan"), float("inf"), -0.1, 1.1):
+        with pytest.raises(ValueError, match="track_deadzone"):
+            framing.validate_track_deadzone(value)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+def test_dynamic_split_pixels_and_hook_layout_reset(framing, tmp_path):
+    from dynamic_split import Layout, layout_filter, write_layout_commands
+
+    points = [Layout(0, False, (0.5, 0.4), (0.8, 0.4)),
+              Layout(0.2, True, (0.25, 0.4), (0.75, 0.4))]
+    intro = 0.2
+    commands = tmp_path / "layout.txt"
+    write_layout_commands(points, commands, 0.4, {"start": 0.2, "end": 0.4}, intro)
+    vf = layout_filter(36, 64, "1", points[1], commands.name)
+    frames = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "nullsrc=s=256x64:r=30,format=gray,geq=lum=X", "-vf", vf, "-frames:v", "18",
+        "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=tmp_path)
+    for i in range(18):
+        top = frames[i * 36 * 64 + 16 * 36 + 18]
+        bottom = frames[i * 36 * 64 + 48 * 36 + 18]
+        expected = (64, 192) if i < 6 or i >= 12 else (128, 128)
+        assert (top, bottom) == pytest.approx(expected, abs=3), i
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+def test_panel_crops_move_each_frame_and_snap_on_same_layout_cut(framing, tmp_path):
+    from dynamic_split import Layout, layout_at, layout_filter, write_layout_commands
+
+    points = [Layout(0, True, (0.25, 0.4), (0.75, 0.4)),
+              Layout(8/30, True, (0.375, 0.6), (0.625, 0.2)),
+              Layout(12/30, True, (0.75, 0.3), (0.25, 0.7), cut=True)]
+    intro = 4/30
+    cover = layout_at(points, intro)
+    assert cover.top == pytest.approx((0.3125, 0.5))
+    assert cover.bottom == pytest.approx((0.6875, 0.3))
+    assert layout_at(points, 11/30).top == points[1].top
+    commands = tmp_path / "layout.txt"
+    write_layout_commands(points, commands, 16/30, {"start": intro, "end": 2*intro}, intro)
+    frames = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "nullsrc=s=256x64:r=30,format=gray,geq=lum=X", "-vf", layout_filter(36, 64, "1", cover, commands.name),
+        "-frames:v", "20", "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=tmp_path)
+    for i, source_frame in enumerate([*range(4, 8), *range(16)]):
+        x = 64 + 4 * min(source_frame, 8) if source_frame < 12 else 192
+        top = frames[i * 36 * 64 + 16 * 36 + 18]
+        bottom = frames[i * 36 * 64 + 48 * 36 + 18]
+        assert (top, bottom) == pytest.approx((x, 256 - x), abs=2), i
 
 
 def test_camera_ignores_jitter_and_returns_after_occlusion(framing):
@@ -42,11 +154,50 @@ def test_face_in_right_window_maps_back_to_source_coordinates(framing):
 
     def detect(image):
         if image.shape[1] == 100 and image[0, 0, 0] == 255:
-            return [SimpleNamespace(origin_x=40, width=20, height=20)]
+            return [detection(40, 20, 0.92)]
         return []
 
     assert framing._face_center(rgb, detect) == 0.75
     assert framing._face_center(rgb, lambda image: []) is None
+
+
+def test_weak_screen_detection_does_not_hide_speaker_in_tile(framing):
+    np = pytest.importorskip("numpy")
+    rgb = np.zeros((180, 320, 3), dtype=np.uint8)
+    rgb[:, 140:] = 255
+
+    def detect(view):
+        if view.shape[1] == 320:
+            return [detection(288, 31, 0.51)]
+        if view.shape[1] == 180 and view[0, 0, 0] == 255:
+            return [detection(0, 28, 0.95), detection(148, 31, 0.51)]
+        return []
+
+    assert framing._face_center(rgb, detect, previous=0.52) == pytest.approx(154 / 320)
+
+
+def test_small_wide_shot_faces_are_rechecked_before_following_screen(framing):
+    np = pytest.importorskip("numpy")
+    rgb = np.zeros((180, 320, 3), dtype=np.uint8)
+    rgb[68:, 208:] = 255
+
+    def detect(view):
+        if view.shape[1] >= 180:
+            return [detection(0, 40, 0.58)]
+        return [detection(36, 18, 0.94)] if view[0, 0, 0] == 255 else []
+
+    assert framing._face_center(rgb, detect) == pytest.approx(253 / 320)
+    assert framing._face_center(rgb, lambda view: [detection(0, 40, 0.51)]) is None
+
+
+def test_two_credible_faces_keep_subject_unless_other_face_is_clearly_larger(framing):
+    np = pytest.importorskip("numpy")
+    rgb = np.zeros((180, 320, 3), dtype=np.uint8)
+    left = detection(60, 25, 0.93)
+    assert framing._face_center(rgb, lambda view: [left, detection(220, 28, 0.95)],
+                                previous=0.23) == pytest.approx(72.5 / 320)
+    assert framing._face_center(rgb, lambda view: [left, detection(220, 50, 0.95)],
+                                previous=0.23) == pytest.approx(245 / 320)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")

@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 
 from bgm import validate_bgm_mode
 from clip_ranges import normalize_hook, normalize_ranges, validate_clip_count
-from framing import validate_face_tracking
+from framing import validate_face_tracking, validate_track_deadzone
 from caption_timing import DEFAULT_RENDER_HEIGHT, render_dimensions, validate_font_style
 from watermark import normalize_watermark
 
@@ -30,7 +30,8 @@ WORKSPACE_COMMAND = (
 
 def requested_video(params):
     supported = {"youtube_url", "clips", "ranges", "subtitle_language", "source_height", "exact_source_height",
-                 "font_style", "ratio", "watermark", "render_height", "bgm_mode", "hook", "face_tracking"}
+                 "font_style", "ratio", "watermark", "render_height", "bgm_mode", "hook", "face_tracking", "dynamic_split",
+                 "track_deadzone"}
     if not isinstance(params, dict) or params.keys() - supported:
         raise ValueError("Unsupported parameter. Supported: " + ", ".join(sorted(supported)))
     if "clips" in params:
@@ -41,6 +42,9 @@ def requested_video(params):
         validate_font_style(params["font_style"])
     validate_bgm_mode(params.get("bgm_mode", "off"))
     validate_face_tracking(params.get("face_tracking", False), params.get("ratio", "9:16"))
+    validate_face_tracking(params.get("dynamic_split", False), params.get("ratio", "9:16"), "dynamic_split")
+    if "track_deadzone" in params:
+        validate_track_deadzone(params["track_deadzone"])
     if "hook" in params:
         normalize_hook(params["hook"])
     render_dimensions(params.get("ratio", "9:16"), params.get("render_height", DEFAULT_RENDER_HEIGHT))
@@ -141,10 +145,10 @@ class Workspace:
 
     def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False,
                clips=None, font_style=None, ratio=None, watermark=None, render_height=None, bgm_mode=None, hook=None,
-               face_tracking=None):
+               face_tracking=None, dynamic_split=None, track_deadzone=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.14.0"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.15.1"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -154,6 +158,10 @@ class Workspace:
         payload = {"video_id": video_id}
         if face_tracking is not None:
             payload["face_tracking"] = validate_face_tracking(face_tracking, ratio or "9:16")
+        if dynamic_split is not None:
+            payload["dynamic_split"] = validate_face_tracking(dynamic_split, ratio or "9:16", "dynamic_split")
+        if track_deadzone is not None:
+            payload["track_deadzone"] = validate_track_deadzone(track_deadzone)
         if hook is not None:
             payload["hook"] = normalize_hook(hook)
         if bgm_mode is not None:
@@ -215,7 +223,7 @@ def main(*, manual_only=False):
     Workspace().render(video_id, ranges, language, params.get("source_height", 1080),
                        params.get("exact_source_height", False), params.get("clips"), params.get("font_style"),
                        params.get("ratio"), params.get("watermark"), params.get("render_height"), params.get("bgm_mode"),
-                       params.get("hook"), params.get("face_tracking"))
+                       params.get("hook"), params.get("face_tracking"), params.get("dynamic_split"), params.get("track_deadzone"))
 
 
 if __name__ == "__main__":

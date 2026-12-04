@@ -14,7 +14,8 @@ import tempfile
 from bgm import BGM_MODES, BGM_TRACK, BGM_VOLUME, music_input_and_filter, validate_bgm_mode
 from caption_timing import ASPECT_RATIOS, DEFAULT_RENDER_HEIGHT, RENDER_HEIGHTS, prepend_hook_cues, render_dimensions, write_captions, write_thumbnail_title
 from clip_ranges import normalize_hook
-from framing import position_at, sample_positions, smooth_positions, validate_face_tracking, write_crop_commands
+from dynamic_split import layout_at, layout_filter, sample_layout, write_layout_commands
+from framing import DEFAULT_TRACK_DEADZONE, position_at, sample_positions, smooth_positions, validate_face_tracking, validate_track_deadzone, write_crop_commands
 from watermark import DEFAULT_OPACITY, DEFAULT_POSITION, POSITIONS, drawtext_filter, normalize_watermark
 
 
@@ -126,8 +127,11 @@ def hook_media_args(source, seek, main_length, video_index, has_audio, hook, fra
 
 def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, captions=(),
                     font_style="CLASSIC", thumbnail_title=None, ratio="9:16", watermark=None,
-                    render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None, face_tracking=False):
+                    render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None, face_tracking=False, dynamic_split=False,
+                    track_deadzone=DEFAULT_TRACK_DEADZONE):
     validate_face_tracking(face_tracking, ratio)
+    validate_face_tracking(dynamic_split, ratio, "dynamic_split")
+    validate_track_deadzone(track_deadzone)
     validate_bgm_mode(bgm_mode)
     width, height = render_dimensions(ratio, render_height)
     if watermark is not None:
@@ -168,7 +172,15 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
     seek = start - source_offset
     tracking_path = []
     face_samples = 0
-    if face_tracking:
+    layouts = []
+    if dynamic_split:
+        layouts = sample_layout(source, seek, main_length, original["index"], FFMPEG, MP4_INPUT, track_deadzone=track_deadzone)
+        commands = stage / f"layout{suffix}.txt"
+        write_layout_commands(layouts, commands, main_length, hook, hook_duration if hook else 0)
+        initial = layout_at(layouts, hook["start"] if hook else 0)
+        vf = layout_filter(width, height, SAR, initial, commands.name)
+        encode_options["cwd"] = stage
+    elif face_tracking:
         centers, aspect = sample_positions(source, seek, main_length, original["index"], FFMPEG, MP4_INPUT)
         face_samples = sum(x is not None for x in centers)
         crop_fraction = (width / height) / aspect
@@ -223,7 +235,9 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
         seek = start - source_offset
         cover_time = min(5, main_length / 2) if thumbnail_title else 0
         vf = frame_filter
-        if tracking_path:
+        if layouts:
+            vf = layout_filter(width, height, SAR, layout_at(layouts, cover_time))
+        elif tracking_path:
             x = position_at(tracking_path, cover_time)
             vf = f"crop={crop}:x='iw*{x:.9f}-ow/2',{scale}"
         if thumbnail_title:
@@ -244,8 +258,9 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
         "ratio": ratio, "render_height": render_height, "width": width, "height": height, "has_audio": audio is not None,
         "bgm_mode": bgm_mode,
         "face_tracking": face_tracking,
+        **({"dynamic_split": True, "framing": "dynamic_split", "track_deadzone": track_deadzone} if dynamic_split else {}),
         **({"framing": "face" if tracking_path else "center", "samples_with_face": face_samples}
-           if face_tracking else {}),
+           if face_tracking and not dynamic_split else {}),
         **({"hook": {**hook, "duration_seconds": hook_duration}} if hook else {}),
         **({"bgm_track": BGM_TRACK, "bgm_volume": BGM_VOLUME} if bgm_mode != "off" else {}),
         "font_style": font_style, "thumbnail_title": thumbnail_title,
@@ -256,11 +271,12 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
 
 
 def render(source, output_dir, start, end, ratio="9:16", watermark=None, render_height=DEFAULT_RENDER_HEIGHT,
-           bgm_mode="off", hook=None, face_tracking=False):
+           bgm_mode="off", hook=None, face_tracking=False, dynamic_split=False, track_deadzone=DEFAULT_TRACK_DEADZONE):
     with tempfile.TemporaryDirectory(prefix="cpu-video-render-") as temp:
         stage = Path(temp)
         record = render_interval(source, stage, start, end, ratio=ratio, watermark=watermark,
-                                 render_height=render_height, bgm_mode=bgm_mode, hook=hook, face_tracking=face_tracking)
+                                 render_height=render_height, bgm_mode=bgm_mode, hook=hook, face_tracking=face_tracking,
+                                 dynamic_split=dynamic_split, track_deadzone=track_deadzone)
         finish_render(stage, output_dir, [record])
 
 
@@ -271,6 +287,9 @@ def main():
     parser.add_argument("--ratio", choices=ASPECT_RATIOS, default="9:16")
     parser.add_argument("--bgm-mode", choices=BGM_MODES, default="off")
     parser.add_argument("--face-tracking", action="store_true", help="Follow a face horizontally in 9:16 output.")
+    parser.add_argument("--dynamic-split", action="store_true", help="Stack two face crops when multiple faces share a 9:16 shot.")
+    parser.add_argument("--track-deadzone", type=float, default=DEFAULT_TRACK_DEADZONE,
+                        help="Dynamic split motion tolerance as a fraction of the 9:16 crop width.")
     parser.add_argument("--hook", nargs=2, metavar=("START", "END"),
                         help="Prepend this clip-relative teaser, e.g. --hook 00:43.201 00:45.801.")
     parser.add_argument("--render-height", type=int, choices=RENDER_HEIGHTS, default=DEFAULT_RENDER_HEIGHT,
@@ -288,7 +307,7 @@ def main():
     try:
         hook = dict(zip(("start", "end"), args.hook)) if args.hook else None
         render(args.input, args.output_dir, args.start, args.end, args.ratio, watermark, args.render_height,
-               args.bgm_mode, hook, args.face_tracking)
+               args.bgm_mode, hook, args.face_tracking, args.dynamic_split, args.track_deadzone)
     except (RenderError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     except OSError as exc:

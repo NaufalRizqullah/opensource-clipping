@@ -42,6 +42,13 @@ def test_only_supported_video_sources_are_accepted(harness):
             harness.requested_video({"youtube_url": url})
 
 
+@pytest.mark.parametrize("params", [{"dynamic_split": "true"}, {"dynamic_split": 1},
+                                    {"dynamic_split": True, "ratio": "16:9"}])
+def test_invalid_dynamic_split_is_rejected_before_workspace(harness, params):
+    with pytest.raises(ValueError, match="dynamic_split"):
+        harness.requested_video(params)
+
+
 @pytest.mark.parametrize("hook", [None, {}, {"start": True, "end": 2}, {"start": 2, "end": 2},
                                   {"start": 2, "end": 1}, {"start": 2, "end": 2.001},
                                   {"start": 0, "end": float("inf")}, {"start": 0, "end": 1, "extra": 3}])
@@ -163,10 +170,10 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     source.touch()
     calls = []
 
-    def fake_render(local_source, stage, start, end, *, source_offset=0.0, index=1, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
+    def fake_render(local_source, stage, start, end, *, source_offset=0.0, index=1, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking, dynamic_split, track_deadzone):
         assert font_style == "CLASSIC" and thumbnail_title is None and ratio == "9:16" and watermark is None and render_height == 1080
         assert not captions
-        assert bgm_mode == "off" and hook is None and face_tracking is False
+        assert bgm_mode == "off" and hook is None and face_tracking is False and dynamic_split is False
         calls.append((local_source, start, end, source_offset, index))
         return {}
 
@@ -182,6 +189,7 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
                                      {"bgm_mode": "background"}, {"bgm_mode": "ducking"},
                                      {"hook": {"start": "00:01.5", "end": 3}},
                                      {"face_tracking": True}, {"face_tracking": False},
+                                     {"dynamic_split": True, "track_deadzone": 0.12}, {"dynamic_split": False},
                                      {"ratio": "16:9", "render_height": 480}, {"source_height": 2160}, {"exact_source_height": True}, {"font_style": "HORMOZI"},
                                      {"clips": 3, "source_height": 1080, "exact_source_height": True}])
 def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypatch, harness, quality):
@@ -223,6 +231,10 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
         selection["bgm_mode"] = quality["bgm_mode"]
     if "face_tracking" in quality:
         selection["face_tracking"] = quality["face_tracking"]
+    if "track_deadzone" in quality:
+        selection["track_deadzone"] = quality["track_deadzone"]
+    if "dynamic_split" in quality:
+        selection["dynamic_split"] = quality["dynamic_split"]
     if "hook" in quality:
         selection["hook"] = {"start": 1.5, "end": 3}
     if "watermark" in quality:
@@ -419,7 +431,8 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
         transcribed.append((path.name, language))
         return speech, "en"
 
-    def fake_render(source, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
+    def fake_render(source, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking, dynamic_split, track_deadzone):
+        assert dynamic_split is True and face_tracking is False and track_deadzone == 0.12
         assert font_style == ("CINEMATIC" if index == 2 else "HORMOZI")
         assert thumbnail_title == f"Saved title {index}"
         assert source.is_file()
@@ -439,7 +452,7 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
     ranges = [{"start": s, "end": s + 45, "title": f"Saved title {i}"} for i, s in enumerate(starts, 1)]
     ranges[1]["font_style"] = "CINEMATIC"
     workspace_job.process(tmp_path / "input", output, "kR8bhkVAgBY", ranges,
-                          subtitle_language="en", font_style="HORMOZI")
+                          subtitle_language="en", font_style="HORMOZI", dynamic_split=True, track_deadzone=0.12)
     assert transcribed == ([] if caption_source == "youtube_manual" else [(media.name, "en")])
     assert rendered == [(s, s + 45, 0, i) for i, s in enumerate(starts, 1)]
     metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
@@ -472,7 +485,7 @@ def test_caption_gap_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeyp
         model.source = "whisper_cuda"
         return [cue], "en"
 
-    def fake_render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
+    def fake_render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking, dynamic_split, track_deadzone):
         assert captions == [cue]
         return {}
 

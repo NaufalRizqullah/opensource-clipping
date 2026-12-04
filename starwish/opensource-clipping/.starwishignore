@@ -13,6 +13,8 @@
 !qwen_worker.py
 !render.py
 !framing.py
+!dynamic_split.py
+!visual_layout.py
 !watermark.py
 !bgm.py
 !media_parts.py

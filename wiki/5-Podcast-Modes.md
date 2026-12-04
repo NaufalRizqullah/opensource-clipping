@@ -50,6 +50,8 @@ python main.py --url "PODCAST_URL" --split-screen --dynamic-split --split-trigge
 | **Diarization** (default) | `--split-trigger diarization` | ✅ `HF_TOKEN` | ✅ Yes | Uses audio to detect who is speaking |
 | **Face** | `--split-trigger face` | ❌ No | ❌ No | Uses visual face count (2+ faces = split) |
 
+In visual dynamic mode, Studio checks each frame for a camera cut. A cut triggers a fresh face sample and resets the crop position. Within the shot, the renderer interpolates between tracked positions on each frame.
+
 > **Tip:** Use `--split-screen --dynamic-split --split-trigger face` for the fastest rendering without any API tokens.
 
 ### Split-Screen Optimization

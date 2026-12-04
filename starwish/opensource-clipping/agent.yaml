@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.14.0
+version: 0.15.1
 description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
@@ -120,6 +120,16 @@ inputs:
         type: boolean
         default: false
         description: Opt in to horizontal face following on 9:16 clips. Leave off for gameplay. Clips with no detected face use the center crop.
+      dynamic_split:
+        type: boolean
+        default: false
+        description: Opt in to visual podcast framing on 9:16 clips. Follow one face full screen and show two stacked panels for two or more faces. Takes precedence over face_tracking.
+      track_deadzone:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.08
+        description: Dynamic split motion tolerance on each axis as a fraction of the full portrait crop width. A larger value holds the camera steadier.
       hook:
         type: object
         additionalProperties: false

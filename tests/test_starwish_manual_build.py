@@ -23,6 +23,10 @@ def test_manual_build_has_only_render_dependencies(package):
     params = manifest["inputs"]["params"]
     assert params["required"] == ["ranges"] and "clips" not in params["properties"]
     assert params["properties"]["ranges"]["maxItems"] == 3
+    assert params["properties"]["dynamic_split"]["default"] is False
+    for name in ("dynamic_split.py", "visual_layout.py"):
+        assert (package / name).is_file()
+        assert name in (package / "install_render.sh").read_text(encoding="utf-8")
     install = manifest["workspace"]["install"] + (package / "install_render.sh").read_text(encoding="utf-8")
     for forbidden in ("vllm", "torch", "qwen"):
         assert forbidden not in install.lower()

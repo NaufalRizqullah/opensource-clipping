@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from bgm import validate_bgm_mode
-from framing import validate_face_tracking
+from framing import DEFAULT_TRACK_DEADZONE, validate_face_tracking, validate_track_deadzone
 from media_parts import join_parts
 from clip_ranges import normalize_ranges, validate_clip_count
 from caption_sources import WhisperTranscriber
@@ -92,9 +92,11 @@ def prepare_transcript(video_id, source, stage, model, language):
 
 def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None, font_style="CLASSIC",
             ratio="9:16", watermark=None, render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None,
-            face_tracking=False):
+            face_tracking=False, dynamic_split=False, track_deadzone=DEFAULT_TRACK_DEADZONE):
     validate_bgm_mode(bgm_mode)
     validate_face_tracking(face_tracking, ratio)
+    validate_face_tracking(dynamic_split, ratio, "dynamic_split")
+    validate_track_deadzone(track_deadzone)
     render_dimensions(ratio, render_height)
     validate_font_style(font_style)
     automatic = video_id is not None and ranges is None
@@ -151,7 +153,7 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             record = render_interval(source, stage, start, end, source_offset=0, index=index,
                                      captions=local, font_style=style, thumbnail_title=title, ratio=ratio,
                                      watermark=watermark, render_height=render_height, bgm_mode=bgm_mode, hook=hook,
-                                     face_tracking=face_tracking)
+                                     face_tracking=face_tracking, dynamic_split=dynamic_split, track_deadzone=track_deadzone)
             record.update(caption_source=clip_origin, caption_language=clip_language,
                           caption_timebase="clip_seconds")
             if automatic:
@@ -170,7 +172,8 @@ if __name__ == "__main__":
         process(Path("/job/input"), Path("/job/output"), job["video_id"], job.get("ranges"),
                 job.get("subtitle_language"), job.get("clips"), job.get("font_style", "CLASSIC"),
                 job.get("ratio", "9:16"), job.get("watermark"), job.get("render_height", DEFAULT_RENDER_HEIGHT),
-                job.get("bgm_mode", "off"), job.get("hook"), job.get("face_tracking", False))
+                job.get("bgm_mode", "off"), job.get("hook"), job.get("face_tracking", False), job.get("dynamic_split", False),
+                job.get("track_deadzone", DEFAULT_TRACK_DEADZONE))
     except (RenderError, ValueError, OSError) as exc:
         sys.exit(f"Render failed: {exc}")
     print("STARWISH_CPU_CLIP_COMPLETE")

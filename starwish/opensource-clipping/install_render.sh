@@ -55,7 +55,7 @@ fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab  /opt/whisper-m
 SHA256
 lib=/usr/local/lib/opensource-clipping
 install -d "$lib/clipping"
-install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py render.py framing.py watermark.py bgm.py workspace_job.py "$lib/"
+install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py render.py framing.py dynamic_split.py visual_layout.py watermark.py bgm.py workspace_job.py "$lib/"
 touch "$lib/clipping/__init__.py"
 project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
 curl -fsSL --retry 3 --max-time 60 "$project_url/config.py" -o "$lib/clipping/config.py"

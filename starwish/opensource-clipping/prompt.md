@@ -12,7 +12,7 @@ Use `params.font_style` for the burned-in subtitles and cover typography. Suppor
 
 Apply the optional `params.watermark` text at its requested position on each MP4, using `watermark.opacity` as a percentage (1–100, default 70).
 
-Use a fixed center crop by default, including gameplay. Only enable CPU face tracking when `params.face_tracking` is explicitly true and the output is 9:16. Follow the largest visible face horizontally. Use the center when the clip contains no detections.
+Use a fixed center crop by default, including gameplay. On 9:16 output, `params.face_tracking` enables a single following crop. When `params.dynamic_split` is true, follow a solo face full screen and stack two distinct faces top to bottom in group shots. This visual mode takes precedence when both options are enabled.
 
 For an optional opening teaser, read `params.hook.start` and `params.hook.end` relative to each selected clip. Play that excerpt with its dialogue and captions, apply a brief visual glitch at the end, then play the full clip from its beginning. Mix music continuously across the cut.
 

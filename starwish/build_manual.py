@@ -11,6 +11,7 @@ SOURCE = Path(__file__).resolve().parent / "opensource-clipping"
 PACKAGE_FILES = (
     "LICENSE", "harness.py", "youtube_download.py", "workspace_job.py", "media_parts.py",
     "caption_sources.py", "caption_timing.py", "clip_ranges.py", "render.py", "framing.py", "watermark.py", "bgm.py",
+    "dynamic_split.py", "visual_layout.py",
     "install_render.sh", "fixtures/color-bars.mp4",
 )
 INSTALL = """\

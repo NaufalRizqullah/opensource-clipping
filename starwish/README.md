@@ -1,6 +1,6 @@
 # Render klip di Starwish
 
-Agen `opensource-clipping` versi `0.14.0` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Secara default, setiap klip mengambil bagian tengah gambar sesuai rasio yang dipilih (default vertikal 1080 × 1920), memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+Agen `opensource-clipping` versi `0.15.1` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Secara default, setiap klip mengambil bagian tengah gambar sesuai rasio yang dipilih (default vertikal 1080 × 1920), memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
 
 ### Build untuk rentang manual
 
@@ -58,7 +58,17 @@ Klip pertama mendapat nama `clip.mp4` dan `thumbnail.jpg`. Klip berikutnya memak
 
 ### Pelacakan wajah untuk podcast
 
-Untuk gameplay, biarkan `face_tracking` mati (default). Untuk podcast, kirim `"ratio": "9:16", "face_tracking": true`. Agen memeriksa wajah empat kali per detik pada setiap rentang terpilih dengan BlazeFace di CPU, lalu menggeser crop secara horizontal mengikuti wajah terbesar. Gerakan kecil di tengah crop diabaikan. Jika wajah menghilang, kamera menahan posisi sebentar lalu kembali perlahan ke tengah. Klip tanpa wajah memakai crop tengah sepanjang video. Pilihan ini bisa dipakai pada rentang manual dan hasil Qwen. Hook dan thumbnail memakai posisi dari waktu sumber yang sama. SRT dan audio tetap mengikuti waktu klip. Dalam metadata, `samples_with_face` menghitung sampel dengan wajah terdeteksi dan `framing` menunjukkan `face` atau `center` saat opsi aktif.
+Untuk gameplay, biarkan `face_tracking` mati (default). Untuk podcast, kirim `"ratio": "9:16", "face_tracking": true`. Agen memeriksa wajah empat kali per detik dengan BlazeFace di CPU. Jika hasil dari gambar lebar meragukan, agen memeriksa potongan gambar pada skala yang lebih dekat. Kamera memilih wajah dengan mempertimbangkan keyakinan detektor dan ukuran wajah. Saat dua wajah sama-sama meyakinkan dan ukurannya mirip, kamera cenderung mengikuti orang yang sedang berada dalam crop. Jika target hilang, kamera menahan posisi sebentar lalu kembali perlahan ke tengah. Klip tanpa target memakai crop tengah sepanjang video.
+
+Tracking ini memakai satu crop 9:16 untuk rentang manual maupun hasil Qwen. Di Studio, tata letak dua panel (`--split-screen`) dan perpindahan berdasarkan suara (`--camera-switch`) merupakan mode tersendiri. Hook dan thumbnail agen memakai posisi dari waktu sumber yang sama. SRT dan audio tetap mengikuti waktu klip. Dalam metadata, `samples_with_face` menghitung sampel dengan target yang dipilih dan `framing` menunjukkan `face` atau `center` saat opsi aktif.
+
+Untuk mengaktifkan **dynamic split** pada semua rentang atau highlight otomatis, kirim `{"ratio":"9:16","dynamic_split":true}`. Default-nya mati. Satu wajah memakai seluruh frame. Saat dua wajah atau lebih terdeteksi, agen mengambil dua wajah utama berdasarkan ukuran dari deteksi yang meyakinkan. Di antara keduanya, wajah kiri mengisi panel atas dan wajah kanan panel bawah. Jika wajah sesaat hilang, kedua panel ditahan sebentar. Pergantian adegan memicu pemeriksaan langsung. Mode ini bekerja di CPU tanpa token atau identifikasi suara. Jika kedua opsi aktif, `dynamic_split` menentukan layout, termasuk untuk hook dan thumbnail.
+
+Aturan perpindahan layout berasal dari `clipping/studio/visual_layout.py`. Paket agen menyertakan salinannya untuk build mandiri. Tes memeriksa bahwa kedua berkas identik.
+
+Saat crop bergerak, agen menghitung posisi di setiap frame 30 fps di antara dua sampel wajah dalam satu adegan. Saat kamera sumber berganti atau jumlah panel berubah, frame pertama langsung memakai posisi baru. Hook dan thumbnail menggunakan posisi pada waktu yang sama di sumber.
+
+Parameter `track_deadzone` menentukan seberapa jauh wajah boleh bergerak sebelum crop ikut bergeser dalam mode `dynamic_split`. Nilainya 0–1, dengan default `0.08` (8% lebar crop penuh 9:16 pada kedua sumbu). Pada sumber 1920 × 1080, ini sekitar 49 piksel. Naikkan untuk kamera yang lebih tenang atau turunkan agar kamera merespons lebih cepat.
 
 ### Cuplikan pembuka
 

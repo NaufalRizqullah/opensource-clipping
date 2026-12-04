@@ -10,6 +10,12 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 
 ## [v1.17.4]
 
+- Starwish agent `0.15.1` interpolates portrait and panel crops on each output frame within a shot. Its configurable `track_deadzone` defaults to 8% of the full portrait crop width. Layout changes and detected camera cuts switch immediately, including cuts between two shots with the same layout. Studio's visual dynamic split now samples faces at detected cuts and keeps tracking within each shot.
+
+- Starwish agent `0.15.0` adds opt-in visual dynamic split for 9:16 podcasts. One face fills the frame. Two or more distinct faces trigger two stacked panels. Studio and the agent share the layout decision rule.
+
+- Starwish agent `0.14.1` rechecks low-confidence faces at closer scales during opt-in portrait tracking. A larger weak detection on a studio display no longer takes priority over a confidently detected participant.
+
 - Starwish agent `0.14.0` adds opt-in CPU face tracking for 9:16 manual and automatic clips. Gameplay uses a fixed center crop by default. The teaser and thumbnail follow the same source framing.
 
 - Starwish agent `0.13.0` adds an optional clip-relative opening teaser with its original dialogue, timed subtitles and a short visual glitch. Background music plays continuously across the cut.
