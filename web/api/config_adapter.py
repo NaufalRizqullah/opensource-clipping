@@ -105,7 +105,9 @@ def build_config_from_payload(
     # Resolve AI provider
     ai_provider = payload.get("ai_provider", "gemini")
     vllm_values = {}
+    litellm_values = {}
     cache_only = payload.get("load_gemini_json", False) and not payload.get("voiceover", False)
+    
     if ai_provider == "vllm" and not cache_only:
         from clipping.providers.config import vllm_config_values
 
@@ -117,6 +119,49 @@ def build_config_from_payload(
              if payload.get(name) is not None},
             environ=operator_env,
         )
+    
+    if ai_provider == "litellm" and not cache_only:
+        from clipping.providers.config import litellm_config_values
+
+        # LiteLLM config: model and tokens from payload
+        litellm_config = {}
+        if payload.get("litellm_model"):
+            litellm_config["litellm_model"] = payload["litellm_model"]
+        if payload.get("litellm_max_tokens"):
+            litellm_config["litellm_max_tokens"] = payload["litellm_max_tokens"]
+        
+        # Operator environment for default credentials
+        operator_env = dict(os.environ)
+        operator_env.update(env)
+        
+        litellm_values = litellm_config_values(litellm_config, environ=operator_env)
+        
+        # Store the API key in config if provided (will be set in subprocess environment)
+        # LiteLLM SDK reads provider-specific env vars (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)
+        # We store it generically and let LiteLLM route to the right provider
+        if payload.get("litellm_api_key"):
+            litellm_values["litellm_api_key"] = payload["litellm_api_key"]
+            # Determine provider from model prefix and set appropriate env var
+            model = payload.get("litellm_model", "")
+            provider_prefix = model.split("/")[0] if "/" in model else ""
+            
+            # Map provider prefix to environment variable name
+            provider_env_map = {
+                "anthropic": "ANTHROPIC_API_KEY",
+                "openai": "OPENAI_API_KEY",
+                "vertex_ai": "GOOGLE_APPLICATION_CREDENTIALS",
+                "bedrock": "AWS_ACCESS_KEY_ID",
+                "azure": "AZURE_API_KEY",
+                "cohere": "COHERE_API_KEY",
+                "groq": "GROQ_API_KEY",
+                "together_ai": "TOGETHER_API_KEY",
+                "deepseek": "DEEPSEEK_API_KEY",
+                "openrouter": "OPENROUTER_API_KEY",
+            }
+            
+            if provider_prefix in provider_env_map:
+                env_var_name = provider_env_map[provider_prefix]
+                litellm_values[f"litellm_env_{env_var_name}"] = payload["litellm_api_key"]
 
     # Resolve render height
     render_height = payload.get("render_height", str(RENDER_OUTPUT_HEIGHT))
@@ -141,6 +186,7 @@ def build_config_from_payload(
     cookie_path = operator_file(PROJECT_ROOT)
     cfg = SimpleNamespace(
         **vllm_values,
+        **litellm_values,
         # Paths
         base_dir=base_dir,
         outputs_dir=outputs_dir,

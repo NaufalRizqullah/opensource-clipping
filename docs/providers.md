@@ -69,6 +69,23 @@ python main.py --url "VIDEO_URL" \
   --clips 5
 ```
 
+### Studio usage
+
+**Web Studio now fully supports LiteLLM!**
+
+In the New Job page:
+1. Select **"LiteLLM"** from the AI Provider dropdown
+2. Choose your provider (Anthropic, OpenAI, Vertex AI, etc.)
+3. Enter the model name (e.g., `claude-sonnet-4-5`)
+4. Provide your API key (per-job, not stored on backend)
+5. Optionally adjust the output token limit
+
+**Security notes:**
+- API keys are sent with each job request
+- Keys are **not stored** in backend settings
+- Keys are injected into the job's subprocess environment
+- Each provider's credentials are mapped to the correct environment variable
+
 ### Notes
 
 - LiteLLM is an optional dependency.
@@ -80,8 +97,6 @@ python main.py --url "VIDEO_URL" \
   and timestamp validation.
 - Cloud providers may charge for API usage.
 - Local models require sufficient hardware resources.
-- Web Studio and notebook integration are not yet included
-  in this implementation.
 - Keep API keys private and do not commit credentials.
 
 See the [LiteLLM documentation](https://docs.litellm.ai/)
