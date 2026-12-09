@@ -8,6 +8,10 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [v1.17.5]
+
+- Starwish agent `0.16.0` adds a job-wide `subtitle_mode` for manual and automatic clips. Choose `karaoke` (default), `plain` for static text, or `off` for a clean video. Each clip with captions still includes its timed SRT.
+
 ## [v1.17.4]
 
 - Starwish agent `0.15.1` interpolates portrait and panel crops on each output frame within a shot. Its configurable `track_deadzone` defaults to 8% of the full portrait crop width. Layout changes and detected camera cuts switch immediately, including cuts between two shots with the same layout. Studio's visual dynamic split now samples faces at detected cuts and keeps tracking within each shot.

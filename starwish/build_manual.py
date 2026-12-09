@@ -42,7 +42,8 @@ def build_manual(destination: Path):
         yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n",
     )
     (destination / "prompt.md").write_text(
-        "Render the supplied ranges in request order. Use the supplied titles and subtitle presets. "
+        "Render the supplied ranges in request order. Apply the supplied titles, subtitle presets and subtitle_mode. "
+        "Provide an SRT for each clip with captions, including when subtitle_mode is off. "
         "Use YouTube captions when available and transcribe with Whisper otherwise.\n",
         encoding="utf-8", newline="\n",
     )

@@ -170,7 +170,9 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     source.touch()
     calls = []
 
-    def fake_render(local_source, stage, start, end, *, source_offset=0.0, index=1, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking, dynamic_split, track_deadzone):
+    def fake_render(local_source, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title,
+                    ratio, watermark, render_height, bgm_mode, hook, face_tracking, dynamic_split, subtitle_mode, **settings):
+        assert subtitle_mode == "karaoke"
         assert font_style == "CLASSIC" and thumbnail_title is None and ratio == "9:16" and watermark is None and render_height == 1080
         assert not captions
         assert bgm_mode == "off" and hook is None and face_tracking is False and dynamic_split is False
@@ -187,6 +189,7 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
 @pytest.mark.parametrize("quality", [{}, {"watermark": {"text": "OpenSource Clipping", "position": "top-right"}},
                                      {"watermark": {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}},
                                      {"bgm_mode": "background"}, {"bgm_mode": "ducking"},
+                                     {"subtitle_mode": "karaoke"}, {"subtitle_mode": "plain"}, {"subtitle_mode": "off"},
                                      {"hook": {"start": "00:01.5", "end": 3}},
                                      {"face_tracking": True}, {"face_tracking": False},
                                      {"dynamic_split": True, "track_deadzone": 0.12}, {"dynamic_split": False},
@@ -229,6 +232,8 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     selection = {"clips": 3} if "clips" in quality else {"ranges": [{"start": 360, "end": 405}]}
     if "bgm_mode" in quality:
         selection["bgm_mode"] = quality["bgm_mode"]
+    if "subtitle_mode" in quality:
+        selection["subtitle_mode"] = quality["subtitle_mode"]
     if "face_tracking" in quality:
         selection["face_tracking"] = quality["face_tracking"]
     if "track_deadzone" in quality:
@@ -403,6 +408,36 @@ def test_render_seeks_in_section_using_absolute_timestamps(tmp_path, monkeypatch
         assert (tmp_path / "watermark.txt").read_text(encoding="utf-8") == text
 
 
+@pytest.mark.parametrize("value", [None, False, "OFF", "unknown", {}])
+def test_invalid_subtitle_mode_rejected_before_download(harness, value):
+    with pytest.raises(ValueError, match="subtitle_mode"):
+        harness.requested_video({"youtube_url": "https://youtu.be/kR8bhkVAgBY", "subtitle_mode": value})
+
+
+@pytest.mark.parametrize("mode", ["karaoke", "plain", "off"])
+def test_render_modes_keep_hook_srt_and_conditionally_burn_captions(tmp_path, monkeypatch, mode):
+    monkeypatch.syspath_prepend(str(AGENT))
+    from caption_timing import Cue, Word
+    import render
+
+    source = tmp_path / "source.mp4"
+    source.touch()
+    monkeypatch.setattr(render, "probe", lambda path: {"streams": [{"index": 0, "codec_type": "video", "duration": "4"}]})
+    command = []
+
+    def intercept(args, stage, **options):
+        command.extend(args)
+        raise render.RenderError("Intercepted encoding")
+
+    monkeypatch.setattr(render, "run_media", intercept)
+    cue = Cue(1, 2, "dialogue", (Word(1, 2, "dialogue"),))
+    with pytest.raises(render.RenderError, match="Intercepted encoding"):
+        render.render_interval(source, tmp_path, 0, 4, captions=[cue], hook={"start": 1, "end": 2}, subtitle_mode=mode)
+    srt = (tmp_path / "clip.srt").read_text(encoding="utf-8")
+    assert srt.count("dialogue") == 2 and "00:00:02,000 --> 00:00:03,000" in srt
+    assert ("ass=filename=clip.ass" in command[command.index("-filter_complex") + 1]) == (mode != "off")
+
+
 @pytest.mark.parametrize("caption_source", ["youtube_manual", "whisper_cpu", "whisper_cuda"])
 def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatch, caption_source):
     monkeypatch.syspath_prepend(str(AGENT))
@@ -431,7 +466,9 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
         transcribed.append((path.name, language))
         return speech, "en"
 
-    def fake_render(source, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking, dynamic_split, track_deadzone):
+    def fake_render(source, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title,
+                    face_tracking, dynamic_split, track_deadzone, subtitle_mode, **settings):
+        assert subtitle_mode == "off"
         assert dynamic_split is True and face_tracking is False and track_deadzone == 0.12
         assert font_style == ("CINEMATIC" if index == 2 else "HORMOZI")
         assert thumbnail_title == f"Saved title {index}"
@@ -443,7 +480,7 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
         filename = "clip" if index == 1 else f"clip_{index}"
         for ext in (".mp4", ".jpg"):
             (stage / (filename + ext)).touch()
-        write_captions(captions, stage / (filename + ".srt"), stage / (filename + ".ass"))
+        write_captions(captions, stage / (filename + ".srt"), stage / (filename + ".ass"), subtitle_mode=subtitle_mode)
         return {"video": filename + ".mp4", "thumbnail": filename + ".jpg", "subtitle": filename + ".srt",
                 "word_timed_cues": sum(bool(c.words) for c in captions)}
 
@@ -452,7 +489,8 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
     ranges = [{"start": s, "end": s + 45, "title": f"Saved title {i}"} for i, s in enumerate(starts, 1)]
     ranges[1]["font_style"] = "CINEMATIC"
     workspace_job.process(tmp_path / "input", output, "kR8bhkVAgBY", ranges,
-                          subtitle_language="en", font_style="HORMOZI", dynamic_split=True, track_deadzone=0.12)
+                          subtitle_language="en", font_style="HORMOZI", dynamic_split=True, track_deadzone=0.12,
+                          subtitle_mode="off")
     assert transcribed == ([] if caption_source == "youtube_manual" else [(media.name, "en")])
     assert rendered == [(s, s + 45, 0, i) for i, s in enumerate(starts, 1)]
     metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
@@ -485,7 +523,7 @@ def test_caption_gap_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeyp
         model.source = "whisper_cuda"
         return [cue], "en"
 
-    def fake_render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking, dynamic_split, track_deadzone):
+    def fake_render(path, stage, start, end, *, captions, **settings):
         assert captions == [cue]
         return {}
 

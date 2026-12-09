@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from bgm import BGM_MODES, BGM_TRACK, BGM_VOLUME, music_input_and_filter, validate_bgm_mode
-from caption_timing import ASPECT_RATIOS, DEFAULT_RENDER_HEIGHT, RENDER_HEIGHTS, prepend_hook_cues, render_dimensions, write_captions, write_thumbnail_title
+from caption_timing import ASPECT_RATIOS, DEFAULT_RENDER_HEIGHT, RENDER_HEIGHTS, prepend_hook_cues, render_dimensions, validate_subtitle_mode, write_captions, write_thumbnail_title
 from clip_ranges import normalize_hook
 from dynamic_split import layout_at, layout_filter, sample_layout, write_layout_commands
 from framing import DEFAULT_TRACK_DEADZONE, position_at, sample_positions, smooth_positions, validate_face_tracking, validate_track_deadzone, write_crop_commands
@@ -128,7 +128,8 @@ def hook_media_args(source, seek, main_length, video_index, has_audio, hook, fra
 def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, captions=(),
                     font_style="CLASSIC", thumbnail_title=None, ratio="9:16", watermark=None,
                     render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None, face_tracking=False, dynamic_split=False,
-                    track_deadzone=DEFAULT_TRACK_DEADZONE):
+                    track_deadzone=DEFAULT_TRACK_DEADZONE, subtitle_mode="karaoke"):
+    validate_subtitle_mode(subtitle_mode)
     validate_face_tracking(face_tracking, ratio)
     validate_face_tracking(dynamic_split, ratio, "dynamic_split")
     validate_track_deadzone(track_deadzone)
@@ -197,10 +198,11 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
         encode_options["cwd"] = stage
     if captions:
         srt, ass = clip.with_suffix(".srt"), clip.with_suffix(".ass")
-        write_captions(captions, srt, ass, font_style, ratio)
-        # The ASS events use clip-relative time. Only a generated basename enters this filter.
-        vf += f",setpts=PTS-STARTPTS,ass=filename={ass.name}"
-        encode_options["cwd"] = stage
+        write_captions(captions, srt, ass, font_style, ratio, subtitle_mode)
+        if subtitle_mode != "off":
+            # The ASS events use clip-relative time. Only a generated basename enters this filter.
+            vf += f",setpts=PTS-STARTPTS,ass=filename={ass.name}"
+            encode_options["cwd"] = stage
         subtitle = srt.name
     if hook is None:
         media_args = ["-threads", "2", "-ss", f"{seek:.6f}", *MP4_INPUT, "-i", str(source),
@@ -263,7 +265,7 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
            if face_tracking and not dynamic_split else {}),
         **({"hook": {**hook, "duration_seconds": hook_duration}} if hook else {}),
         **({"bgm_track": BGM_TRACK, "bgm_volume": BGM_VOLUME} if bgm_mode != "off" else {}),
-        "font_style": font_style, "thumbnail_title": thumbnail_title,
+        "font_style": font_style, "subtitle_mode": subtitle_mode, "thumbnail_title": thumbnail_title,
         **({"watermark": watermark} if watermark else {}),
         "video": clip.name, "thumbnail": thumb.name, "subtitle": subtitle, "caption_count": len(captions),
         "word_timed_cues": sum(bool(c.words) for c in captions),

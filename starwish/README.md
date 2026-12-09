@@ -1,6 +1,6 @@
 # Render klip di Starwish
 
-Agen `opensource-clipping` versi `0.15.1` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Secara default, setiap klip mengambil bagian tengah gambar sesuai rasio yang dipilih (default vertikal 1080 × 1920), memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+Agen `opensource-clipping` versi `0.16.0` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Secara default, setiap klip mengambil bagian tengah gambar sesuai rasio yang dipilih (default vertikal 1080 × 1920), memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
 
 ### Build untuk rentang manual
 
@@ -81,6 +81,8 @@ Contoh tersebut menambahkan 2,6 detik dari klip yang sama. Empat frame terakhir 
 Musik nonaktif secara default (`"bgm_mode": "off"`). Pilih `"background"` untuk musik dengan volume tetap atau `"ducking"` untuk mengecilkan musik ketika audio sumber menguat. Keduanya memakai `alex-morgan-background-music-545525.mp3` dari koleksi Studio dengan volume dasar 25%. Musik dimulai dari awal trek pada setiap klip dan diulang bila perlu. Pada video tanpa suara, kedua mode hanya memutar musik. Parameter berlaku juga untuk klip yang dipilih Qwen.
 
 ### Preset subtitle dan thumbnail berjudul
+
+`subtitle_mode` mengatur tampilan subtitle di semua MP4 dalam satu job, termasuk bagian hook. Pilih `karaoke` (default) untuk menyorot kata yang sedang diucapkan, `plain` untuk teks statis dengan preset font yang sama, atau `off` untuk video tanpa subtitle tertanam. Bila sumber hanya menyediakan waktu per kalimat, karaoke menampilkan teks statis. Ketiga mode menghasilkan SRT dengan teks dan waktu yang sama bila klip berisi caption.
 
 Untuk memberi watermark pada seluruh MP4, sertakan `"watermark": {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}` di parameter job. Contoh ini menghasilkan teks putih yang 60% transparan. `opacity` menerima bilangan bulat 1–100 dan defaultnya 70. Garis tepi mengikuti opasitas teks. Watermark menerima satu baris hingga 80 karakter dan hanya diterapkan bila diisi. Posisi default kanan atas. Sembilan pilihan posisi tercantum di manifest. SRT dan thumbnail dibuat terpisah.
 

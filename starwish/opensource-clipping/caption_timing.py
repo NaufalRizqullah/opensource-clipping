@@ -123,6 +123,12 @@ def validate_font_style(value):
     return value
 
 
+def validate_subtitle_mode(value):
+    if value not in ("karaoke", "plain", "off"):
+        raise ValueError("subtitle_mode must be karaoke, plain or off.")
+    return value
+
+
 def _ass_header(width, height, font, size, *, bold=0, outline=3, shadow=1, align=2, margin_v,
                 margin_lr=42, wrap=0, outline_color="&H00191919"):
     return f"""[Script Info]
@@ -175,9 +181,9 @@ def _ass_text(text):
     return text.translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝"}))
 
 
-def _ass_events(cue):
+def _ass_events(cue, karaoke):
     """Split at real word boundaries so the highlight also turns off during pauses."""
-    if not cue.words:
+    if not karaoke or not cue.words:
         yield cue.start, cue.end, _ass_text(_clean(cue.text))
         return
     words = cue.words
@@ -198,9 +204,10 @@ def _ass_events(cue):
         yield cursor, cue.end, "".join(plain).strip()
 
 
-def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16"):
-    """Write a clip-relative SRT and an ASS track sized to the output frame."""
-    header = _caption_header(font_style, ratio)
+def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16", subtitle_mode="karaoke"):
+    """Write the SRT for every mode and the burn-in track for visible subtitles."""
+    validate_subtitle_mode(subtitle_mode)
+    header = None if subtitle_mode == "off" else _caption_header(font_style, ratio)
     srt = []
     dialogues = []
     for cue in cues:
@@ -209,12 +216,15 @@ def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16")
             continue
         text = escape(_clean(cue.text), quote=False).replace("{\\", "｛＼")
         srt.append(f"{len(srt) + 1}\n{_stamp(begin, 1000)} --> {_stamp(stop, 1000)}\n{text}\n\n")
-        for left, right, line in _ass_events(cue):
+        if header is None:
+            continue
+        for left, right, line in _ass_events(cue, karaoke=subtitle_mode == "karaoke"):
             begin_cs, end_cs = round(left * 100), round(right * 100)
             if end_cs > begin_cs:
                 dialogues.append(f"Dialogue: 0,{_stamp(begin_cs, 100)},{_stamp(end_cs, 100)},Default,,0,0,0,,{line}\n")
     Path(srt_path).write_text("".join(srt), encoding="utf-8")
-    Path(ass_path).write_text(header + "".join(dialogues), encoding="utf-8")
+    if header is not None:
+        Path(ass_path).write_text(header + "".join(dialogues), encoding="utf-8")
 
 
 def write_thumbnail_title(path, title, font_style, ratio="9:16"):

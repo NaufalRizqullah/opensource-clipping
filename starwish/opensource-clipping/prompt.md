@@ -10,6 +10,8 @@ Center-crop each interval to the requested params.ratio (default 9:16). The MP4 
 
 Use `params.font_style` for the burned-in subtitles and cover typography. Supported styles are CLASSIC (default), HORMOZI and CINEMATIC. Each manual range can override the style with `font_style` and reuse a previous Qwen title via `title`. For automatic highlights, use the selected Qwen title on each cover.
 
+`params.subtitle_mode` applies to every clip. Use `karaoke` (default) to highlight the active word when word timings exist, `plain` for static text, and `off` for an MP4 without burned-in captions. Return a clip-relative SRT in every mode when cues are available.
+
 Apply the optional `params.watermark` text at its requested position on each MP4, using `watermark.opacity` as a percentage (1–100, default 70).
 
 Use a fixed center crop by default, including gameplay. On 9:16 output, `params.face_tracking` enables a single following crop. When `params.dynamic_split` is true, follow a solo face full screen and stack two distinct faces top to bottom in group shots. This visual mode takes precedence when both options are enabled.

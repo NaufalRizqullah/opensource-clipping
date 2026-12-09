@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.15.1
+version: 0.16.0
 description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
@@ -149,6 +149,11 @@ inputs:
         enum: ["off", background, ducking]
         default: "off"
         description: Optional Alex Morgan music at 25% base volume on each clip. Ducking lowers the music when the source audio gets louder.
+      subtitle_mode:
+        type: string
+        enum: [karaoke, plain, "off"]
+        default: karaoke
+        description: Display timed word highlights, static caption text, or no burned-in captions on all clips. Each clip with captions still gets an SRT.
       font_style:
         type: string
         enum: [CLASSIC, HORMOZI, CINEMATIC]

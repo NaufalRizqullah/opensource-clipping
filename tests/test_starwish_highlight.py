@@ -87,7 +87,8 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
         calls.append("whisper")
         return cues, "en"
 
-    def render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
+    def render(path, stage, start, end, *, source_offset, index, captions, thumbnail_title, subtitle_mode, **settings):
+        assert subtitle_mode == "karaoke"
         assert thumbnail_title == "A final answer"
         assert path.is_file() and source_offset == 0 and index == 1 and end == 100
         assert 20 <= end-start <= 60 and any(c.text == "PAYOFF" for c in captions)
@@ -159,18 +160,19 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
         Path(cmd[2]).write_text(json.dumps(selected))
         return subprocess.CompletedProcess(cmd, 0)
     monkeypatch.setattr(job.subprocess, "run", run)
-    def render(path, stage, start, end, *, source_offset, index, captions, font_style, thumbnail_title, ratio, watermark, render_height, bgm_mode, hook, face_tracking):
+    def render(path, stage, start, end, *, index, captions, thumbnail_title, subtitle_mode, **settings):
+        assert subtitle_mode == "plain"
         assert thumbnail_title.startswith("cue_")
         assert captions and all(0 <= c.start < c.end <= end-start for c in captions)
         suffix = "" if index == 1 else f"_{index}"
         video, thumb, srt = f"clip{suffix}.mp4", f"thumbnail{suffix}.jpg", f"clip{suffix}.srt"
         (stage / video).touch()
         (stage / thumb).touch()
-        write_captions(captions, stage / srt, stage / f"clip{suffix}.ass")
+        write_captions(captions, stage / srt, stage / f"clip{suffix}.ass", subtitle_mode=subtitle_mode)
         return dict(start_seconds=start, end_seconds=end, video=video, thumbnail=thumb, subtitle=srt)
     monkeypatch.setattr(job, "render_interval", render)
     output = tmp_path / "out"
-    job.process(tmp_path / "input", output, video_id, clips=requested)
+    job.process(tmp_path / "input", output, video_id, clips=requested, subtitle_mode="plain")
     manifest = json.loads((output / "metadata.json").read_text())
     results = manifest["clips"]
     assert manifest["requested_clips"] == requested and manifest["returned_clips"] == len(results) == expected

@@ -48,6 +48,24 @@ def test_presets_share_srt_and_render_safe_thumbnail_title(timing, tmp_path, sty
     assert f"Style: Default,{accent}," in text and r"{\pos" not in text and "title" in text
 
 
+def test_subtitle_modes_share_srt_and_plain_uses_one_styled_event_per_cue(timing, tmp_path):
+    cues = [
+        timing.Cue(0, 2, "hello {world}", (timing.Word(0.2, 0.8, "hello"), timing.Word(1.2, 2, " {world}"))),
+        timing.Cue(3, 4, "cue without word times"),
+    ]
+    for mode in ("karaoke", "plain", "off"):
+        timing.write_captions(cues, tmp_path / f"{mode}.srt", tmp_path / f"{mode}.ass", "HORMOZI", subtitle_mode=mode)
+    assert len({p.read_bytes() for p in tmp_path.glob("*.srt")}) == 1
+    assert not (tmp_path / "off.ass").exists()
+    karaoke = (tmp_path / "karaoke.ass").read_text(encoding="utf-8")
+    plain = (tmp_path / "plain.ass").read_text(encoding="utf-8")
+    assert "Style: Default,Montserrat," in plain
+    assert plain.count("Dialogue:") == 2 and r"{\1c" not in plain
+    assert "0:00:00.00,0:00:02.00,Default,,0,0,0,,hello ｛world｝" in plain
+    assert karaoke.count(r"{\1c") == 2
+    assert "0:00:03.00,0:00:04.00,Default,,0,0,0,,cue without word times" in karaoke
+
+
 @pytest.mark.parametrize("ratio,default_size,low_size", [
     ("9:16", (1080, 1920), (480, 854)), ("16:9", (1920, 1080), (854, 480)),
     ("1:1", (1080, 1080), (480, 480)), ("3:4", (1080, 1440), (480, 640)),

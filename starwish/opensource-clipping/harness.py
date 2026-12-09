@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 from bgm import validate_bgm_mode
 from clip_ranges import normalize_hook, normalize_ranges, validate_clip_count
 from framing import validate_face_tracking, validate_track_deadzone
-from caption_timing import DEFAULT_RENDER_HEIGHT, render_dimensions, validate_font_style
+from caption_timing import DEFAULT_RENDER_HEIGHT, render_dimensions, validate_font_style, validate_subtitle_mode
 from watermark import normalize_watermark
 
 
@@ -31,7 +31,7 @@ WORKSPACE_COMMAND = (
 def requested_video(params):
     supported = {"youtube_url", "clips", "ranges", "subtitle_language", "source_height", "exact_source_height",
                  "font_style", "ratio", "watermark", "render_height", "bgm_mode", "hook", "face_tracking", "dynamic_split",
-                 "track_deadzone"}
+                 "track_deadzone", "subtitle_mode"}
     if not isinstance(params, dict) or params.keys() - supported:
         raise ValueError("Unsupported parameter. Supported: " + ", ".join(sorted(supported)))
     if "clips" in params:
@@ -40,6 +40,8 @@ def requested_video(params):
             raise ValueError("Use clips with a YouTube URL and omit manual ranges.")
     if "font_style" in params:
         validate_font_style(params["font_style"])
+    if "subtitle_mode" in params:
+        validate_subtitle_mode(params["subtitle_mode"])
     validate_bgm_mode(params.get("bgm_mode", "off"))
     validate_face_tracking(params.get("face_tracking", False), params.get("ratio", "9:16"))
     validate_face_tracking(params.get("dynamic_split", False), params.get("ratio", "9:16"), "dynamic_split")
@@ -145,10 +147,10 @@ class Workspace:
 
     def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False,
                clips=None, font_style=None, ratio=None, watermark=None, render_height=None, bgm_mode=None, hook=None,
-               face_tracking=None, dynamic_split=None, track_deadzone=None):
+               face_tracking=None, dynamic_split=None, track_deadzone=None, subtitle_mode=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.15.1"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.16.0"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -174,6 +176,8 @@ class Workspace:
             payload["watermark"] = normalize_watermark(watermark)
         if font_style is not None:
             payload["font_style"] = validate_font_style(font_style)
+        if subtitle_mode is not None:
+            payload["subtitle_mode"] = validate_subtitle_mode(subtitle_mode)
         if clips is not None:
             payload["clips"] = clips
         if video_id is not None:
@@ -223,7 +227,8 @@ def main(*, manual_only=False):
     Workspace().render(video_id, ranges, language, params.get("source_height", 1080),
                        params.get("exact_source_height", False), params.get("clips"), params.get("font_style"),
                        params.get("ratio"), params.get("watermark"), params.get("render_height"), params.get("bgm_mode"),
-                       params.get("hook"), params.get("face_tracking"), params.get("dynamic_split"), params.get("track_deadzone"))
+                       params.get("hook"), params.get("face_tracking"), params.get("dynamic_split"), params.get("track_deadzone"),
+                       params.get("subtitle_mode"))
 
 
 if __name__ == "__main__":

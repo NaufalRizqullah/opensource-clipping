@@ -16,7 +16,7 @@ from framing import DEFAULT_TRACK_DEADZONE, validate_face_tracking, validate_tra
 from media_parts import join_parts
 from clip_ranges import normalize_ranges, validate_clip_count
 from caption_sources import WhisperTranscriber
-from caption_timing import DEFAULT_RENDER_HEIGHT, Cue, Word, clip_cues, render_dimensions, shift_cue, validate_font_style
+from caption_timing import DEFAULT_RENDER_HEIGHT, Cue, Word, clip_cues, render_dimensions, shift_cue, validate_font_style, validate_subtitle_mode
 from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, probe, render_interval, run_media, video_stream
 
 
@@ -92,7 +92,8 @@ def prepare_transcript(video_id, source, stage, model, language):
 
 def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None, font_style="CLASSIC",
             ratio="9:16", watermark=None, render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None,
-            face_tracking=False, dynamic_split=False, track_deadzone=DEFAULT_TRACK_DEADZONE):
+            face_tracking=False, dynamic_split=False, track_deadzone=DEFAULT_TRACK_DEADZONE, subtitle_mode="karaoke"):
+    validate_subtitle_mode(subtitle_mode)
     validate_bgm_mode(bgm_mode)
     validate_face_tracking(face_tracking, ratio)
     validate_face_tracking(dynamic_split, ratio, "dynamic_split")
@@ -153,7 +154,8 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             record = render_interval(source, stage, start, end, source_offset=0, index=index,
                                      captions=local, font_style=style, thumbnail_title=title, ratio=ratio,
                                      watermark=watermark, render_height=render_height, bgm_mode=bgm_mode, hook=hook,
-                                     face_tracking=face_tracking, dynamic_split=dynamic_split, track_deadzone=track_deadzone)
+                                     face_tracking=face_tracking, dynamic_split=dynamic_split, track_deadzone=track_deadzone,
+                                     subtitle_mode=subtitle_mode)
             record.update(caption_source=clip_origin, caption_language=clip_language,
                           caption_timebase="clip_seconds")
             if automatic:
@@ -173,7 +175,7 @@ if __name__ == "__main__":
                 job.get("subtitle_language"), job.get("clips"), job.get("font_style", "CLASSIC"),
                 job.get("ratio", "9:16"), job.get("watermark"), job.get("render_height", DEFAULT_RENDER_HEIGHT),
                 job.get("bgm_mode", "off"), job.get("hook"), job.get("face_tracking", False), job.get("dynamic_split", False),
-                job.get("track_deadzone", DEFAULT_TRACK_DEADZONE))
+                job.get("track_deadzone", DEFAULT_TRACK_DEADZONE), job.get("subtitle_mode", "karaoke"))
     except (RenderError, ValueError, OSError) as exc:
         sys.exit(f"Render failed: {exc}")
     print("STARWISH_CPU_CLIP_COMPLETE")
