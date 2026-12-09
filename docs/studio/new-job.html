@@ -90,7 +90,7 @@
                 <span class="font-display font-bold text-sm"><span data-i18n="new.mobileTitle">🎬 New Job</span></span>
             </div>
 
-            <div class="max-w-3xl mx-auto px-4 sm:px-6 py-8 fade-in">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 fade-in">
                 <!-- Page Header -->
                 <div class="mb-8">
                     <h1 class="font-display font-bold text-2xl sm:text-3xl text-slate-900 dark:text-white"><span data-i18n="new.heading">New Clipping Job</span></h1>
@@ -100,29 +100,29 @@
                 <form id="new-job-form" onsubmit="handleSubmit(event)">
 
                     <!-- Video Source -->
-                    <div class="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm mb-6">
-                        <h3 class="font-display font-semibold text-base text-slate-900 dark:text-white mb-4 flex items-center gap-2">
-                            <i data-lucide="download" class="w-5 h-5 text-brand-500"></i>
+                    <div class="glass-card p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm mb-6">
+                        <h3 class="font-display font-semibold text-sm text-slate-900 dark:text-white mb-3 flex items-center gap-2">
+                            <i data-lucide="download" class="w-4 h-4 text-brand-500"></i>
                             <span data-i18n="new.source">Video Source</span>
                         </h3>
 
                         <!-- Mode Toggle -->
-                        <div class="flex gap-2 mb-5">
-                            <button type="button" onclick="setMode('url')" id="mode-url-btn" class="px-4 py-2 rounded-lg text-xs font-semibold transition-all bg-brand-600 text-white shadow-md"><span data-i18n="new.fromUrl">🔗 From URL</span></button>
-                            <button type="button" onclick="setMode('reuse')" id="mode-reuse-btn" class="px-4 py-2 rounded-lg text-xs font-semibold transition-all border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"><span data-i18n="new.reuse">🔁 Reuse Job</span></button>
+                        <div class="flex gap-2 mb-4">
+                            <button type="button" onclick="setMode('url')" id="mode-url-btn" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-brand-600 text-white shadow-md"><span data-i18n="new.fromUrl">🔗 From URL</span></button>
+                            <button type="button" onclick="setMode('reuse')" id="mode-reuse-btn" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"><span data-i18n="new.reuse">🔁 Reuse Job</span></button>
                         </div>
 
                         <!-- URL Mode -->
                         <div id="mode-url-panel">
-                            <div class="mb-4">
+                            <div class="mb-3">
                                 <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.url">Video URL</span></label>
                                 <input id="input-url" type="url" placeholder="https://www.youtube.com/watch?v=..."
-                                    class="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 focus:border-brand-500 placeholder-slate-400 text-slate-900 dark:text-white">
-                                <p class="text-xs text-slate-400 mt-1.5"><span data-i18n="new.supported">Supports YouTube, TikTok, Instagram, Google Drive</span></p>
+                                    class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 focus:border-brand-500 placeholder-slate-400 text-slate-900 dark:text-white">
+                                <p class="text-xs text-slate-400 mt-1"><span data-i18n="new.supported">Supports YouTube, TikTok, Instagram, Google Drive</span></p>
                             </div>
                             <div class="max-w-[200px]">
                                 <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.platform">Platform</span></label>
-                                <select id="input-source" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 text-slate-900 dark:text-white">
+                                <select id="input-source" class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 text-slate-900 dark:text-white">
                                     <option value="youtube">YouTube</option>
                                     <option value="tiktok">TikTok</option>
                                     <option value="instagram">Instagram</option>
@@ -136,21 +136,21 @@
                             <div>
                                 <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.reuseId">Reuse Job ID</span></label>
                                 <input id="input-reuse-id" type="text" placeholder="Example: d20b47341e08" data-i18n-placeholder="new.reuseExample"
-                                    class="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 placeholder-slate-400 text-slate-900 dark:text-white">
-                                <p class="text-xs text-slate-400 mt-1.5"><span data-i18n="new.reuseHelp">Skip the download by reusing an existing job ID.</span></p>
+                                    class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 placeholder-slate-400 text-slate-900 dark:text-white">
+                                <p class="text-xs text-slate-400 mt-1"><span data-i18n="new.reuseHelp">Skip the download by reusing an existing job ID.</span></p>
                             </div>
                         </div>
                     </div>
 
                     <!-- Config Grid -->
-                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-6">
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
 
                         <!-- Basic Settings -->
-                        <div class="glass-card p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-                            <h4 class="font-semibold text-sm text-slate-900 dark:text-white mb-4 flex items-center gap-2">
+                        <div class="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
+                            <h4 class="font-semibold text-base text-slate-900 dark:text-white mb-5 flex items-center gap-2">
                                 <i data-lucide="target" class="w-4 h-4 text-brand-500"></i> <span data-i18n="new.basic">Basic Settings</span>
                             </h4>
-                            <div class="space-y-4">
+                            <div class="space-y-5">
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.clips">Number of Clips</span></label>
                                     <input id="input-clips" type="number" min="1" max="30" value="7"
@@ -179,24 +179,24 @@
                         </div>
 
                         <!-- AI Settings -->
-                        <div class="glass-card p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-                            <h4 class="font-semibold text-sm text-slate-900 dark:text-white mb-2 flex items-center gap-2">
+                        <div class="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
+                            <h4 class="font-semibold text-base text-slate-900 dark:text-white mb-3 flex items-center gap-2">
                                 <i data-lucide="brain" class="w-4 h-4 text-brand-500"></i> AI & Whisper
                             </h4>
-                            <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mb-5 pb-4 border-b border-slate-200/60 dark:border-slate-700/60">
                                 💰 <span data-i18n="new.aiSponsor">Butuh AI token murah?</span> <a href="https://mozhenzhen.com/go/opensource-clipping" target="_blank" rel="noopener" class="text-brand-500 hover:text-brand-600 dark:text-brand-400 underline"><span data-i18n="new.aiSponsorLink">kesini aja →</span></a>
                             </p>
-                            <div class="space-y-4">
+                            <div class="space-y-5">
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.aiProvider">AI Provider</span></label>
                                     <select id="input-ai" onchange="updateProviderFields(true)" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 text-slate-900 dark:text-white">
+                                        <option value="litellm">LiteLLM</option>
                                         <option value="gemini">Google Gemini</option>
                                         <option value="nvidia">NVIDIA NIM</option>
-                                        <option value="litellm">LiteLLM</option>
                                         <option value="vllm" data-i18n="new.selfHosted">vLLM (Self-hosted)</option>
                                     </select>
                                 </div>
-                                <div id="vllm-fields" class="hidden space-y-4">
+                                <div id="vllm-fields" class="hidden space-y-5">
                                     <div>
                                         <label for="input-vllm-model" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.vllmModel">vLLM Model</span></label>
                                         <input id="input-vllm-model" maxlength="256" placeholder="Use the server default model" data-i18n-placeholder="new.serverModel" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-white">
@@ -209,7 +209,7 @@
                                     </div>
                                     <p class="text-xs text-slate-500"><span data-i18n="new.vllmAdvice">Start with 1–2 clips. On a single 16 GB GPU, choose Whisper CPU or YouTube Subs to conserve memory. vLLM does not automatically fall back to cloud providers.</span></p>
                                 </div>
-                                <div id="litellm-fields" class="hidden space-y-4">
+                                <div id="litellm-fields" class="hidden space-y-5">
                                     <div>
                                         <label for="input-litellm-provider" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.litellmProvider">LiteLLM Provider</span></label>
                                         <select id="input-litellm-provider" onchange="updateLiteLLMProviderFields()" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-white">
@@ -270,8 +270,8 @@
                         </div>
 
                         <!-- Feature Toggles -->
-                        <div class="glass-card p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-                            <h4 class="font-semibold text-sm text-slate-900 dark:text-white mb-4 flex items-center gap-2">
+                        <div class="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
+                            <h4 class="font-semibold text-base text-slate-900 dark:text-white mb-5 flex items-center gap-2">
                                 <i data-lucide="sparkles" class="w-4 h-4 text-brand-500"></i> <span data-i18n="new.features">Features</span>
                             </h4>
                             <div id="toggles-container"></div>
@@ -315,6 +315,7 @@
 
         // Render toggles
         const togglesContainer = document.getElementById('toggles-container');
+        togglesContainer.className = '';
         togglesContainer.innerHTML = TOGGLES.map(t => `
             <div class="toggle-row">
                 <div>
@@ -557,6 +558,9 @@
             loadProviderDefaults();
         });
         loadProviderDefaults();
+        
+        // Initialize LiteLLM fields on page load (since it's default)
+        updateProviderFields();
     </script>
 </body>
 
