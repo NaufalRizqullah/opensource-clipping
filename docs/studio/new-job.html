@@ -180,15 +180,19 @@
 
                         <!-- AI Settings -->
                         <div class="glass-card p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-                            <h4 class="font-semibold text-sm text-slate-900 dark:text-white mb-4 flex items-center gap-2">
+                            <h4 class="font-semibold text-sm text-slate-900 dark:text-white mb-2 flex items-center gap-2">
                                 <i data-lucide="brain" class="w-4 h-4 text-brand-500"></i> AI & Whisper
                             </h4>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">
+                                💰 <span data-i18n="new.aiSponsor">Butuh AI token murah?</span> <a href="https://mozhenzhen.com/go/opensource-clipping" target="_blank" rel="noopener" class="text-brand-500 hover:text-brand-600 dark:text-brand-400 underline"><span data-i18n="new.aiSponsorLink">kesini aja →</span></a>
+                            </p>
                             <div class="space-y-4">
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.aiProvider">AI Provider</span></label>
                                     <select id="input-ai" onchange="updateProviderFields(true)" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 text-slate-900 dark:text-white">
                                         <option value="gemini">Google Gemini</option>
                                         <option value="nvidia">NVIDIA NIM</option>
+                                        <option value="litellm">LiteLLM</option>
                                         <option value="vllm" data-i18n="new.selfHosted">vLLM (Self-hosted)</option>
                                     </select>
                                 </div>
@@ -204,6 +208,46 @@
                                         <p class="text-xs text-slate-500 mt-1" data-i18n="new.contextHelp">The prompt and the reserved output must fit in the model’s context window. You can change the context limit when starting the vLLM server.</p>
                                     </div>
                                     <p class="text-xs text-slate-500"><span data-i18n="new.vllmAdvice">Start with 1–2 clips. On a single 16 GB GPU, choose Whisper CPU or YouTube Subs to conserve memory. vLLM does not automatically fall back to cloud providers.</span></p>
+                                </div>
+                                <div id="litellm-fields" class="hidden space-y-4">
+                                    <div>
+                                        <label for="input-litellm-provider" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.litellmProvider">LiteLLM Provider</span></label>
+                                        <select id="input-litellm-provider" onchange="updateLiteLLMProviderFields()" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-white">
+                                            <option value="anthropic">Anthropic (Claude)</option>
+                                            <option value="openai">OpenAI (GPT-4, etc)</option>
+                                            <option value="vertex_ai">Google Vertex AI</option>
+                                            <option value="bedrock">AWS Bedrock</option>
+                                            <option value="azure">Azure OpenAI</option>
+                                            <option value="cohere">Cohere</option>
+                                            <option value="groq">Groq</option>
+                                            <option value="together_ai">Together AI</option>
+                                            <option value="deepseek">DeepSeek</option>
+                                            <option value="custom">Custom Provider</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="input-litellm-model" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.litellmModel">Model Name</span></label>
+                                        <input id="input-litellm-model" type="text" maxlength="256" placeholder="claude-sonnet-4-5" data-i18n-placeholder="new.litellmModelPlaceholder" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-white">
+                                        <p class="text-xs text-slate-500 mt-1" id="litellm-model-hint"><span data-i18n="new.litellmModelHelp">Enter the model name (prefix will be added automatically)</span></p>
+                                    </div>
+                                    <div>
+                                        <label for="input-litellm-api-key" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                                            <span id="litellm-api-key-label">API Key</span>
+                                        </label>
+                                        <div class="relative">
+                                            <input id="input-litellm-api-key" type="password" placeholder="Enter your API key" data-i18n-placeholder="new.litellmApiKeyPlaceholder" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-white pr-10">
+                                            <button type="button" onclick="togglePasswordVisibility('input-litellm-api-key', this)"
+                                                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 p-1" title="Toggle visibility" data-i18n-title="settings.visibility">
+                                                👁️
+                                            </button>
+                                        </div>
+                                        <p class="text-xs text-slate-500 mt-1"><span data-i18n="new.litellmApiKeyHelp">Required for this job. Not saved to backend settings.</span></p>
+                                    </div>
+                                    <div>
+                                        <label for="input-litellm-tokens" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.tokens">Output token limit</span></label>
+                                        <input id="input-litellm-tokens" type="number" min="1" max="131072" step="1" placeholder="16384" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm text-slate-900 dark:text-white">
+                                    </div>
+                                    <p class="text-xs text-slate-500"><span data-i18n="new.litellmAdvice">LiteLLM supports 100+ providers. API credentials are sent with each request and not stored on the backend.</span></p>
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.whisper">Whisper Model</span></label>
@@ -289,7 +333,54 @@
 
         function updateProviderFields(touched = false) {
             if (touched) providerTouched = true;
-            document.getElementById('vllm-fields').classList.toggle('hidden', document.getElementById('input-ai').value !== 'vllm');
+            const provider = document.getElementById('input-ai').value;
+            document.getElementById('vllm-fields').classList.toggle('hidden', provider !== 'vllm');
+            document.getElementById('litellm-fields').classList.toggle('hidden', provider !== 'litellm');
+            if (provider === 'litellm') {
+                updateLiteLLMProviderFields();
+            }
+        }
+
+        // LiteLLM provider-specific configs
+        const LITELLM_PROVIDERS = {
+            anthropic: { prefix: 'anthropic/', placeholder: 'claude-sonnet-4-5', keyLabel: 'Anthropic API Key', keyEnv: 'ANTHROPIC_API_KEY' },
+            openai: { prefix: 'openai/', placeholder: 'gpt-4o', keyLabel: 'OpenAI API Key', keyEnv: 'OPENAI_API_KEY' },
+            vertex_ai: { prefix: 'vertex_ai/', placeholder: 'gemini-2.5-flash', keyLabel: 'Google Cloud Credentials', keyEnv: 'GOOGLE_APPLICATION_CREDENTIALS' },
+            bedrock: { prefix: 'bedrock/', placeholder: 'anthropic.claude-sonnet-4-20250514-v1:0', keyLabel: 'AWS Credentials', keyEnv: 'AWS_ACCESS_KEY_ID' },
+            azure: { prefix: 'azure/', placeholder: 'gpt-4o', keyLabel: 'Azure API Key', keyEnv: 'AZURE_API_KEY' },
+            cohere: { prefix: 'cohere/', placeholder: 'command-r-plus', keyLabel: 'Cohere API Key', keyEnv: 'COHERE_API_KEY' },
+            groq: { prefix: 'groq/', placeholder: 'llama-3.3-70b-versatile', keyLabel: 'Groq API Key', keyEnv: 'GROQ_API_KEY' },
+            together_ai: { prefix: 'together_ai/', placeholder: 'meta-llama/Meta-Llama-3.3-70B-Instruct-Turbo', keyLabel: 'Together AI API Key', keyEnv: 'TOGETHER_API_KEY' },
+            deepseek: { prefix: 'deepseek/', placeholder: 'deepseek-chat', keyLabel: 'DeepSeek API Key', keyEnv: 'DEEPSEEK_API_KEY' },
+            custom: { prefix: '', placeholder: 'provider/model-name', keyLabel: 'API Key', keyEnv: 'API_KEY' }
+        };
+
+        function updateLiteLLMProviderFields() {
+            const provider = document.getElementById('input-litellm-provider').value;
+            const config = LITELLM_PROVIDERS[provider];
+            const modelInput = document.getElementById('input-litellm-model');
+            const hintEl = document.getElementById('litellm-model-hint');
+            const keyLabel = document.getElementById('litellm-api-key-label');
+            
+            modelInput.placeholder = config.placeholder;
+            keyLabel.textContent = config.keyLabel;
+            
+            if (config.prefix && provider !== 'custom') {
+                StudioI18n.text(hintEl, 'new.litellmModelHelpPrefix', { prefix: config.prefix });
+            } else {
+                StudioI18n.text(hintEl, 'new.litellmModelHelp');
+            }
+        }
+
+        function togglePasswordVisibility(inputId, btn) {
+            const input = document.getElementById(inputId);
+            if (input.type === 'password') {
+                input.type = 'text';
+                btn.textContent = '👀';
+            } else {
+                input.type = 'password';
+                btn.textContent = '👁️';
+            }
         }
 
         async function loadProviderDefaults() {
@@ -307,7 +398,7 @@
                     modelInput.placeholder = tr('new.serverModel');
                 }
                 document.getElementById('input-vllm-tokens').placeholder = String(settings.local_max_tokens || 4096);
-                if (!providerTouched && ['gemini', 'nvidia', 'vllm'].includes(settings.default_ai_provider)) {
+                if (!providerTouched && ['gemini', 'nvidia', 'vllm', 'litellm'].includes(settings.default_ai_provider)) {
                     document.getElementById('input-ai').value = settings.default_ai_provider;
                     updateProviderFields();
                 }
@@ -362,13 +453,44 @@
 
             const vllmModel = document.getElementById('input-vllm-model').value.trim();
             const vllmTokens = document.getElementById('input-vllm-tokens').value;
-            if (document.getElementById('input-ai').value === 'vllm') {
+            const aiProvider = document.getElementById('input-ai').value;
+            
+            if (aiProvider === 'vllm') {
                 if (vllmModel && !/^[A-Za-z0-9._:/@+-]{1,256}$/.test(vllmModel)) {
                     StudioI18n.text(errorText, 'new.invalidModel');
                     errorEl.classList.remove('hidden');
                     return;
                 }
                 if (vllmTokens !== '' && (!Number.isInteger(Number(vllmTokens)) || Number(vllmTokens) < 1 || Number(vllmTokens) > 131072)) {
+                    StudioI18n.text(errorText, 'new.invalidTokens');
+                    errorEl.classList.remove('hidden');
+                    return;
+                }
+            }
+
+            // LiteLLM validation
+            if (aiProvider === 'litellm') {
+                const litellmProvider = document.getElementById('input-litellm-provider').value;
+                const litellmModel = document.getElementById('input-litellm-model').value.trim();
+                const litellmApiKey = document.getElementById('input-litellm-api-key').value.trim();
+                const litellmTokens = document.getElementById('input-litellm-tokens').value;
+
+                if (!litellmModel) {
+                    StudioI18n.text(errorText, 'new.litellmModelRequired');
+                    errorEl.classList.remove('hidden');
+                    return;
+                }
+                if (!/^[A-Za-z0-9._:/@+-]{1,256}$/.test(litellmModel)) {
+                    StudioI18n.text(errorText, 'new.invalidModel');
+                    errorEl.classList.remove('hidden');
+                    return;
+                }
+                if (!litellmApiKey) {
+                    StudioI18n.text(errorText, 'new.litellmApiKeyRequired');
+                    errorEl.classList.remove('hidden');
+                    return;
+                }
+                if (litellmTokens !== '' && (!Number.isInteger(Number(litellmTokens)) || Number(litellmTokens) < 1 || Number(litellmTokens) > 131072)) {
                     StudioI18n.text(errorText, 'new.invalidTokens');
                     errorEl.classList.remove('hidden');
                     return;
@@ -393,6 +515,19 @@
                     if (payload.whisper_device === 'cpu') payload.whisper_compute_type = 'int8';
                     if (vllmModel) payload.vllm_model = vllmModel;
                     if (vllmTokens !== '') payload.local_max_tokens = Number(vllmTokens);
+                }
+                if (payload.ai_provider === 'litellm') {
+                    const litellmProvider = document.getElementById('input-litellm-provider').value;
+                    const litellmModel = document.getElementById('input-litellm-model').value.trim();
+                    const litellmApiKey = document.getElementById('input-litellm-api-key').value.trim();
+                    const litellmTokens = document.getElementById('input-litellm-tokens').value;
+                    
+                    const providerConfig = LITELLM_PROVIDERS[litellmProvider];
+                    const fullModel = providerConfig.prefix ? providerConfig.prefix + litellmModel : litellmModel;
+                    
+                    payload.litellm_model = fullModel;
+                    payload.litellm_api_key = litellmApiKey;
+                    if (litellmTokens !== '') payload.litellm_max_tokens = Number(litellmTokens);
                 }
 
                 if (currentMode === 'url') {
