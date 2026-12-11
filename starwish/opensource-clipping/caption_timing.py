@@ -31,9 +31,12 @@ def shift_cue(cue, offset):
     return replace(cue, start=cue.start + offset, end=cue.end + offset, words=words)
 
 
-def prepend_hook_cues(cues, hook, duration):
-    intro = clip_cues(cues, hook["start"], min(hook["end"], hook["start"] + duration))
-    return [*intro, *(shift_cue(cue, duration) for cue in cues)]
+def prepend_hook_cues(cues, timeline):
+    intro = []
+    for span in timeline[:-1]:
+        local = clip_cues(cues, span.start, min(span.end, span.start + span.duration))
+        intro.extend(shift_cue(cue, span.offset) for cue in local)
+    return [*intro, *(shift_cue(cue, timeline[-1].offset) for cue in cues)]
 
 
 def _local_words(cue, start, end, seen):
@@ -204,27 +207,35 @@ def _ass_events(cue, karaoke):
         yield cursor, cue.end, "".join(plain).strip()
 
 
-def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16", subtitle_mode="karaoke"):
-    """Write the SRT for every mode and the burn-in track for visible subtitles."""
+def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16", subtitle_mode="karaoke", *, burn_cues=None):
+    """Return the counts of written SRT entries and entries with word timings."""
     validate_subtitle_mode(subtitle_mode)
     header = None if subtitle_mode == "off" else _caption_header(font_style, ratio)
     srt = []
-    dialogues = []
+    word_timed_cues = 0
+    if header is not None and burn_cues is None:
+        cues = burn_cues = tuple(cues)
     for cue in cues:
         begin, stop = round(cue.start * 1000), round(cue.end * 1000)
         if stop <= begin:
             continue
         text = escape(_clean(cue.text), quote=False).replace("{\\", "｛＼")
         srt.append(f"{len(srt) + 1}\n{_stamp(begin, 1000)} --> {_stamp(stop, 1000)}\n{text}\n\n")
-        if header is None:
+        word_timed_cues += bool(cue.words)
+    Path(srt_path).write_text("".join(srt), encoding="utf-8")
+    counts = len(srt), word_timed_cues
+    if header is None:
+        return counts
+    dialogues = []
+    for cue in burn_cues:
+        if round(cue.end * 1000) <= round(cue.start * 1000):
             continue
         for left, right, line in _ass_events(cue, karaoke=subtitle_mode == "karaoke"):
             begin_cs, end_cs = round(left * 100), round(right * 100)
             if end_cs > begin_cs:
                 dialogues.append(f"Dialogue: 0,{_stamp(begin_cs, 100)},{_stamp(end_cs, 100)},Default,,0,0,0,,{line}\n")
-    Path(srt_path).write_text("".join(srt), encoding="utf-8")
-    if header is not None:
-        Path(ass_path).write_text(header + "".join(dialogues), encoding="utf-8")
+    Path(ass_path).write_text(header + "".join(dialogues), encoding="utf-8")
+    return counts
 
 
 def write_thumbnail_title(path, title, font_style, ratio="9:16"):

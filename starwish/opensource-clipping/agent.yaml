@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.16.0
+version: 0.21.0
 description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
@@ -57,7 +57,7 @@ workspace:
     test "$used" -le 14000000000
 private: [harness.py, prompt.md, youtube_download.py]
 inputs:
-  description: Attach one MP4 or provide one public YouTube URL in params.youtube_url. The source must cover every requested interval.
+  description: Attach a source MP4 or provide a public YouTube URL. For optional B-roll, attach one additional MP4 and identify it in params.broll.file.
   params:
     type: object
     additionalProperties: false
@@ -144,11 +144,42 @@ inputs:
             type: [number, string]
             minimum: 0
             pattern: '^[0-9]+:([0-5][0-9]:)?[0-5][0-9]([.][0-9]+)?$'
+      hook_v2:
+        type: boolean
+        default: false
+        description: Let Qwen jointly choose up to three distinct 3–6 second caption-aligned moments with different ideas before each clip. A full-screen white flash with a short rising sound follows each excerpt. Omit a manual hook when enabled.
+      broll:
+        type: object
+        additionalProperties: false
+        required: [file]
+        description: Optional visual cutaway in the edited main section. Omit to disable. For qwen placement supply a footage description.
+        properties:
+          placement:
+            type: string
+            enum: [center, qwen]
+            default: center
+          description:
+            type: string
+            minLength: 1
+            maxLength: 240
+            description: Describe what the footage shows. Required for qwen placement.
+          file:
+            type: string
+            pattern: '^[A-Za-z0-9_-][A-Za-z0-9 _.\-]*\.[mM][pP]4$'
+            description: Exact basename of the attached B-roll MP4.
+          duration:
+            type: integer
+            enum: [3, 4, 5]
+            default: 4
       bgm_mode:
         type: string
         enum: ["off", background, ducking]
         default: "off"
         description: Optional Alex Morgan music at 25% base volume on each clip. Ducking lowers the music when the source audio gets louder.
+      silence_trim:
+        type: boolean
+        default: false
+        description: Let Qwen choose which internal pauses to shorten in the main clip. The hook stays intact. Metadata records the kept source intervals.
       subtitle_mode:
         type: string
         enum: [karaoke, plain, "off"]
@@ -192,7 +223,7 @@ inputs:
     - accept: [video/mp4]
       required: false
       min_count: 0
-      max_count: 1
+      max_count: 2
 outputs:
   description: Each interval produces an MP4 and JPEG in the selected ratio, and an SRT when captions are present. Metadata records the output dimensions, typography, cover title and source times. Automatic clips also include a selection reason.
   files:

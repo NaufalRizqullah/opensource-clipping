@@ -147,13 +147,10 @@ def _crop_axis(size, extent, anchor, a, b, duration, origin):
     return f"'{size}*({center})-{extent}*{anchor}'"
 
 
-def write_layout_commands(points, dest, length, hook=None, intro_duration=0):
-    segments = [(0, 0, length)]
-    if hook:
-        segments.insert(0, (0, hook["start"], intro_duration))
-        segments[1] = (intro_duration, 0, length)
+def write_layout_commands(points, dest, timeline):
     with dest.open("w", encoding="ascii", newline="\n") as stream:
-        for offset, start, duration in segments:
+        for span in timeline:
+            offset, start, duration = span.offset, span.start, span.duration
             times = [start, *(p.time for p in points if start < p.time < start + duration)]
             for source_time in times:
                 p, q = _motion_span(points, source_time)
@@ -163,10 +160,10 @@ def write_layout_commands(points, dest, length, hook=None, intro_duration=0):
                 t = int(t * 1e6) / 1e6
                 commands = [f"streamselect@layout map {int(p.split)}"]
                 origin = offset + p.time - start
-                span = q.time - p.time
+                motion_duration = q.time - p.time
                 for name, a, b in (("solo", p.top, q.top), ("top", p.top, q.top), ("bottom", p.bottom, q.bottom)):
-                    x = _crop_axis("iw", "ow", 0.5, a[0], b[0], span, origin)
-                    y = _crop_axis("ih", "oh", 0.4, a[1], b[1], span, origin)
+                    x = _crop_axis("iw", "ow", 0.5, a[0], b[0], motion_duration, origin)
+                    y = _crop_axis("ih", "oh", 0.4, a[1], b[1], motion_duration, origin)
                     commands.extend([f"crop@{name} x {x}", f"crop@{name} y {y}"])
                 stream.write(f"{t:.6f} " + ", ".join(commands) + ";\n")
 

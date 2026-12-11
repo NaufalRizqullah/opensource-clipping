@@ -70,10 +70,12 @@ def test_hook_must_fit_selected_clip(tmp_path, monkeypatch):
 def test_hook_on_silent_video_preserves_frames_and_applies_glitch_only_at_cut(monkeypatch):
     monkeypatch.syspath_prepend(str(AGENT))
     from render import FFMPEG, hook_media_args
+    from clip_ranges import hook_timeline
 
     # Decode the two original intervals separately for a pixel reference. Even
     # stationary bars have small differences between compressed source frames.
-    args = hook_media_args(FIXTURE, 1, 0.4, 0, False, {"start": 0.1, "end": 0.4}, 9, "scale=160:90")
+    timeline = hook_timeline([{"start": 0.1, "end": 0.4}], 0.4)
+    args = hook_media_args(FIXTURE, 1, 0, False, timeline, "scale=160:90")
     data = subprocess.check_output([*FFMPEG, *args, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
     frame_size = 160 * 90 * 3
     frames = [data[i:i + frame_size] for i in range(0, len(data), frame_size)]
@@ -92,11 +94,12 @@ def test_hook_on_silent_video_preserves_frames_and_applies_glitch_only_at_cut(mo
 def test_one_frame_hook_after_last_video_timestamp(monkeypatch):
     monkeypatch.syspath_prepend(str(AGENT))
     from render import FFMPEG, hook_media_args
+    from clip_ranges import hook_timeline
 
     # The last frame of the 5 fps fixture is still visible at 59.94 s.
     start = 59.94
-    args = hook_media_args(FIXTURE, 0, 60, 0, False, {"start": start, "end": start + 1 / 30},
-                           1, "scale=64:36")
+    timeline = hook_timeline([{"start": start, "end": start + 1 / 30}], 60)
+    args = hook_media_args(FIXTURE, 0, 0, False, timeline, "scale=64:36")
     pixels = subprocess.check_output([*FFMPEG, *args, "-frames:v", "2", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
     frame_size = 64 * 36 * 3
     first = subprocess.check_output([*FFMPEG, "-i", str(FIXTURE), "-vf", "fps=30,scale=64:36", "-frames:v", "1",
@@ -186,10 +189,86 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     assert calls == [(source, 0.2, 59.6, 0, 1)]
 
 
+@pytest.mark.parametrize("option", [{"file": "../other.mp4"}, {"file": "a.mov"},
+                                    {"file": "extra.mp4", "duration": 2}, {"file": "extra.mp4", "duration": True}])
+def test_rejects_invalid_broll(harness, option):
+    with pytest.raises(ValueError, match="broll"):
+        harness.requested_video({"broll": option})
+
+
+def test_broll_attachment_must_be_unique(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(AGENT))
+    import workspace_job
+
+    for folder in ("first", "second"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "insert.mp4").touch()
+    with pytest.raises(workspace_job.RenderError, match="exactly one MP4 matching broll.file"):
+        workspace_job.process(tmp_path, tmp_path / "out", None, broll={"file": "insert.mp4"})
+
+
+@pytest.mark.parametrize("choice", [0, -1, 17])
+def test_qwen_broll_follows_edited_dialogue_or_skips(tmp_path, monkeypatch, choice):
+    monkeypatch.syspath_prepend(str(AGENT))
+    import workspace_job
+    from caption_timing import Cue
+    from types import SimpleNamespace
+
+    def worker(args, **kwargs):
+        assert args[-1] == "broll"
+        assert json.loads(kwargs["input"]) == {"description": "Monitor", "windows": ["lihat monitor"]}
+        Path(args[-2]).write_text(json.dumps(choice))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(workspace_job.subprocess, "run", worker)
+    args = ([Cue(5, 7, "lihat monitor")], 12, [(30, 60)], {"duration": 4, "description": "Monitor"}, tmp_path)
+    if choice == 17:
+        with pytest.raises(workspace_job.RenderError, match="invalid B-roll"):
+            workspace_job.plan_broll(*args)
+    else:
+        frame, meta = workspace_job.plan_broll(*args)
+        if choice == -1:
+            assert frame is None and meta["reason"]
+        else:
+            assert frame == 120 and meta["dialogue"] == "lihat monitor"
+
+
+def test_qwen_broll_requires_description_and_dialogue(tmp_path, harness):
+    import workspace_job
+    with pytest.raises(ValueError, match="description"):
+        harness.requested_video({"broll": {"file": "monitor.mp4", "placement": "qwen"}})
+    frame, meta = workspace_job.plan_broll([], 40, [], {"duration": 4, "description": "Monitor"}, tmp_path)
+    assert frame is None and meta["reason"]
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_broll_covers_exact_frames_after_trim_without_importing_audio(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(AGENT))
+    from caption_timing import Cue
+    from render import render_interval
+
+    insert = tmp_path / "red.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=90x160:r=25",
+                    "-f", "lavfi", "-i", "sine=f=440", "-t", "3", "-c:v", "mpeg4", str(insert)], check=True)
+    result = render_interval(FIXTURE, tmp_path, 1, 8, render_height=360, subtitle_mode="plain",
+                             captions=[Cue(2, 6, "Still speaking")], cuts=[(30, 60)],
+                             broll_file=insert, broll_duration=3)
+    assert not result["has_audio"]
+    assert result["broll"] == {"file": "red.mp4", "start_seconds": 1.5, "end_seconds": 4.5}
+    assert "00:00:01,000 --> 00:00:05,000" in (tmp_path / "clip.srt").read_text()
+    pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(tmp_path / "clip.mp4"), "-an",
+                                      "-vf", "scale=8:8", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    top = [pixels[i:i+3] for i in range(0, len(pixels), 8*8*3)]
+    assert len(top) == 180
+    assert [i for i, (r, g, b) in enumerate(top) if r > 220 and g < 35 and b < 35] == list(range(45, 135))
+
+
 @pytest.mark.parametrize("quality", [{}, {"watermark": {"text": "OpenSource Clipping", "position": "top-right"}},
                                      {"watermark": {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}},
                                      {"bgm_mode": "background"}, {"bgm_mode": "ducking"},
+                                     {"broll": {"file": "detail.mp4"}},
                                      {"subtitle_mode": "karaoke"}, {"subtitle_mode": "plain"}, {"subtitle_mode": "off"},
+                                     {"silence_trim": True}, {"silence_trim": False}, {"hook_v2": True}, {"hook_v2": False},
                                      {"hook": {"start": "00:01.5", "end": 3}},
                                      {"face_tracking": True}, {"face_tracking": False},
                                      {"dynamic_split": True, "track_deadzone": 0.12}, {"dynamic_split": False},
@@ -232,8 +311,14 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     selection = {"clips": 3} if "clips" in quality else {"ranges": [{"start": 360, "end": 405}]}
     if "bgm_mode" in quality:
         selection["bgm_mode"] = quality["bgm_mode"]
+    if "broll" in quality:
+        selection["broll"] = {"file": "detail.mp4", "duration": 4}
     if "subtitle_mode" in quality:
         selection["subtitle_mode"] = quality["subtitle_mode"]
+    if "silence_trim" in quality:
+        selection["silence_trim"] = quality["silence_trim"]
+    if "hook_v2" in quality:
+        selection["hook_v2"] = quality["hook_v2"]
     if "face_tracking" in quality:
         selection["face_tracking"] = quality["face_tracking"]
     if "track_deadzone" in quality:

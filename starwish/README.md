@@ -1,6 +1,10 @@
 # Render klip di Starwish
 
-Agen `opensource-clipping` versi `0.16.0` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Secara default, setiap klip mengambil bagian tengah gambar sesuai rasio yang dipilih (default vertikal 1080 × 1920), memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+Agen `opensource-clipping` versi `0.21.0` menerima satu URL YouTube untuk memilih 1–3 highlight otomatis, atau 1–3 rentang waktu pilihan pengguna untuk YouTube maupun MP4. Secara default, setiap klip mengambil bagian tengah gambar sesuai rasio yang dipilih (default vertikal 1080 × 1920), memakai suara sumber jika tersedia, dan menampilkan subtitle saat ada teks pada rentang tersebut. [Manifest agen](opensource-clipping/agent.yaml)
+
+Untuk menyisipkan B-roll, lampirkan MP4 pendamping dan sertakan `"broll": {"file": "monitor-igd.mp4", "duration": 4}` di parameter job. Nama file harus cocok dengan lampiran. Agen memakai 3, 4 (default), atau 5 detik pertama dan menempatkannya di tengah bagian utama setiap klip setelah pemangkasan jeda. Hook diputar lebih dulu. Suara dan subtitle podcast berlanjut selama sisipan. Waktu sisipan di MP4 akhir tercatat di `metadata.json` pada `broll.start_seconds` dan `broll.end_seconds`. B-roll mati jika parameter dihilangkan.
+
+Untuk memilih posisi berdasarkan dialog, tambahkan `"placement": "qwen"` dan `"description": "Ilustrasi monitor pasien di IGD"` pada objek `broll`. Paket lengkap memilih dari jendela dialog pada bagian utama yang sudah dipangkas. Jika dipakai, metadata mencatat dialog terpilih dan waktu sisipan pada MP4 akhir, termasuk durasi hook. Jika tidak ada dialog yang cocok, metadata mencatat `applied: false` dan alasannya. Paket manual mendukung posisi tengah.
 
 ### Build untuk rentang manual
 
@@ -70,11 +74,23 @@ Saat crop bergerak, agen menghitung posisi di setiap frame 30 fps di antara dua 
 
 Parameter `track_deadzone` menentukan seberapa jauh wajah boleh bergerak sebelum crop ikut bergeser dalam mode `dynamic_split`. Nilainya 0–1, dengan default `0.08` (8% lebar crop penuh 9:16 pada kedua sumbu). Pada sumber 1920 × 1080, ini sekitar 49 piksel. Naikkan untuk kamera yang lebih tenang atau turunkan agar kamera merespons lebih cepat.
 
+### Pratinjau lokal potongan jeda
+
+Pada paket lengkap, `"silence_trim": true` mengaktifkan pemilihan segmen oleh Qwen untuk rentang manual maupun highlight otomatis. Default-nya `false`. FFmpeg mencari jeda internal minimal 0,50 detik di bawah −32 dB. Qwen membaca dialog di sekitar setiap jeda dan memilih bagian yang dipertahankan. Batas potong menyisakan sedikit suara ruangan di kedua sisi. Bila tidak ada kandidat, klip diputar utuh. Hook tetap utuh dan BGM mengikuti durasi akhir.
+
+Di metadata, `keep_segments` memuat `start_time` dan `end_time` dalam detik dari awal video sumber. SRT memakai waktu klip hasil edit. Paket render manual ringan tidak menyertakan Qwen.
+
+Untuk membandingkan satu sambungan, gunakan MP4 dan SRT dari render yang sama. Dari akar repositori, jalankan `python starwish/preview_pause.py clip.mp4 clip.srt preview --cut 25.400 25.900`. Perintah ini memakai FFmpeg dengan libx264 dan FFprobe lokal. Waktu dihitung dari awal klip dan dibulatkan ke frame 30 fps terdekat. Folder keluaran baru berisi `clip.mp4` dan `clip.srt`. Crop dan subtitle tertanam mengikuti frame yang dipertahankan. Audio dan waktu SRT ikut dipotong pada batas yang sama.
+
 ### Cuplikan pembuka
 
 Untuk menambahkan cuplikan pembuka (*hook*), sertakan `"hook": {"start": "00:43.201", "end": "00:45.801"}` dalam parameter job. Waktu dihitung dari awal setiap klip terpilih. Rentang harus muat di setiap klip dan berdurasi minimal satu frame pada 30 fps. Tanpa parameter ini, video langsung memutar adegan utama.
 
 Contoh tersebut menambahkan 2,6 detik dari klip yang sama. Empat frame terakhir pembuka menampilkan efek glitch, lalu klip diputar utuh dari awal. Audio asli, subtitle tertanam dan SRT mengikuti urutan ini. Durasi pembuka dibulatkan ke frame terdekat dan dicatat di `hook.duration_seconds` pada metadata. Musik, bila diaktifkan, berjalan terus melewati sambungan.
+
+Untuk pembuka otomatis pada paket lengkap, gunakan `"hook_v2": true` dan hilangkan parameter `hook`. Qwen menilai kutipan bersama dan menyusun hingga tiga momen dengan gagasan berbeda. Setiap cuplikan berdurasi 3–6 detik. Sisakan minimal satu detik waktu sumber antarcuplikan. Kutipan yang hampir sama hanya dipakai sekali. Agen menggabungkan entri subtitle yang berdekatan dan dapat memecah entri panjang pada batas kata. Setelah setiap cuplikan, termasuk sebelum klip utama, muncul layar putih penuh selama empat frame pada 30 fps (sekitar 0,13 detik). Setiap kilatan disertai efek suara pendek bernada naik. Dialog dan subtitle berlanjut sesudahnya. Jika `silence_trim` juga aktif, pemangkasan jeda hanya berlaku untuk bagian utama.
+
+Secara default `hook_v2` mati. Pada setiap klip, `metadata.json` mencatat urutan, teks dan rentang waktu relatif terhadap awal klip di `hook_v2.items`. Jika hanya satu atau dua momen memenuhi syarat, hanya momen itu yang diputar. Jika tidak ada, video langsung masuk ke bagian utama. Kekurangan jumlah momen dicatat di `hook_v2.reason`. SRT memakai waktu pemutaran MP4 termasuk pembuka.
 
 ### Musik latar
 
@@ -113,7 +129,7 @@ Untuk MP4 bersuara atau video YouTube tanpa caption yang bisa dipakai, Faster-Wh
 | --- | --- |
 | MP4 dan SRT | Subtitle ditanam pada gambar agar langsung terlihat saat MP4 diputar. Klip dengan subtitle juga mendapat `clip.srt`, `clip_2.srt` atau `clip_3.srt`. Waktu SRT dihitung dari awal **klip**. Kata dengan penanda waktu dapat disorot sebagai karaoke. |
 | `transcript.json` | Waktu dalam detik dihitung dari awal **video sumber**. `source` dan `language` menjelaskan asal teks. `coverage` bernilai `full_source` untuk job versi ini. `supplements` berisi hasil tambahan untuk rentang tertentu. |
-| `metadata.json` | Untuk setiap klip, periksa `caption_source` (`youtube_manual`, `youtube_auto`, `whisper_cuda`, `whisper_cpu` atau `none`), `caption_language`, nama SRT pada `subtitle`, dan jumlah cue pada `caption_count`. |
+| `metadata.json` | Untuk setiap klip, periksa `caption_source` (`youtube_manual`, `youtube_auto`, `whisper_cuda`, `whisper_cpu` atau `none`), `caption_language` dan nama SRT pada `subtitle`. `caption_count` menghitung entri yang tertulis di SRT setelah pembulatan ke milidetik. `word_timed_cues` menghitung berapa di antaranya yang memiliki waktu per kata. |
 
 Untuk memeriksa sinkronisasi, putar MP4 dan cocokkan awal kata yang terdengar dengan teks di awal, tengah, dan akhir klip. Misalnya, kalimat yang mulai pada 06:03 di video sumber seharusnya tampil sekitar 00:03 pada klip 06:00–06:45. Isi SRT bisa diperiksa terpisah dari MP4.
 

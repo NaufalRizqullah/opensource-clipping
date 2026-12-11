@@ -11,6 +11,9 @@
 !workspace_job.py
 !highlight.py
 !qwen_worker.py
+!silence_trim.py
+!hook_v2.py
+!broll_placement.py
 !render.py
 !framing.py
 !dynamic_split.py

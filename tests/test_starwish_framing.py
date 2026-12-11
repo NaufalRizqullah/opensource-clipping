@@ -95,13 +95,13 @@ def test_deadzone_suppresses_minor_pan_and_resets_on_camera_cut(framing):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
 def test_dynamic_split_pixels_and_hook_layout_reset(framing, tmp_path):
+    from clip_ranges import hook_timeline
     from dynamic_split import Layout, layout_filter, write_layout_commands
 
     points = [Layout(0, False, (0.5, 0.4), (0.8, 0.4)),
               Layout(0.2, True, (0.25, 0.4), (0.75, 0.4))]
-    intro = 0.2
     commands = tmp_path / "layout.txt"
-    write_layout_commands(points, commands, 0.4, {"start": 0.2, "end": 0.4}, intro)
+    write_layout_commands(points, commands, hook_timeline([{"start": 0.2, "end": 0.4}], 0.4))
     vf = layout_filter(36, 64, "1", points[1], commands.name)
     frames = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
         "nullsrc=s=256x64:r=30,format=gray,geq=lum=X", "-vf", vf, "-frames:v", "18",
@@ -115,6 +115,7 @@ def test_dynamic_split_pixels_and_hook_layout_reset(framing, tmp_path):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
 def test_panel_crops_move_each_frame_and_snap_on_same_layout_cut(framing, tmp_path):
+    from clip_ranges import hook_timeline
     from dynamic_split import Layout, layout_at, layout_filter, write_layout_commands
 
     points = [Layout(0, True, (0.25, 0.4), (0.75, 0.4)),
@@ -126,7 +127,7 @@ def test_panel_crops_move_each_frame_and_snap_on_same_layout_cut(framing, tmp_pa
     assert cover.bottom == pytest.approx((0.6875, 0.3))
     assert layout_at(points, 11/30).top == points[1].top
     commands = tmp_path / "layout.txt"
-    write_layout_commands(points, commands, 16/30, {"start": intro, "end": 2*intro}, intro)
+    write_layout_commands(points, commands, hook_timeline([{"start": intro, "end": 2*intro}], 16/30))
     frames = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
         "nullsrc=s=256x64:r=30,format=gray,geq=lum=X", "-vf", layout_filter(36, 64, "1", cover, commands.name),
         "-frames:v", "20", "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=tmp_path)
@@ -202,9 +203,11 @@ def test_two_credible_faces_keep_subject_unless_other_face_is_clearly_larger(fra
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
 def test_crop_moves_in_output_pixels_and_resets_at_hook_cut(framing, tmp_path):
+    from clip_ranges import PlaybackSpan
     # A grayscale horizontal ramp makes the center of each crop measurable.
     path = [0.25, 0.5, 0.75, 0.75, 0.75]
-    framing.write_crop_commands(path, tmp_path / "framing.txt", 1, {"start": 0.5, "end": 0.75}, 0.25)
+    framing.write_crop_commands(path, tmp_path / "framing.txt",
+                                [PlaybackSpan(0, 0.5, 0.75, 0.25), PlaybackSpan(0.25, 0, 1, 1)])
     pixels = subprocess.check_output([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=256x64:r=8,format=gray,geq=lum=X",
         "-vf", "sendcmd=f=framing.txt,crop@follow=w=32:h=64:x=0", "-frames:v", "10",

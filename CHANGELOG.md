@@ -8,6 +8,16 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [v1.17.6]
+
+- Starwish agent `0.21.0` selects Hook V2 excerpts together and can return fewer than three when dialogue repeats or suitable moments are too close.
+
+- Starwish agent `0.20.0` adds dialogue-based Qwen placement for attached B-roll. Clip metadata records the selected dialogue and output times, or a reason for skipping the insert.
+- Starwish agent `0.19.0` adds an optional attached MP4 as a 3–5 second visual cutaway. The source audio and captions continue during the insert.
+- Starwish clip metadata now counts the subtitles actually exported to SRT, including after hook edits and millisecond rounding.
+- Starwish agent `0.18.0` adds an opt-in three-part Qwen teaser (`hook_v2`) with synchronized dialogue, framing and captions. Each excerpt lasts 3–6 seconds and ends with a four-frame white flash and a short rising sound, including the cut to the main clip. A manual hook remains available.
+- Starwish agent `0.17.0` adds opt-in Qwen silence trimming for selected ranges and automatic highlights. Each clip records its retained source intervals and exports subtitles on its edited timeline.
+
 ## [v1.17.5]
 
 - Starwish agent `0.16.0` adds a job-wide `subtitle_mode` for manual and automatic clips. Choose `karaoke` (default), `plain` for static text, or `off` for a clean video. Each clip with captions still includes its timed SRT.

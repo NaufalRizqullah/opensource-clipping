@@ -16,9 +16,10 @@ def timing(monkeypatch):
 
 
 def test_hook_rebases_intersecting_words_and_shifts_the_full_original(timing):
+    from clip_ranges import hook_timeline
     cue = timing.Cue(1, 4, "a b c", (timing.Word(1, 2, "a"), timing.Word(2, 3, " b"),
                                      timing.Word(3, 4, " c")))
-    intro, main = timing.prepend_hook_cues([cue], {"start": 2.5, "end": 3.5}, 1)
+    intro, main = timing.prepend_hook_cues([cue], hook_timeline([{"start": 2.5, "end": 3.5}], 4))
     assert (intro.start, intro.end, intro.text) == (0, 1, "b c")
     assert intro.words == (timing.Word(0, 0.5, "b"), timing.Word(0.5, 1, " c"))
     assert (main.start, main.end, main.text) == (2, 5, "a b c")
@@ -52,9 +53,14 @@ def test_subtitle_modes_share_srt_and_plain_uses_one_styled_event_per_cue(timing
     cues = [
         timing.Cue(0, 2, "hello {world}", (timing.Word(0.2, 0.8, "hello"), timing.Word(1.2, 2, " {world}"))),
         timing.Cue(3, 4, "cue without word times"),
+        timing.Cue(4.133333333333331, 4.133333333333335, "berarti",
+                   (timing.Word(4.133333333333331, 4.133333333333335, "berarti"),)),
     ]
     for mode in ("karaoke", "plain", "off"):
-        timing.write_captions(cues, tmp_path / f"{mode}.srt", tmp_path / f"{mode}.ass", "HORMOZI", subtitle_mode=mode)
+        srt = tmp_path / f"{mode}.srt"
+        counts = timing.write_captions(cues, srt, tmp_path / f"{mode}.ass", "HORMOZI", subtitle_mode=mode)
+        assert counts == (2, 1)
+        assert len(srt.read_text(encoding="utf-8").strip().split("\n\n")) == counts[0]
     assert len({p.read_bytes() for p in tmp_path.glob("*.srt")}) == 1
     assert not (tmp_path / "off.ass").exists()
     karaoke = (tmp_path / "karaoke.ass").read_text(encoding="utf-8")

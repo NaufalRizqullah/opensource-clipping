@@ -162,15 +162,12 @@ def position_at(path, seconds):
     return path[i] + (path[min(i + 1, len(path) - 1)] - path[i]) * (sample - i)
 
 
-def write_crop_commands(path, target, length, hook=None, intro_duration=0):
+def write_crop_commands(path, target, timeline):
     # sendcmd changes the crop expression at 4 Hz. FFmpeg interpolates the
     # center at the actual frame time. The hook and body share the source path.
-    segments = [(0.0, 0.0, length)]
-    if hook is not None:
-        segments = [(0.0, hook["start"], intro_duration), (intro_duration, 0.0, length)]
     with target.open("w", encoding="ascii", newline="\n") as dest:
-        for offset, start, duration in segments:
-            end = start + duration
+        for span in timeline:
+            offset, start, end = span.offset, span.start, span.start + span.duration
             times = [start]
             times.extend(i / SAMPLE_RATE for i in range(int(start * SAMPLE_RATE) + 1,
                          min(len(path), math.ceil(end * SAMPLE_RATE))) if i / SAMPLE_RATE < end)

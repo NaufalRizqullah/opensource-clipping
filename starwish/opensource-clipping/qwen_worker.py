@@ -20,15 +20,17 @@ INSTALL = Path("/opt/osc-llama")
 
 
 class Qwen:
-    def __init__(self, socket_path):
+    def __init__(self, socket_path, port=None):
         self.socket_path = socket_path
+        self.port = port
 
     def request(self, path, payload=None, *, timeout=180):
-        conn = HTTPConnection("localhost", timeout=timeout)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
-            conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            conn.sock.settimeout(timeout)
-            conn.sock.connect(str(self.socket_path))
+            if self.port is None:
+                conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                conn.sock.settimeout(timeout)
+                conn.sock.connect(str(self.socket_path))
             body = None if payload is None else json.dumps(payload).encode()
             conn.request("GET" if payload is None else "POST", path, body, {"Content-Type": "application/json"})
             response = conn.getresponse()
@@ -61,13 +63,23 @@ class Qwen:
 def start_qwen():
     with tempfile.TemporaryDirectory(prefix="qwen-") as directory:
         sock = Path(directory) / "server.sock"
-        model = Qwen(sock)
-        cmd = [str(INSTALL / "llama-server"), "-m", str(INSTALL / "Qwen3-4B-Q4_K_M.gguf"),
-               "--host", str(sock), "--device", "CUDA0", "--n-gpu-layers", "all",
+        install = Path(os.environ.get("OSC_LLAMA_DIR", INSTALL))
+        cpu = os.environ.get("OSC_QWEN_DEVICE", "cpu" if os.name == "nt" else "cuda") == "cpu"
+        host = ["--host", str(sock)]
+        port = None
+        if os.name == "nt":
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            host = ["--host", "127.0.0.1", "--port", str(port)]
+        model = Qwen(sock, port)
+        cmd = [str(install / ("llama-server.exe" if os.name == "nt" else "llama-server")),
+               "-m", str(install / "Qwen3-4B-Q4_K_M.gguf"), *host,
+               "--device", "none" if cpu else "CUDA0", "--n-gpu-layers", "0" if cpu else "all",
                "--ctx-size", str(CONTEXT_LIMIT), "--parallel", "1", "--threads", "2", "--no-warmup",
                "--no-webui", "--chat-template-kwargs", '{"enable_thinking":false}']
         env = os.environ.copy()
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(INSTALL), env.get("LD_LIBRARY_PATH")]))
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(install), env.get("LD_LIBRARY_PATH")]))
         proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 100
@@ -82,7 +94,7 @@ def start_qwen():
                 time.sleep(0.4)
             else:
                 raise RuntimeError("llama.cpp did not become ready within 100 seconds.")
-            print("QWEN_GGUF_READY device=CUDA0 quantization=Q4_K_M", file=sys.stderr, flush=True)
+            print(f"QWEN_GGUF_READY device={'CPU' if cpu else 'CUDA0'} quantization=Q4_K_M", file=sys.stderr, flush=True)
             yield model
         finally:
             if proc.poll() is None:
@@ -97,5 +109,16 @@ def start_qwen():
 if __name__ == "__main__":
     transcript = sys.stdin.read()
     with start_qwen() as model:
-        selected = select_highlights(transcript, model, int(sys.argv[2]))
+        if sys.argv[2] == "hook_v2":
+            from hook_v2 import select_items
+            selected = select_items(json.loads(transcript), model)
+        elif sys.argv[2] == "broll":
+            from broll_placement import choose_placement
+            selected = choose_placement(json.loads(transcript), model)
+        elif sys.argv[2] == "silence_trim":
+            from silence_trim import choose_cuts
+            request = json.loads(transcript)
+            selected = choose_cuts(request["candidates"], request["frames"], model)
+        else:
+            selected = select_highlights(transcript, model, int(sys.argv[2]))
     Path(sys.argv[1]).write_text(json.dumps(selected, ensure_ascii=False), encoding="utf-8")

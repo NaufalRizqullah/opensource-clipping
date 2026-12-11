@@ -11,10 +11,11 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 from bgm import validate_bgm_mode
-from clip_ranges import normalize_hook, normalize_ranges, validate_clip_count
+from clip_ranges import normalize_broll, normalize_hook, normalize_ranges, validate_clip_count, validate_hook_v2
 from framing import validate_face_tracking, validate_track_deadzone
 from caption_timing import DEFAULT_RENDER_HEIGHT, render_dimensions, validate_font_style, validate_subtitle_mode
 from watermark import normalize_watermark
+from silence_trim import validate_silence_trim
 
 
 # CTranslate2 uses CUDA 12 libraries from workspace.install with the host GPU driver.
@@ -31,7 +32,7 @@ WORKSPACE_COMMAND = (
 def requested_video(params):
     supported = {"youtube_url", "clips", "ranges", "subtitle_language", "source_height", "exact_source_height",
                  "font_style", "ratio", "watermark", "render_height", "bgm_mode", "hook", "face_tracking", "dynamic_split",
-                 "track_deadzone", "subtitle_mode"}
+                 "track_deadzone", "subtitle_mode", "silence_trim", "hook_v2", "broll"}
     if not isinstance(params, dict) or params.keys() - supported:
         raise ValueError("Unsupported parameter. Supported: " + ", ".join(sorted(supported)))
     if "clips" in params:
@@ -42,7 +43,11 @@ def requested_video(params):
         validate_font_style(params["font_style"])
     if "subtitle_mode" in params:
         validate_subtitle_mode(params["subtitle_mode"])
+    validate_silence_trim(params.get("silence_trim", False))
+    validate_hook_v2(params.get("hook_v2", False), params.get("hook"))
     validate_bgm_mode(params.get("bgm_mode", "off"))
+    if "broll" in params:
+        normalize_broll(params["broll"])
     validate_face_tracking(params.get("face_tracking", False), params.get("ratio", "9:16"))
     validate_face_tracking(params.get("dynamic_split", False), params.get("ratio", "9:16"), "dynamic_split")
     if "track_deadzone" in params:
@@ -147,10 +152,11 @@ class Workspace:
 
     def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False,
                clips=None, font_style=None, ratio=None, watermark=None, render_height=None, bgm_mode=None, hook=None,
-               face_tracking=None, dynamic_split=None, track_deadzone=None, subtitle_mode=None):
+               face_tracking=None, dynamic_split=None, track_deadzone=None, subtitle_mode=None, silence_trim=None,
+               hook_v2=None, broll=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.16.0"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.21.0"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -158,6 +164,8 @@ class Workspace:
         if not any(tool["name"] == "run_command" for tool in available["tools"]):
             raise RuntimeError("The workspace does not offer run_command.")
         payload = {"video_id": video_id}
+        if broll is not None:
+            payload["broll"] = normalize_broll(broll)
         if face_tracking is not None:
             payload["face_tracking"] = validate_face_tracking(face_tracking, ratio or "9:16")
         if dynamic_split is not None:
@@ -166,6 +174,8 @@ class Workspace:
             payload["track_deadzone"] = validate_track_deadzone(track_deadzone)
         if hook is not None:
             payload["hook"] = normalize_hook(hook)
+        if hook_v2 is not None:
+            payload["hook_v2"] = validate_hook_v2(hook_v2, hook)
         if bgm_mode is not None:
             payload["bgm_mode"] = validate_bgm_mode(bgm_mode)
         if ratio is not None:
@@ -178,6 +188,8 @@ class Workspace:
             payload["font_style"] = validate_font_style(font_style)
         if subtitle_mode is not None:
             payload["subtitle_mode"] = validate_subtitle_mode(subtitle_mode)
+        if silence_trim is not None:
+            payload["silence_trim"] = validate_silence_trim(silence_trim)
         if clips is not None:
             payload["clips"] = clips
         if video_id is not None:
@@ -221,6 +233,12 @@ def main(*, manual_only=False):
     ranges = normalize_ranges(params["ranges"]) if "ranges" in params else None
     if manual_only and (ranges is None or "clips" in params):
         raise ValueError("The manual render build requires one to three explicit ranges.")
+    if manual_only and params.get("silence_trim"):
+        raise ValueError("silence_trim requires the full agent build with Qwen.")
+    if manual_only and params.get("hook_v2"):
+        raise ValueError("hook_v2 requires the full agent build with Qwen.")
+    if manual_only and params.get("broll", {}).get("placement") == "qwen":
+        raise ValueError("Qwen B-roll placement requires the full agent build.")
     language = params.get("subtitle_language")
     if "subtitle_language" in params and (not isinstance(language, str) or not re.fullmatch("[a-z]{2}", language)):
         raise ValueError("subtitle_language must be a two-letter lowercase language code.")
@@ -228,7 +246,7 @@ def main(*, manual_only=False):
                        params.get("exact_source_height", False), params.get("clips"), params.get("font_style"),
                        params.get("ratio"), params.get("watermark"), params.get("render_height"), params.get("bgm_mode"),
                        params.get("hook"), params.get("face_tracking"), params.get("dynamic_split"), params.get("track_deadzone"),
-                       params.get("subtitle_mode"))
+                       params.get("subtitle_mode"), params.get("silence_trim"), params.get("hook_v2"), params.get("broll"))
 
 
 if __name__ == "__main__":

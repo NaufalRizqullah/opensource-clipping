@@ -26,6 +26,9 @@ def test_manual_build_has_only_render_dependencies(package):
     assert params["properties"]["dynamic_split"]["default"] is False
     assert params["properties"]["subtitle_mode"]["default"] == "karaoke"
     assert params["properties"]["subtitle_mode"]["enum"] == ["karaoke", "plain", "off"]
+    assert params["properties"]["silence_trim"]["enum"] == [False]
+    assert params["properties"]["hook_v2"]["enum"] == [False]
+    assert params["properties"]["broll"]["properties"]["placement"]["enum"] == ["center"]
     for name in ("dynamic_split.py", "visual_layout.py"):
         assert (package / name).is_file()
         assert name in (package / "install_render.sh").read_text(encoding="utf-8")

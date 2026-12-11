@@ -11,7 +11,7 @@ SOURCE = Path(__file__).resolve().parent / "opensource-clipping"
 PACKAGE_FILES = (
     "LICENSE", "harness.py", "youtube_download.py", "workspace_job.py", "media_parts.py",
     "caption_sources.py", "caption_timing.py", "clip_ranges.py", "render.py", "framing.py", "watermark.py", "bgm.py",
-    "dynamic_split.py", "visual_layout.py",
+    "dynamic_split.py", "visual_layout.py", "silence_trim.py", "hook_v2.py", "broll_placement.py",
     "install_render.sh", "fixtures/color-bars.mp4",
 )
 INSTALL = """\
@@ -28,6 +28,9 @@ def build_manual(destination: Path):
     params = manifest["inputs"]["params"]
     params["required"] = ["ranges"]
     del params["properties"]["clips"]
+    params["properties"]["silence_trim"] = {"type": "boolean", "enum": [False], "default": False}
+    params["properties"]["hook_v2"] = {"type": "boolean", "enum": [False], "default": False}
+    params["properties"]["broll"]["properties"]["placement"]["enum"] = ["center"]
     ranges = params["properties"]["ranges"]
     ranges["description"] = "One to three explicit source intervals in output order."
     ranges["items"]["properties"]["title"]["description"] = "Title to print on this clip's thumbnail."
@@ -44,7 +47,8 @@ def build_manual(destination: Path):
     (destination / "prompt.md").write_text(
         "Render the supplied ranges in request order. Apply the supplied titles, subtitle presets and subtitle_mode. "
         "Provide an SRT for each clip with captions, including when subtitle_mode is off. "
-        "Use YouTube captions when available and transcribe with Whisper otherwise.\n",
+        "Use YouTube captions when available and transcribe with Whisper otherwise. "
+        "Apply the named B-roll MP4 in the middle of each main clip when requested.\n",
         encoding="utf-8", newline="\n",
     )
 
