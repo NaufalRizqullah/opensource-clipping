@@ -1,27 +1,49 @@
-<br />
 <div align="center">
   <a href="https://github.com/NaufalRizqullah/opensource-clipping">
-    <img src="assets/images/opensource-clipping-logo-editable.svg" alt="Logo" width="350">
+    <img src="assets/images/opensource-clipping-logo-editable.svg" alt="OpenSource Clipping" width="300">
   </a>
 
-  <h3 align="center">OpenSource Clipping</h3>
-
+  <p>
+    <strong>Ultimate AI Auto-Clipper &amp; Teaser Generator</strong><br>
+    Turn long-form videos into cinematic short clips with AI-powered highlights, karaoke subtitles, and auto-thumbnails.<br>
+    <sub>
+      <a href="docs/README_ID.md"><img src="https://flagcdn.com/w40/id.png" width="16" alt="ID"> Bahasa Indonesia</a>
+      &nbsp;·&nbsp;
+      <a href="https://github.com/NaufalRizqullah/opensource-clipping/issues/new">🐛 Report Bug</a>
+      &nbsp;·&nbsp;
+      <a href="https://github.com/NaufalRizqullah/opensource-clipping/issues/new">💡 Request Feature</a>
+    </sub>
+  </p>
+  
   <p align="center">
-    <strong>Ultimate AI Auto-Clipper & Teaser Generator</strong><br>
-    An open-source content factory that transforms long-form videos into cinematic short-form highlights with hook teasers, karaoke subtitles, and auto-thumbnails.
-    <br />
-    <br />
-    <a href="docs/README_ID.md">🇮🇩 Baca dalam Bahasa Indonesia</a>
-    &middot;
-    <a href="https://github.com/NaufalRizqullah/opensource-clipping/issues/new">Report Bug</a>
-    &middot;
-    <a href="https://github.com/NaufalRizqullah/opensource-clipping/issues/new">Request Feature</a>
+    <a href="https://www.star-history.com/naufalrizqullah/opensource-clipping">
+    <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank" />
+    <img alt="Star History Rank" src="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank" />
+    </picture>
+    </a>
   </p>
 </div>
 
 ---
 
-🟢 **Actively Maintained**: contributions, bug reports, and feature PRs are welcome.
+## 🤝 Sponsors
+
+Special thanks to our sponsors for supporting this project.
+
+  <h3>🌟 Featured Sponsor: Mozhenzhen</h3>
+
+  <a href="https://mozhenzhen.com/go/opensource-clipping">
+    <img src="assets\sponsors\opensource-clippingxMozhenzhen.png" alt="OpenSource Clipping × Mozhenzhen">
+  </a>
+
+- 🐼 **Partner Pick: Stop overpaying for AI! Overpriced APIs? Fake models? Getting ripped off? Check [Mozhenzhen](https://mozhenzhen.com/go/opensource-clipping) before you buy:**
+- 🏷️ **Tired of overpaying for tokens? [Price Check]** 2,000+ models · 350K+ listings. Compare official subscriptions, API relays, and pay-as-you-go rates side-by-side.
+- 🛡️ **Worried about fake or nerfed models? [Verification]** 5,000+ API relays · 100K verification reports. Check real developer reviews and audit model authenticity.
+- 🧭 **Looking for reliable accounts or top-ups? [Account & Top-Up Directory]** 1,200+ sellers · 20K+ products (accounts, top-ups, team seats) with upfront pricing, delivery speed, and warranty terms.
+- 🎁 **Looking for free API credits? [Free Perks]** Daily updated free tiers, promos, and community relay hubs you can claim anytime.
+- ⭐ **Always Free · Mozhenzhen doesn't sell AI services — rankings are purely data-driven** 👉 Check now: [mozhenzhen.com](https://mozhenzhen.com/go/opensource-clipping)
 
 The experimental Starwish agent accepts a public YouTube URL and selects one to three non-overlapping highlights from the full transcript (one by default) using Qwen via vLLM on a T4. Each portrait clip includes source audio and subtitles when available. Its metadata records its rank, source timestamps, title and reason for selection. You can also specify one to three intervals for a YouTube video or an attached MP4. [Starwish agent guide](starwish/README.md)
 
@@ -32,7 +54,7 @@ The experimental Starwish agent accepts a public YouTube URL and selects one to 
 | Feature | Description |
 |---|---|
 | **AI Transcriber** | Word-level transcription using **Faster-Whisper** (multilingual medium) |
-| **AI Content Curator** | **Google Gemini**, **NVIDIA NIM**, or self-hosted **vLLM** analyzes context, selects highlights, and generates metadata |
+| **AI Content Curator** | Analyzes video transcripts, selects highlights, and generates metadata using Google Gemini, NVIDIA NIM, self-hosted vLLM, or LiteLLM. |
 | **Smart Auto-Framing** | Face-tracking via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** with Smooth Pan, Deadzone & anti-jitter algorithms |
 | **Cinematic Teaser Hook** | 3-second hook with dark overlay, cinematic bars, and **TV Glitch** transition |
 | **Karaoke Subtitles** | Word-by-word highlighted `.ASS` subtitles (Alex Hormozi / Veed style) |
@@ -264,6 +286,66 @@ python main.py --url "https://www.instagram.com/reel/123456789/" --source instag
 python main.py --url "https://drive.google.com/file/d/1234567890/view" --source gdrive --clips 3
 ```
 
+### Using LiteLLM (Optional AI Provider)
+
+LiteLLM provides access to additional AI models from OpenAI,
+Anthropic, Google Vertex AI, OpenRouter, and self-hosted
+inference servers such as Ollama.
+
+Install the optional dependency from the project root:
+
+```bash
+pip install -r requirements/litellm.txt
+```
+
+**Example 1: OpenAI**
+
+Add the following configuration to your `.env` file:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=openai/gpt-4o
+OPENAI_API_KEY=your_openai_api_key
+```
+
+Run the clipping pipeline:
+
+```bash
+python main.py --url "VIDEO_URL" --ai-provider litellm --litellm-model "openai/gpt-4o" --clips 5
+```
+
+**Example 2: Local model with Ollama (Experimental)**
+
+Install Ollama and download the model:
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+Ensure the Ollama server is running, then configure `.env`:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=ollama_chat/qwen2.5:7b
+OLLAMA_API_BASE=http://localhost:11434
+```
+
+Run the clipping pipeline:
+
+```bash
+python main.py --url "VIDEO_URL" --ai-provider litellm --litellm-model "ollama_chat/qwen2.5:7b" --clips 5
+```
+
+Local models do not require a paid cloud API, but sufficient
+RAM, GPU memory, and context length are required.
+
+> LiteLLM is optional. Gemini remains the default AI provider.
+> Keep API keys private and never commit your `.env` file.
+
+See [AI Provider Configuration](docs/providers.md) and
+[LiteLLM Documentation](https://docs.litellm.ai/)
+for more information.
+
 ## ⚙️ CLI Options
 
 ```
@@ -278,7 +360,8 @@ python main.py --help
 | `--clips`, `-n` | `7` | Number of highlight clips to generate |
 | `--ratio`, `-r` | `9:16` | Output aspect ratio (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Preferred source download max height (`max`, `1080`, `1440`, `2160`, etc.) |
-| `--ai-provider` | `gemini` | AI provider for analysis (`gemini`, `nvidia`, or `vllm`). See [provider settings](docs/providers.md). |
+| `--ai-provider` | `gemini` | AI provider for analysis (`gemini`, `nvidia`, `vllm`, or `litellm`). See [provider settings](docs/providers.md). |
+| `--litellm-model` | `LITELLM_MODEL` | LiteLLM model name with provider prefix (e.g. `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Model name for NVIDIA NIM API (e.g. `deepseek-ai/deepseek-v3`). |
 | `--render-height` | `1080` | Target render output height (`1080`, `1440`, `2160`, `source`) |
 | `--video-bitrate` | `auto` | Target video bitrate (e.g. 8M, 12M, auto). 'auto' scales based on resolution. |
@@ -729,12 +812,19 @@ We provide a simple bash script to safely clean up all temporary files while pre
 bash cleanup.sh
 ```
 
+## ⭐ Star History
+
+[![Star History Chart](https://api.star-history.com/chart?repos=naufalrizqullah/opensource-clipping&type=date&legend=top-left)](https://www.star-history.com/?repos=naufalrizqullah%2Fopensource-clipping&type=date&legend=top-left)
+
 ## ❤️ Support & Contributing
 
-Feel free for contributing, support, fork, likes, etc. Any feedback is greatly appreciated to keep this open-source project growing!
+Feel free for contributing, support, stars, fork, likes, etc. Any feedback is greatly appreciated to keep this open-source project growing!
 
-- **Saweria:** [https://saweria.co/NaufalRizqullah17](https://saweria.co/NaufalRizqullah17)
-- **Ko-fi:** [https://ko-fi.com/naufalrizqullah](https://ko-fi.com/naufalrizqullah)
+<p align="center">
+  <a href="https://saweria.co/NaufalRizqullah17"><img alt="Dukung melalui Saweria" src="https://img.shields.io/badge/Saweria-Dukung%20Saya-orange?style=flat"></a>
+  &nbsp;
+  <a href="https://ko-fi.com/naufalrizqullah"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+</p>
 
 ## 📄 License
 

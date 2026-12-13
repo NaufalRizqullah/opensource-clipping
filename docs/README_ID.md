@@ -10,25 +10,51 @@
     <strong>Ultimate AI Auto-Clipper & Teaser Generator</strong><br>
     Proyek open-source yang mengubah video panjang menjadi highlight pendek bergaya sinematik, lengkap dengan hook teaser, subtitle karaoke, dan thumbnail otomatis.
     <br />
-    <br />
     <a href="../README.md">🇬🇧 Read in English</a>
     &middot;
     <a href="https://github.com/NaufalRizqullah/opensource-clipping/issues/new">Laporkan Bug</a>
     &middot;
     <a href="https://github.com/NaufalRizqullah/opensource-clipping/issues/new">Minta Fitur Baru</a>
   </p>
+
+  <p align="center">
+    <a href="https://www.star-history.com/naufalrizqullah/opensource-clipping">
+    <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank" />
+    <img alt="Star History Rank" src="https://api.star-history.com/badge?repo=NaufalRizqullah/opensource-clipping&type=rank" />
+    </picture>
+    </a>
+  </p>
 </div>
 
 ---
 
-⚠️ **Mode Pemeliharaan Rendah (Low Maintenance)**: Proyek ini sedang dalam mode pemeliharaan rendah karena penulis sedang fokus pada prioritas lain.
+## 🤝 Sponsor
+
+Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
+
+  <h3>🌟 Sponsor Unggulan: Mozhenzhen</h3>
+
+  <a href="https://mozhenzhen.com/go/opensource-clipping">
+    <img src="../assets/sponsors/opensource-clippingxMozhenzhen.png" alt="OpenSource Clipping × Mozhenzhen">
+  </a>
+
+🐼 **Pilihan Partner: Jangan bayar kemahalan untuk AI! API kemahalan? Model palsu? Takut ketipu? Cek [Mozhenzhen](https://mozhenzhen.com/go/opensource-clipping) sebelum beli:**
+- 🏷️ **Capek bayar token kemahalan? [Cek Harga]** 2.000+ model · 350K+ listing. Bandingkan langganan resmi, API relay, dan tarif pay-as-you-go secara berdampingan.
+- 🛡️ **Khawatir soal model palsu atau di-nerf? [Verifikasi]** 5.000+ API relay · 100K laporan verifikasi. Cek ulasan developer asli dan audit keaslian model.
+- 🧭 **Cari akun atau top-up yang tepercaya? [Direktori Akun & Top-Up]** 1.200+ penjual · 20K+ produk (akun, top-up, team seat) dengan harga transparan di awal, kecepatan pengiriman, dan ketentuan garansi.
+- 🎁 **Cari kredit API gratis? [Benefit Gratis]** Free tier, promo, dan hub relay komunitas yang diperbarui setiap hari dan bisa diklaim kapan saja.
+- ⭐ **Selalu Gratis · Mozhenzhen tidak menjual layanan AI — peringkat murni berbasis data** 👉 Cek sekarang: [mozhenzhen.com](https://mozhenzhen.com/go/opensource-clipping)
+
+---
 
 ## ✨ Fitur Utama
 
 | Fitur | Deskripsi |
 |---|---|
 | **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (medium multibahasa) |
-| **AI Content Curator** | **Google Gemini**, **NVIDIA NIM**, atau **vLLM** milik sendiri menganalisis konteks, memilih momen, dan membuat metadata |
+| **AI Content Curator** | Menganalisis transkrip video, memilih momen highlight, dan membuat metadata menggunakan Google Gemini, NVIDIA NIM, vLLM self-hosted, atau LiteLLM. |
 | **Smart Auto-Framing** | Pelacakan wajah via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** dengan algoritma Smooth Pan, Deadzone & anti-jitter |
 | **Cinematic Teaser Hook** | Hook 3 detik dengan overlay gelap, cinematic bars, dan transisi **TV Glitch** |
 | **Karaoke Subtitles** | Subtitle `.ASS` yang menyala per-kata (gaya Alex Hormozi / Veed) |
@@ -260,6 +286,70 @@ python main.py --url "https://www.instagram.com/reel/123456789/" --source instag
 python main.py --url "https://drive.google.com/file/d/1234567890/view" --source gdrive --clips 3
 ```
 
+### Menggunakan LiteLLM (Provider AI Opsional)
+
+LiteLLM memungkinkan penggunaan berbagai model AI dari
+OpenAI, Anthropic, Google Vertex AI, OpenRouter, serta
+model lokal melalui inference server seperti Ollama.
+
+Instal dependensi opsional dari direktori utama proyek:
+
+```bash
+pip install -r requirements/litellm.txt
+```
+
+**Contoh 1: OpenAI**
+
+Tambahkan konfigurasi berikut pada file `.env`:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=openai/gpt-4o
+OPENAI_API_KEY=your_openai_api_key
+```
+
+Jalankan proses clipping:
+
+```bash
+python main.py --url "URL_VIDEO" --ai-provider litellm --litellm-model "openai/gpt-4o" --clips 5
+```
+
+**Contoh 2: Model lokal dengan Ollama (Eksperimental)**
+
+Instal Ollama dan unduh model:
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+Pastikan server Ollama sudah berjalan, kemudian
+tambahkan konfigurasi berikut pada file `.env`:
+
+```env
+AI_PROVIDER=litellm
+LITELLM_MODEL=ollama_chat/qwen2.5:7b
+OLLAMA_API_BASE=http://localhost:11434
+```
+
+Jalankan proses clipping:
+
+```bash
+python main.py --url "URL_VIDEO" --ai-provider litellm --litellm-model "ollama_chat/qwen2.5:7b" --clips 5
+```
+
+Model lokal tidak memerlukan API cloud berbayar, tetapi
+membutuhkan kapasitas RAM, VRAM, dan context length
+yang memadai.
+
+> LiteLLM bersifat opsional. Gemini tetap menjadi
+> provider AI default.
+> Jaga kerahasiaan API key dan jangan commit file `.env`.
+
+Lihat [Konfigurasi AI Provider](providers.md) dan
+[Dokumentasi LiteLLM](https://docs.litellm.ai/)
+untuk informasi lebih lanjut.
+
+
 ## ⚙️ Opsi CLI
 
 ```
@@ -274,7 +364,8 @@ python main.py --help
 | `--clips`, `-n` | `7` | Jumlah klip highlight yang dihasilkan |
 | `--ratio`, `-r` | `9:16` | Rasio aspek output (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Batas tinggi resolusi source saat download (`max`, `1080`, `1440`, `2160`, dst.) |
-| `--ai-provider` | `gemini` | Provider analisis (`gemini`, `nvidia`, atau `vllm`). Lihat [konfigurasi provider](providers.md). |
+| `--ai-provider` | `gemini` | Provider analisis (`gemini`, `nvidia`, `vllm`, atau `litellm`). Lihat [konfigurasi provider](providers.md). |
+| `--litellm-model` | `LITELLM_MODEL` | Nama model LiteLLM beserta prefix provider (misal `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Nama model untuk NVIDIA NIM API (misal `deepseek-ai/deepseek-v3`). |
 | `--render-height` | `1080` | Target tinggi output render (`1080`, `1440`, `2160`, `source`) |
 | `--video-bitrate` | `auto` | Target bitrate video (misal 8M, 12M, auto). 'auto' menyesuaikan resolusi. |
@@ -461,6 +552,19 @@ python main.py --url "URL_VIDEO" --voiceover --voiceover-lang id --voiceover-voi
 - `--edge-glow`: Terapkan efek ambient edge glow ke **seluruh** video, tidak hanya di intro voice-over.
 - `--edge-glow-mode`: Strategi edge glow (`default`, `smooth` [default], atau `full`). Pilihan `smooth` secara matematis menyesuaikan kecepatan putaran warna agar loop tidak terlihat patah.
 
+## 🎵 Pengaturan BGM (Background Music)
+
+- `--no-bgm`: Matikan fitur BGM sepenuhnya.
+- `--bgm-mode ducking` *(default)*: **Sidechain Ducking** — volume BGM otomatis mengecil saat pembicara berbicara, lalu kembali naik saat jeda. Memberikan efek profesional seperti podcast atau video YouTube premium.
+- `--bgm-mode background`: **Background Konstan** — BGM diputar pada volume rendah yang stabil sepanjang video tanpa penyesuaian dinamis. Paling cocok untuk konten yang memiliki sedikit jeda.
+
+> 📁 **Pengaturan BGM:**
+> Letakkan file `.mp3` bebas royalti ke folder `assets/bgm/<mood>/` (contoh: `assets/bgm/chill/`, `assets/bgm/epic/`, `assets/bgm/sad/`, `assets/bgm/upbeat/`, atau `assets/bgm/suspense/`). Script akan memilih lagu secara acak dari folder mood yang diminta oleh AI. Jika folder kosong, BGM akan dilewati secara otomatis.
+>
+> File BGM yang lebih pendek dari durasi video akan diloop otomatis (`-stream_loop -1`).
+>
+> Lihat `assets/bgm/README.md` untuk sumber yang direkomendasikan guna mengunduh BGM gratis.
+
 ## 🎬 Penjelasan Hook V2 & Segment Trimming
 
 ### Struktur Video Final
@@ -515,6 +619,63 @@ Contoh:
 > - Jika AI menilai seluruh clip sudah padat dan menarik, `keep_segments` hanya berisi 1 segmen yang mencakup seluruh durasi (efeknya sama seperti `--no-segment-trim`).
 
 ---
+
+## 🐍 Rekomendasi Konfigurasi (Notebook/Colab)
+
+Berikut adalah konfigurasi yang telah teruji untuk hasil optimal di berbagai skenario.
+
+### 1. Mode Standar (Standard Clipping)
+Cocok untuk video umum di mana Anda menginginkan akurasi dan fokus terbaik.
+```python
+# Konstanta untuk Clipping Standar
+URL_YOUTUBE = "https://www.youtube.com/watch?v=UXhdIF8kvCI"
+JUMLAH_CLIP = 7
+RASIO = "9:16"
+FONT_STYLE = "DEFAULT"
+GEMINI_MODEL = "gemini-2.0-flash"
+
+!python main.py \
+  --url "{URL_YOUTUBE}" \
+  --clips {JUMLAH_CLIP} \
+  --ratio "{RASIO}" \
+  --font-style "{FONT_STYLE}" \
+  --hook-duration 3 \
+  --words-per-sub 5 \
+  --face-detector yolo \
+  --gemini-model "{GEMINI_MODEL}" \
+  --no-bgm \
+  --no-subs \
+  --no-broll \
+  --use-dlp-subs
+```
+
+### 2. Mode Split-Screen (Podcast)
+Dioptimalkan untuk podcast dengan 2+ speaker menggunakan deteksi YOLO yang stabil.
+```python
+# Konstanta untuk Split-Screen
+URL_YOUTUBE = "https://www.youtube.com/watch?v=UXhdIF8kvCI"
+JUMLAH_CLIP = 3
+RASIO = "9:16"
+FONT_STYLE = "DEFAULT"
+GEMINI_MODEL = "gemini-2.0-flash"
+
+!python main.py \
+  --url "{URL_YOUTUBE}" \
+  --clips {JUMLAH_CLIP} \
+  --ratio "{RASIO}" \
+  --font-style "{FONT_STYLE}" \
+  --hook-duration 3 \
+  --words-per-sub 5 \
+  --gemini-model "{GEMINI_MODEL}" \
+  --no-bgm \
+  --no-subs \
+  --no-broll \
+  --split-screen \
+  --dynamic-split \
+  --split-trigger face \
+  --face-detector yolo \
+  --use-dlp-subs
+```
 
 ## 📂 Struktur Proyek
 
@@ -585,144 +746,6 @@ Untuk setiap klip, pipeline akan membuat folder `outputs/` dan menghasilkan:
 | `CINEMATIC` | Roboto | Bebas Neue | Film / dramatis |
 | `DEFAULT` | Montserrat Black | Montserrat Medium | Serbaguna |
 
-## 🎛️ Penjelasan Parameter Konfigurasi
-
-**▶️ Pengaturan Utama**
-- `--url` : Link video sumber
-- `--source` : Sumber platform video (Pilihan: `youtube`, `tiktok`, `instagram`, `gdrive`). Default: `youtube`.
-- `--clips` : Berapa banyak klip yang ingin dihasilkan
-- `--ratio` : `9:16` untuk TikTok/Reels/Shorts, `16:9` untuk YouTube biasa, `1:1` untuk Instagram Feed, `3:4` untuk Pinterest, `4:5` untuk Instagram/Facebook Feed
-- `--source-height` : Batas resolusi source saat download (`max` = ambil kualitas tertinggi yang tersedia)
-- `--video-cq` : Nilai CQ untuk NVENC (default `23`). [15-20: Ultra HD, 21-25: Standar, 26-50: Buram/Kecil]
-- `--video-crf` : Nilai CRF untuk libx264 (default `20`). [15-20: Ultra HD, 21-25: Standar, 26-50: Buram/Kecil]
-- `--video-preset` : Override preset encoder. (Contoh: `slow`, `faster` untuk x264; `p7`, `p1` untuk NVENC)
-- `--video-scale-algo` : Algoritma scaling render. Gunakan `lanczos` untuk hasil paling tajam.
-
-**🎬 Pengaturan Konten & Hook**
-- `--words-per-sub` : Jumlah maksimal kata yang muncul di layar (karaoke style)
-- `--hook-duration` : Durasi teaser di awal video (detik)
-- `--no-broll` : Matikan fitur B-roll (stock footage otomatis)
-- `--no-hook` : Matikan hook glitch di awal klip
-
-**🎵 Pengaturan BGM (Background Music)**
-- `--no-bgm` : Matikan fitur BGM sepenuhnya (tanpa musik latar)
-- `--bgm-mode ducking` *(default)* : Mode **Sidechain Ducking** — volume BGM otomatis mengecil saat pembicara bicara, lalu kembali naik saat jeda. Memberikan efek profesional seperti video podcast/YouTube premium.
-- `--bgm-mode background` : Mode **Background Konstan** — BGM diputar di volume rendah yang stabil sepanjang video tanpa penyesuaian dinamis. Cocok untuk konten yang tidak banyak jeda.
-
-> 📁 **Setup BGM:**
-> Taruh file `.mp3` royalty-free Anda ke dalam folder `assets/bgm/<mood>/` (contoh: `assets/bgm/chill/`, `assets/bgm/epic/`, `assets/bgm/sad/`, `assets/bgm/upbeat/`, `assets/bgm/suspense/`). Script akan memilih lagu secara **acak** dari folder mood yang diminta oleh AI. Jika folder kosong, BGM akan dilewati otomatis.
->
-> File BGM yang lebih pendek dari video akan **di-loop otomatis** (`-stream_loop -1`).
->
-> Lihat `assets/bgm/README.md` untuk rekomendasi sumber download BGM gratis.
-
-**🎨 Pengaturan Subtitle (ASS)**
-- `--font-style` : Pilih gaya font untuk subtitle
-- `--no-subs` : Matikan semua rendering subtitle (video bersih tanpa teks)
-- `--no-karaoke` : Matikan efek warna kuning per-kata, ganti dengan teks bersih muncul satu per satu
-- `--advanced-text` : Aktifkan efek scaling kata besar-kecil (kinetic typography)
-- `--advanced-text-hook` : Aktifkan efek scaling kata khusus untuk teaser hook di awal video
-
-**⚙️ Pengaturan Engine Pendukung**
-- `--use-dlp-subs` : Aktifkan pengunduhan subtitle bawaan YouTube (jika tersedia) untuk bypass proses AI Whisper (sangat menghemat waktu komputasi).
-
-**🎙️ Pengaturan Split-Screen (Podcast)**
-- `--split-screen` : Aktifkan mode split-screen atas-bawah untuk video podcast. Mendukung **3+ speaker lintas scene**. Menggunakan **Pyannote** untuk mendeteksi siapa yang berbicara.
-- `--dynamic-split` : Aktifkan mode dinamis yang otomatis berpindah antara full-screen (saat 1 orang bicara) dan split-screen (saat 2 orang bicara). Memerlukan flag `--split-screen`.
-- `--split-trigger` : Pemicu splitting: `diarization` (berdasarkan suara, butuh `HF_TOKEN`) atau `face` (berdasarkan jumlah wajah yang terlihat, tanpa token).
-- `--diarization-speakers` : Jumlah speaker yang diharapkan (default: `auto`). Mode `auto` akan melakukan visual scanning otomatis untuk menghitung jumlah wajah terbanyak di satu frame untuk mencegah *over-segmentation*. Memerlukan `HF_TOKEN` di file `.env`.
-
-> ⚠️ **Catatan**: Untuk menggunakan split-screen, Anda perlu:
-> 1. Mendaftarkan akun di [HuggingFace](https://huggingface.co/) dan membuat token
-> 2. Accept [user agreement Pyannote](https://huggingface.co/pyannote/speaker-diarization-3.1)
-> 3. Menambahkan `HF_TOKEN=your-token` di file `.env`
-
-**📹 Pengaturan Camera Switch (Podcast)**
-- `--camera-switch` : Aktifkan mode camera-switch penuh — video 9:16 bergantian mengikuti speaker yang aktif. **Scene-aware**: blurred pillarbox hanya muncul saat speaker di scene yang sama bicara bersamaan; jika speaker dari scene berbeda, tetap fokus ke speaker saat ini. **Mutually exclusive** dengan `--split-screen` (split-screen lebih prioritas jika keduanya diaktifkan).
-- `--switch-hold-duration` : Durasi minimum (detik) sebelum sistem berpindah speaker (default: `2.0`). Berguna agar tidak flickering saat pergantian cepat.
-- `--switch-blend-duration` : Durasi transisi (detik) saat berganti speaker (default: `0.0` / instant snap). Gunakan nilai > 0 (misal: `0.2`) untuk pergerakan kamera *smooth blend* ke posisi speaker.
-
-**🔭 Pengaturan Tracking & Kamera (Auto-Framing)**
-- `--track-step` : Frekuensi pengecekan wajah dalam detik (default: `0.25`). Makin kecil makin responsif tapi makin berat.
-- `--track-deadzone` : Rasio area "aman" di tengah di mana kamera tidak akan bergerak (default: `0.15`).
-- `--track-smooth` : Faktor kecepatan kamera mengejar wajah (default: `0.30`). Makin besar makin cepat menyusul.
-- `--track-jitter` : Ambang batas pixel untuk mengabaikan getaran kecil (default: `5`).
-- `--track-snap` : Ambang batas lompatan wajah untuk memicu hard cut antar pembicara (default: `0.25`).
-- `--track-conf` : Ambang batas keyakinan (*confidence*) deteksi wajah (default: `0.55`). Naikkan jika banyak "deteksi hantu", turunkan jika wajah sering hilang.
-- `--track-smooth-window` : Jumlah frame untuk stabilisasi layout (default: `12`). (12 frame ≈ 0.5 dtk, 24 frame ≈ 1 dtk pada 24fps). Makin besar makin stabil.
-- `--scene-cut-threshold` : Sensitivitas deteksi perpindahan kamera (default: `18`). Mereset history layout secara instan saat kamera pindah. **[Range: 15-20 (Gelap/Studio), 30-45 (Terang)]**
-- `--track-iou-threshold` : Ambang batas penggabungan kotak wajah (default: `0.2`). Semakin rendah semakin agresif dalam menggabungkan kotak deteksi yang nempel. **[Range: 0.1-0.5]**
-- `--track-lines` : Tampilkan garis crosshair kuning untuk kalibrasi visual window 9:16.
-- `--dev-mode` : **[Eksperimental]** Aktifkan mode visualisasi "Director" untuk rasio 9:16. Sangat berguna untuk kalibrasi responsivitas AI tracking.
-- `--dev-mode-with-output` : Menghasilkan **dua** file `mp4` secara bersamaan: video 9:16 standar dan video 1920x1080 "Director's Console" (menghemat waktu proses AI).
-- `--dev-mode-with-output-merge` : Menghasilkan output **side-by-side** (2648x1220) yang menggabungkan video akhir dan "Director's Console" dalam satu layar selebar ultrawide. Sangat cocok untuk verifikasi real-time!
-
-> 💡 **Skenario rendering Camera Switch:**
-> - **Satu speaker aktif** → crop full 9:16 mengikuti wajah speaker tersebut
-> - **Beberapa speaker aktif, scene sama** → **blurred pillarbox** (frame 16:9 asli diletakkan di tengah, sisi diisi blur background)
-> - **Beberapa speaker aktif, scene berbeda** → tetap fokus ke speaker saat ini (tanpa pillarbox)
-> - **Tidak ada yang bicara** → tetap pada speaker terakhir yang aktif
-
-**🌐 Asset Eksternal**
-- Semua asset pendukung (Model AI, Glitch video, Font) akan diunduh **otomatis** saat pertama kali dijalankan
-
-## 🐍 Rekomendasi Konfigurasi (Notebook/Colab)
-
-Berikut adalah konfigurasi yang telah teruji untuk hasil optimal di berbagai skenario.
-
-### 1. Mode Standar (Standard Clipping)
-Cocok untuk video umum di mana Anda menginginkan akurasi dan fokus terbaik.
-```python
-# Konstanta untuk Clipping Standar
-URL_YOUTUBE = "https://www.youtube.com/watch?v=UXhdIF8kvCI"
-JUMLAH_CLIP = 7
-RASIO = "9:16"
-FONT_STYLE = "DEFAULT"
-GEMINI_MODEL = "gemini-2.0-flash"
-
-!python main.py \
-  --url "{URL_YOUTUBE}" \
-  --clips {JUMLAH_CLIP} \
-  --ratio "{RASIO}" \
-  --font-style "{FONT_STYLE}" \
-  --hook-duration 3 \
-  --words-per-sub 5 \
-  --face-detector yolo \
-  --gemini-model "{GEMINI_MODEL}" \
-  --no-bgm \
-  --no-subs \
-  --no-broll \
-  --use-dlp-subs
-```
-
-### 2. Mode Split-Screen (Podcast)
-Dioptimalkan untuk podcast dengan 2+ speaker menggunakan deteksi YOLO yang stabil.
-```python
-# Konstanta untuk Split-Screen
-URL_YOUTUBE = "https://www.youtube.com/watch?v=UXhdIF8kvCI"
-JUMLAH_CLIP = 3
-RASIO = "9:16"
-FONT_STYLE = "DEFAULT"
-GEMINI_MODEL = "gemini-2.0-flash"
-
-!python main.py \
-  --url "{URL_YOUTUBE}" \
-  --clips {JUMLAH_CLIP} \
-  --ratio "{RASIO}" \
-  --font-style "{FONT_STYLE}" \
-  --hook-duration 3 \
-  --words-per-sub 5 \
-  --gemini-model "{GEMINI_MODEL}" \
-  --no-bgm \
-  --no-subs \
-  --no-broll \
-  --split-screen \
-  --dynamic-split \
-  --split-trigger face \
-  --face-detector yolo \
-  --use-dlp-subs
-```
-
 ## 📺 Upload Otomatis ke YouTube
 
 Proyek ini sekarang menyertakan uploader YouTube mandiri (standalone) dengan dukungan penjadwalan (scheduling) otomatis!
@@ -791,11 +814,19 @@ Kami menyediakan script bash sederhana untuk membersihkan semua file *temporary*
 bash cleanup.sh
 ```
 
+## ⭐ Riwayat Bintang
+
+[![Grafik Riwayat Bintang](https://api.star-history.com/chart?repos=naufalrizqullah/opensource-clipping&type=date&legend=top-left)](https://www.star-history.com/?repos=naufalrizqullah%2Fopensource-clipping&type=date&legend=top-left)
+
 ## ❤️ Support & Contributing
 
-Feel free for contributing, support, fork, likes, dll. Dukungan Anda sangat berarti untuk terus mengembangkan proyek open-source ini.
+Anda dipersilakan untuk berkontribusi, mendukung, memberikan bintang, melakukan fork, memberikan likes, atau memberi masukan apa pun. Dukungan Anda sangat berarti agar proyek open-source ini terus berkembang!
 
-Dukung proyek ini melalui Saweria: [https://saweria.co/NaufalRizqullah17](https://saweria.co/NaufalRizqullah17)
+<p align="center">
+  <a href="https://saweria.co/NaufalRizqullah17"><img alt="Dukung melalui Saweria" src="https://img.shields.io/badge/Saweria-Dukung%20Saya-orange?style=flat"></a>
+  &nbsp;
+  <a href="https://ko-fi.com/naufalrizqullah"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+</p>
 
 ## 📄 Lisensi
 

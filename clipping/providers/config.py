@@ -83,3 +83,29 @@ def vllm_config_values(values=None, environ=None):
         vllm_context_limit=None if context in (None, "") else _positive(context, "VLLM_CONTEXT_LIMIT"),
         vllm_timeout=_positive(pick("vllm_timeout", "VLLM_TIMEOUT", 900), "VLLM_TIMEOUT", integer=False),
     )
+
+
+DEFAULT_LITELLM_MAX_TOKENS = 16384
+DEFAULT_LITELLM_TIMEOUT = 900
+
+
+def litellm_config_values(values=None, environ=None):
+    """LiteLLM SDK settings; provider credentials stay in each provider's own env vars."""
+    values = values or {}
+    env = os.environ if environ is None else environ
+
+    def pick(field, key, default):
+        value = values.get(field)
+        return env.get(key, default) if value is None else value
+
+    model = pick("litellm_model", "LITELLM_MODEL", "")
+    if not isinstance(model, str) or not model.strip() or len(model) > 256 or any(ord(c) < 33 for c in model):
+        raise ProviderConfigError(
+            "Set LITELLM_MODEL to a model with its provider prefix, for example "
+            "anthropic/claude-sonnet-4-5 or vertex_ai/gemini-2.5-flash."
+        )
+    return dict(
+        litellm_model=model,
+        litellm_max_tokens=_positive(pick("litellm_max_tokens", "LITELLM_MAX_TOKENS", DEFAULT_LITELLM_MAX_TOKENS), "LITELLM_MAX_TOKENS"),
+        litellm_timeout=_positive(pick("litellm_timeout", "LITELLM_TIMEOUT", DEFAULT_LITELLM_TIMEOUT), "LITELLM_TIMEOUT", integer=False),
+    )

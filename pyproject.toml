@@ -24,5 +24,8 @@ dependencies = [
     "gdown",
 ]
 
+[project.optional-dependencies]
+litellm = ["litellm>=1.97.0,<1.106.0"]
+
 [project.scripts]
 clipping = "main:main"

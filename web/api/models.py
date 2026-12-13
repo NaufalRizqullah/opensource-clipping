@@ -57,6 +57,7 @@ class AIProvider(str, enum.Enum):
     GEMINI = "gemini"
     NVIDIA = "nvidia"
     VLLM = "vllm"
+    LITELLM = "litellm"
 
 
 class WhisperDevice(str, enum.Enum):
@@ -123,6 +124,18 @@ class JobCreateRequest(BaseModel):
     local_max_tokens: Optional[int] = Field(
         None, strict=True, ge=1, le=131072,
         description="Maximum vLLM output tokens; omitted uses the operator default",
+    )
+    litellm_model: Optional[str] = Field(
+        None, min_length=1, max_length=256, pattern=r"^[A-Za-z0-9._:/@+-]+$",
+        description="LiteLLM model with provider prefix (e.g., anthropic/claude-sonnet-4-5)",
+    )
+    litellm_api_key: Optional[str] = Field(
+        None, min_length=1, max_length=1024,
+        description="API key for LiteLLM provider (not stored, per-job only)",
+    )
+    litellm_max_tokens: Optional[int] = Field(
+        None, strict=True, ge=1, le=131072,
+        description="LiteLLM output token limit",
     )
     face_detector: FaceDetector = FaceDetector.MEDIAPIPE
     load_gemini_json: bool = False
