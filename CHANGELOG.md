@@ -8,6 +8,25 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [v1.17.7]
+
+- Starwish agent `0.37.0` adds opt-in `video_encoder: nvenc` for H.264 MP4 exports with automatic libx264 fallback. CPU remains the default and handles lossless CRF 0. Each clip records the requested encoder, actual encoder and any fallback reason.
+- Starwish agent `0.36.0` adds `1440`, `2160` and `"source"` to `render_height` for MP4 and thumbnail exports. Source mode uses the input video's short edge with the requested aspect ratio. Export and YouTube download defaults remain 1080p.
+- Starwish agent `0.35.0` adds opt-in `voiceover` introductions. Qwen can write a short script from the edited dialogue, or the user can provide one. Local Supertonic 3 speech plays after any hook over a still with a waveform and edge glow. The original clip, SRT and B-roll follow the measured introduction duration. Reuse preserves the script.
+- Starwish agent `0.34.0` adds opt-in `speaker_focus.auto` for 9:16 camera switching and dimming. CPU Sortformer diarization runs on the original audio. MediaPipe lip motion selects the visible side per shot. Ambiguous intervals retain the visual layout. Saved turns can be replayed or overridden.
+- Starwish agent `0.33.0` adds optional 9:16 `speaker_focus` for supplied, source-timed speaker turns. Use `switch` to follow the active side or `dim` to shade the listener. Both modes preserve the visual layout during ambiguous turns and work with saved edits. Automatic audio diarization is still pending.
+- Starwish agent `0.32.0` matches dialogue loudness to the edited clip when mixing background or ducking music. Per-clip EBU R128 measurements, gain and output levels are recorded in `bgm_loudness`. Set `bgm_normalize` to false to retain the previous mix. Music remains off by default.
+- Starwish agent `0.31.0` adds `bgm_mood` on new jobs. Qwen can choose a music category per clip from the edited dialogue, or you can specify one of five Studio categories. The Studio picker selects a verified track. Reuse keeps the saved filename. Music remains off by default.
+- Starwish agent `0.30.0` adds `bgm_track` for 15 verified Studio tracks and `bgm_volume_percent` (0–100) to manual, automatic and reused clips. Music stays off by default. Enabling music alone keeps the original Alex Morgan track at 25%. Zero volume bypasses the mixer.
+- Starwish agent `0.29.0` adds pixel-based `watermark.padding` for text and PNG logos and `watermark.font_size` for text. Omitted settings keep the previous automatic sizing and 2% margin. Explicit zero padding places the watermark at the edge.
+- Starwish agent `0.28.0` supports a static PNG watermark with transparent pixels, adjustable size, opacity and position on manual, automatic and reused clips. Attach the PNG again to replay a saved logo.
+- Starwish agent `0.27.0` adds CPU export controls for CRF, x264 preset, bitrate limit and scaling. Existing jobs keep CRF 20, veryfast, uncapped encoding and FFmpeg's default scaler. Reuse preserves saved settings and recalculates automatic bitrate limits when the output resolution changes.
+- Starwish agent `0.26.0` adds optional `video_sharpen` and `edge_glow` to new and reused renders. Both default to off. The Studio glow generator supports `smooth`, `default`, and `full` modes. The effect spans hooks, B-roll and the main clip without changing the audio or subtitle timeline.
+- Starwish agent `0.25.0` adds opt-in Studio typography for main captions (`advanced_text`) and intros (`advanced_text_hook`). Plain mode reveals timed words with keyword animations. Karaoke keeps its active-word highlight. Saved renders can reuse or override the per-clip `typography_plan` without model inference. SRT timing and text stay unchanged.
+- Starwish agent `0.24.0` drafts YouTube titles, descriptions and tags plus English and Indonesian TikTok copy in `metadata_preview.json`. Automatic highlights include drafts by default. Set `social_metadata` to enable them on manual intervals or disable them for automatic highlights. Reused renders preserve saved drafts.
+- Starwish agent `0.23.0` adds the Studio `DEFAULT` and `STORYTELLER` subtitle and thumbnail presets for new clips, individual ranges and saved renders. New jobs still use `CLASSIC` when no style is specified.
+- Starwish agent `0.22.0` can render the original MP4 again using saved `metadata.json` and `transcript.json`. Enable `reuse` to change render settings while preserving the selected clips, hooks, cuts and B-roll placement without running Qwen or Whisper.
+
 ## [v1.17.6]
 
 - Starwish agent `0.21.0` selects Hook V2 excerpts together and can return fewer than three when dialogue repeats or suitable moments are too close.

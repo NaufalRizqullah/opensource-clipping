@@ -1,6 +1,6 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.21.0
+version: 0.37.0
 description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
 price: TODO
 max_response_time: TODO
@@ -40,10 +40,13 @@ workspace:
     sh install_render.sh
     sh install_qwen.sh
     install -m 644 highlight.py qwen_worker.py /usr/local/lib/opensource-clipping/
-    providers=/usr/local/lib/opensource-clipping/clipping/providers
+    core=/usr/local/lib/opensource-clipping/clipping
+    providers=$core/providers
     install -d "$providers"
     touch "$providers/__init__.py"
     project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
+    curl -fsSL --retry 3 --max-time 60 "$project_url/metadata.py" -o "$core/metadata.py"
+    echo "4be978e6b0226ee61d2b41777d62ff6ec275cbe4045fcfc7f20d4f90fcad27da  $core/metadata.py" | sha256sum --check -
     for module in base chunking parsing shortlist validation; do
       curl -fsSL --retry 3 --max-time 60 "$project_url/providers/$module.py" -o "$providers/$module.py"
     done
@@ -57,11 +60,19 @@ workspace:
     test "$used" -le 14000000000
 private: [harness.py, prompt.md, youtube_download.py]
 inputs:
-  description: Attach a source MP4 or provide a public YouTube URL. For optional B-roll, attach one additional MP4 and identify it in params.broll.file.
+  description: Attach a source MP4 or provide a public YouTube URL. Optional attachments are one B-roll MP4 named in params.broll.file and one static PNG named in params.watermark.image.
   params:
     type: object
     additionalProperties: false
+    not: {required: [bgm_track, bgm_mood]}
     properties:
+      social_metadata:
+        type: boolean
+        description: Draft YouTube and TikTok metadata for review. Enabled for automatic highlights and disabled for manual intervals by default. Omit on reuse to preserve saved drafts. Never publishes.
+      reuse:
+        type: boolean
+        default: false
+        description: Replay metadata.json and transcript.json with the original MP4, any applied B-roll and the selected watermark PNG. Omit URL, ranges and analysis settings. Only supplied render settings override the saved ones.
       youtube_url:
         type: string
         format: uri
@@ -91,21 +102,69 @@ inputs:
         default: "9:16"
         description: Output aspect ratio for all video clips and thumbnails. The short edge is set by render_height.
       render_height:
-        type: integer
-        enum: [360, 480, 720, 1080]
+        type: [integer, string]
+        enum: [360, 480, 720, 1080, 1440, 2160, "source"]
         default: 1080
-        description: Short edge of every output MP4 and JPEG in pixels. Independent of YouTube source_height.
+        description: Short edge of each MP4 and JPEG in pixels. Use source to match the input video's short edge while keeping the chosen ratio. Independent of YouTube source_height.
+      video_encoder:
+        type: string
+        enum: [cpu, nvenc]
+        default: cpu
+        description: Use CPU libx264 by default. Request nvenc for NVIDIA H.264 encoding with automatic CPU fallback. Lossless CRF 0 always uses CPU.
+      video_crf:
+        type: integer
+        minimum: 0
+        maximum: 51
+        default: 20
+        description: CPU libx264 quality. Lower values preserve more detail. Lossless 0 requires video_bitrate off.
+      video_preset:
+        type: string
+        enum: [auto, ultrafast, superfast, veryfast, faster, fast, medium, slow, slower, veryslow]
+        default: auto
+        description: CPU libx264 encoding preset. Auto keeps the existing veryfast preset.
+      video_bitrate:
+        type: string
+        pattern: '^(off|auto|[1-9][0-9]{0,2}M|[1-9][0-9]{0,5}k)$'
+        default: "off"
+        description: Optional video bitrate limit for either encoder. Auto uses Studio's limit for the output resolution. Supply 8M or 1500k for an explicit limit.
+      video_scale_algo:
+        type: string
+        enum: [auto, lanczos, bicubic, bilinear, area]
+        default: auto
+        description: Resize filter for the main video, intros, split panels, B-roll and cover. Auto leaves FFmpeg scaling unchanged.
       watermark:
         type: object
         additionalProperties: false
-        required: [text]
-        description: Optional text watermark on every output MP4. Omit to disable.
+        oneOf:
+          - required: [text]
+            not: {required: [scale]}
+          - required: [image]
+            not: {required: [font_size]}
+        not: {required: [text, image]}
+        description: Choose text or one attached PNG for all clips. Omit on new jobs to disable.
         properties:
           text:
             type: string
             minLength: 1
             maxLength: 80
             description: One printable line of text.
+          image:
+            type: string
+            pattern: '^[\w-][\w .-]*\.[pP][nN][gG]$'
+            description: Filename of the attached PNG logo. The image retains its transparency.
+          scale:
+            type: integer
+            minimum: 1
+            maximum: 100
+            description: Requested PNG height as a percentage of frame height. Defaults to 15. Wide images shrink to fit.
+          padding:
+            type: integer
+            minimum: 0
+            description: Margin in pixels, less than half the shorter output edge. Omit for 2% of that edge. Zero removes the margin.
+          font_size:
+            type: integer
+            minimum: 0
+            description: Text only. Requested size in pixels. Zero or omitted means automatic. Long text shrinks to fit.
           position:
             type: string
             enum: [top-left, top-center, top-right, center-left, center, center-right, bottom-left, bottom-center, bottom-right]
@@ -115,15 +174,66 @@ inputs:
             minimum: 1
             maximum: 100
             default: 70
-            description: Text opacity in percent. Use 40 for 60% transparency.
+            description: Watermark opacity in percent. For a PNG this multiplies the original alpha channel.
       face_tracking:
         type: boolean
         default: false
         description: Opt in to horizontal face following on 9:16 clips. Leave off for gameplay. Clips with no detected face use the center crop.
+      video_sharpen:
+        type: boolean
+        default: false
+        description: Apply subtle Studio sharpening to the picture before watermark and captions.
+      edge_glow:
+        type: boolean
+        default: false
+        description: Add a moving color gradient along the four edges throughout the edited video.
+      edge_glow_mode:
+        type: string
+        enum: [smooth, default, full]
+        default: smooth
+        description: Smooth loops seamlessly, default uses the original rotation speed, and full generates the entire effect without looping. Only applies when edge_glow is enabled.
       dynamic_split:
         type: boolean
         default: false
         description: Opt in to visual podcast framing on 9:16 clips. Follow one face full screen and show two stacked panels for two or more faces. Takes precedence over face_tracking.
+      voiceover:
+        type: object
+        required: [mode]
+        additionalProperties: false
+        description: Optional spoken introduction after the hook. Auto uses Qwen on the edited transcript. Manual reads your script. The main dialogue stays intact. Off by default.
+        properties:
+          mode: {type: string, enum: ["off", auto, manual]}
+          language: {type: string, enum: [id, en], description: "Defaults to Indonesian."}
+          voice: {type: string, enum: [F1, F3, M1, M3], description: "Local Supertonic 3 voice. Defaults to F1."}
+          style: {type: string, enum: [summary, analysis, reaction, lesson], description: "Qwen script style. Defaults to summary."}
+          script: {type: string, minLength: 1, maxLength: 280, description: "Plain text. Required only in manual mode."}
+      speaker_focus:
+        type: object
+        additionalProperties: false
+        required: [mode]
+        description: Optional 9:16 active speaker framing. Use auto=true or supplied turns with switch or dim. Off by default.
+        properties:
+          mode:
+            type: string
+            enum: ["off", switch, dim]
+          auto:
+            type: boolean
+            enum: [true]
+            description: Analyze original audio locally and match speech to visible mouth motion. Omit turns. Uncertain or simultaneous speech keeps the visual layout.
+          turns:
+            type: array
+            minItems: 1
+            maxItems: 256
+            description: Manual alternative to auto. Use seconds from the start of the original source and the visible side in that shot. Omit turns for off.
+            items:
+              type: object
+              additionalProperties: false
+              required: [speaker, start, end, side]
+              properties:
+                speaker: {type: string, minLength: 1, maxLength: 64}
+                start: {type: number, minimum: 0}
+                end: {type: number, minimum: 0}
+                side: {type: string, enum: [left, right, unknown]}
       track_deadzone:
         type: number
         minimum: 0
@@ -175,7 +285,38 @@ inputs:
         type: string
         enum: ["off", background, ducking]
         default: "off"
-        description: Optional Alex Morgan music at 25% base volume on each clip. Ducking lowers the music when the source audio gets louder.
+        description: Music is off by default. Background mixes at a fixed level. Ducking lowers music during speech.
+      bgm_mood:
+        type: string
+        enum: [auto, chill, epic, sad, suspense, upbeat]
+        description: On new jobs, select a Studio category or let Qwen choose one per clip with auto. Omit bgm_track. Requires active music to take effect.
+      bgm_track:
+        type: string
+        description: Studio track for all clips. Defaults to Alex Morgan Background Music. Selecting a track alone does not enable music.
+        enum:
+          - alex-morgan-background-music-545525.mp3
+          - alex-morgan-peaceful-cafe-jazz-relaxing-coffee-shop-541031.mp3
+          - alex-morgan-rock-rock-music-545492.mp3
+          - jonasblakewood-adventure-trailer-528060.mp3
+          - trailer-score-room-epic-cinematic-thriller-538890.mp3
+          - soulprodmusic-room-beautiful-melancholy-calm-piano-improvisation-126608.mp3
+          - tomomi_kato-silhouette-2026ver-486531.mp3
+          - vifotofreesounds-1800s-ambient-mood-486673.mp3
+          - the_mountain-cinematic-mood-129193.mp3
+          - the_mountain-epic-mood-129192.mp3
+          - virtualvisualviews-dueling-music-box-horror-373912.mp3
+          - alex-morgan-gentle-baby-sleep-lullaby-dream-548647.mp3
+          - alex-morgan-hanuman-devotional-song-548645.mp3
+          - alex-morgan-nature-ambient-548640.mp3
+          - tolsetmusic-talking-about-love-romantic-piano-background-music-542958.mp3
+      bgm_volume_percent:
+        type: integer
+        minimum: 0
+        maximum: 100
+        description: Base music volume before ducking. Defaults to 25 percent. Zero skips mixing and preserves the source audio.
+      bgm_normalize:
+        type: boolean
+        description: Match the pre-music dialogue level and limit peaks when mixing. Enabled by default. Set false for the previous mix.
       silence_trim:
         type: boolean
         default: false
@@ -185,11 +326,32 @@ inputs:
         enum: [karaoke, plain, "off"]
         default: karaoke
         description: Display timed word highlights, static caption text, or no burned-in captions on all clips. Each clip with captions still gets an SRT.
+      advanced_text:
+        type: boolean
+        default: false
+        description: Use Studio keyword typography in the main clip. Plain reveals timed words and karaoke highlights them. Untimed captions remain static.
+      advanced_text_hook:
+        type: boolean
+        default: false
+        description: Enable the same typography separately in the opening hook or Hook V2.
+      typography_plan:
+        type: array
+        maxItems: 6
+        description: Optional shared keyword overrides. Supply an empty list to show timed words without keyword emphasis.
+        items:
+          type: object
+          additionalProperties: false
+          required: [kata_utama, style, scale_level, animasi]
+          properties:
+            kata_utama: {type: string, minLength: 1, maxLength: 64}
+            style: {type: string, enum: [utama, khusus]}
+            scale_level: {type: integer, enum: [1, 2, 3]}
+            animasi: {type: string, enum: [bounce_pop, stagger_up]}
       font_style:
         type: string
-        enum: [CLASSIC, HORMOZI, CINEMATIC]
+        enum: [CLASSIC, DEFAULT, STORYTELLER, HORMOZI, CINEMATIC]
         default: CLASSIC
-        description: Subtitle and thumbnail typography for all clips. A range may override it.
+        description: Subtitle and thumbnail typography. CLASSIC is the fallback for new jobs. Select DEFAULT explicitly for Montserrat Black. A range may override the job preset.
       ranges:
         type: array
         minItems: 1
@@ -207,7 +369,7 @@ inputs:
               description: Title to print on the thumbnail, such as the Qwen title from a previous job.
             font_style:
               type: string
-              enum: [CLASSIC, HORMOZI, CINEMATIC]
+              enum: [CLASSIC, DEFAULT, STORYTELLER, HORMOZI, CINEMATIC]
               description: Typography for this range.
             start:
               type: [number, string]
@@ -224,12 +386,21 @@ inputs:
       required: false
       min_count: 0
       max_count: 2
+    - accept: [image/png]
+      required: false
+      min_count: 0
+      max_count: 1
+    - accept: [application/json]
+      required: false
+      min_count: 0
+      max_count: 2
 outputs:
   description: Each interval produces an MP4 and JPEG in the selected ratio, and an SRT when captions are present. Metadata records the output dimensions, typography, cover title and source times. Automatic clips also include a selection reason.
   files:
     - {name: clip.mp4, type: video/mp4, required: true}
     - {name: thumbnail.jpg, type: image/jpeg, required: true}
     - {name: metadata.json, type: application/json, required: true}
+    - {name: metadata_preview.json, type: application/json, required: false}
     - {name: transcript.json, type: application/json, required: true}
     - {name: clip.srt, type: application/x-subrip, required: false}
     - {name: clip_2.mp4, type: video/mp4, required: false}
@@ -262,4 +433,4 @@ tests:
     params:
       youtube_url: "https://www.youtube.com/watch?v=mewsIHj4xmw"
       clips: 3
-    must: Three ranked 20–60 second MP4s have non-overlapping source times, audio, their own clip-relative SRT, thumbnails, titles and selection reasons.
+    must: Three ranked 20–60 second MP4s have non-overlapping source times, audio, their own clip-relative SRT, thumbnails, titles and selection reasons. metadata_preview.json lists YouTube and TikTok drafts in clip order.

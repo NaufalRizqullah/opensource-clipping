@@ -28,6 +28,7 @@ def test_hook_rebases_intersecting_words_and_shifts_the_full_original(timing):
 
 
 @pytest.mark.parametrize(("style", "normal", "accent"), [
+    ("DEFAULT", "Montserrat Black", "Montserrat Medium"), ("STORYTELLER", "Inter", "Lora"),
     ("HORMOZI", "Montserrat", "Anton"), ("CINEMATIC", "Roboto", "Bebas Neue"),
 ])
 def test_presets_share_srt_and_render_safe_thumbnail_title(timing, tmp_path, style, normal, accent):
@@ -47,6 +48,27 @@ def test_presets_share_srt_and_render_safe_thumbnail_title(timing, tmp_path, sty
     timing.write_thumbnail_title(cover, r"A {\pos(0,0)} title", style)
     text = cover.read_text(encoding="utf-8")
     assert f"Style: Default,{accent}," in text and r"{\pos" not in text and "title" in text
+    title_style = next(line for line in text.splitlines() if line.startswith("Style:"))
+    assert title_style.split(",")[7] == ("-1" if style == "STORYTELLER" else "0")
+
+
+def test_job_and_range_presets_include_studio_and_keep_classic(timing):
+    from clipping.config import DAFTAR_FONT
+    from clip_ranges import normalize_ranges
+    import yaml
+
+    agent = Path(timing.__file__).with_name("agent.yaml")
+    properties = yaml.safe_load(agent.read_text(encoding="utf-8"))["inputs"]["params"]["properties"]
+    expected = {"CLASSIC", *DAFTAR_FONT}
+    assert properties["font_style"]["default"] == "CLASSIC"
+    assert set(properties["font_style"]["enum"]) == set(timing.FONT_STYLES) == expected
+    range_style = properties["ranges"]["items"]["properties"]["font_style"]
+    assert set(range_style["enum"]) == expected
+    for style in expected:
+        interval = {"start": 1, "end": 3, "font_style": style}
+        assert normalize_ranges([interval]) == [interval]
+    with pytest.raises(ValueError, match="font_style"):
+        timing.validate_font_style("unknown")
 
 
 def test_subtitle_modes_share_srt_and_plain_uses_one_styled_event_per_cue(timing, tmp_path):
@@ -80,9 +102,17 @@ def test_subtitle_modes_share_srt_and_plain_uses_one_styled_event_per_cue(timing
 def test_export_dimensions(timing, ratio, default_size, low_size):
     assert timing.render_dimensions(ratio) == default_size
     assert timing.render_dimensions(ratio, 480) == low_size
-    for short_edge in (360, 720):
+    for short_edge in (360, 720, 1440, 2160):
         size = timing.render_dimensions(ratio, short_edge)
         assert min(size) == short_edge and all(side % 2 == 0 for side in size)
+
+
+def test_source_export_uses_actual_short_edge_and_requested_ratio(timing):
+    assert timing.render_dimensions("9:16", "source", source_size=(3840, 2160)) == (2160, 3840)
+    assert timing.render_dimensions("16:9", "source", source_size=(1440, 2560)) == (2560, 1440)
+    assert timing.render_dimensions("1:1", "source", source_size=(960, 541)) == (540, 540)
+    with pytest.raises(ValueError, match="source"):
+        timing.render_dimensions("9:16", "source")
 
 
 @pytest.mark.parametrize("ratio,width,height", [

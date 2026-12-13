@@ -22,6 +22,12 @@ class Cue:
     words: tuple[Word, ...] = ()
 
 
+def saved_cues(track):
+    """Restore the same absolute word and cue times written by the workspace."""
+    return [Cue(c["start"], c["end"], c["text"], tuple(Word(**w) for w in c["words"]))
+            for c in track["cues"]]
+
+
 def _clean(text):
     return " ".join("".join(c for c in text if c.isprintable() or c.isspace() or c in "\u200c\u200d").split())
 
@@ -103,26 +109,39 @@ def clip_cues(cues, start, end):
 
 
 ASPECT_RATIOS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1), "4:5": (4, 5), "3:4": (3, 4)}
-RENDER_HEIGHTS = (360, 480, 720, 1080)
+RENDER_HEIGHTS = (360, 480, 720, 1080, 1440, 2160, "source")
 DEFAULT_RENDER_HEIGHT = 1080
 # libass scales this reference canvas, including line wrapping, margins and outlines, to the video.
 ASS_REFERENCE_HEIGHT = 720
 
 
-def render_dimensions(ratio, render_height=DEFAULT_RENDER_HEIGHT):
+def validate_render_size(ratio, render_height):
     if not isinstance(ratio, str) or ratio not in ASPECT_RATIOS:
         raise ValueError("ratio must be one of " + ", ".join(ASPECT_RATIOS) + ".")
-    if type(render_height) is not int or render_height not in RENDER_HEIGHTS:
+    if type(render_height) not in (int, str) or render_height not in RENDER_HEIGHTS:
         raise ValueError("render_height must be one of " + ", ".join(map(str, RENDER_HEIGHTS)) + ".")
+
+
+def render_dimensions(ratio, render_height=DEFAULT_RENDER_HEIGHT, *, source_size=None):
+    validate_render_size(ratio, render_height)
+    if render_height == "source":
+        if not source_size or any(type(side) is not int or side < 2 for side in source_size):
+            raise ValueError("Source dimensions are required for render_height=source.")
+        # Never round an odd source edge up beyond its native size.
+        render_height = 2 * (min(source_size) // 2)
     width, height = ASPECT_RATIOS[ratio]
     # Round to even dimensions for H.264/yuv420p, e.g. 854 x 480 for 16:9.
     scale = render_height / min(width, height)
     return 2 * round(width * scale / 2), 2 * round(height * scale / 2)
 
 
+# Validation also runs in the harness, where clipping.config is not installed.
+FONT_STYLES = ("CLASSIC", "DEFAULT", "STORYTELLER", "HORMOZI", "CINEMATIC")
+
+
 def validate_font_style(value):
-    if value not in ("CLASSIC", "HORMOZI", "CINEMATIC"):
-        raise ValueError("font_style must be CLASSIC, HORMOZI or CINEMATIC.")
+    if value not in FONT_STYLES:
+        raise ValueError("font_style must be one of " + ", ".join(FONT_STYLES) + ".")
     return value
 
 
@@ -150,10 +169,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 
-def _caption_header(font_style, ratio):
+def _caption_layout(font_style, ratio):
     width, height = render_dimensions(ratio, ASS_REFERENCE_HEIGHT)
     if validate_font_style(font_style) == "CLASSIC":
-        return _ass_header(width, height, "DejaVu Sans", 45, bold=-1, margin_v=round(104 * height / 1280))
+        return dict(width=width, height=height, font="DejaVu Sans", size=45, bold=-1,
+                    margin_v=round(104 * height / 1280), margin_lr=42)
 
     # The harness and the YouTube tool also import this module, but only the
     # render workspace needs the same config that Web Studio imports.
@@ -165,9 +185,9 @@ def _caption_header(font_style, ratio):
     else:
         scale = height / 1920
         size, align, bottom, side = config.ASS_FONT_916, config.ASS_ALIGN_916, config.ASS_MARGIN_916, 60
-    return _ass_header(width, height, config.DAFTAR_FONT[font_style]["utama"]["nama"],
-                       int(size * scale), align=align, margin_v=int(bottom * scale), margin_lr=int(side * scale),
-                       wrap=1, outline_color="&H00000000", outline=3, shadow=2.5)
+    return dict(width=width, height=height, font=config.DAFTAR_FONT[font_style]["utama"]["nama"],
+                size=int(size * scale), align=align, margin_v=int(bottom * scale), margin_lr=int(side * scale),
+                wrap=1, outline_color="&H00000000", outline=3, shadow=2.5)
 
 
 def _stamp(ticks, resolution):
@@ -207,13 +227,13 @@ def _ass_events(cue, karaoke):
         yield cursor, cue.end, "".join(plain).strip()
 
 
-def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16", subtitle_mode="karaoke", *, burn_cues=None):
+def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16", subtitle_mode="karaoke", *,
+                   burn_cues=None, advanced_text=False, advanced_text_hook=False, hook_duration=0, typography_plan=()):
     """Return the counts of written SRT entries and entries with word timings."""
     validate_subtitle_mode(subtitle_mode)
-    header = None if subtitle_mode == "off" else _caption_header(font_style, ratio)
     srt = []
     word_timed_cues = 0
-    if header is not None and burn_cues is None:
+    if subtitle_mode != "off" and burn_cues is None:
         cues = burn_cues = tuple(cues)
     for cue in cues:
         begin, stop = round(cue.start * 1000), round(cue.end * 1000)
@@ -224,13 +244,22 @@ def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16",
         word_timed_cues += bool(cue.words)
     Path(srt_path).write_text("".join(srt), encoding="utf-8")
     counts = len(srt), word_timed_cues
-    if header is None:
+    if subtitle_mode == "off":
         return counts
+    layout = _caption_layout(font_style, ratio)
+    header = _ass_header(**layout)
+    if advanced_text or advanced_text_hook:
+        from kinetic import word_events, word_key
+        plan = {word_key(item["kata_utama"]): item for item in typography_plan}
+    karaoke = subtitle_mode == "karaoke"
     dialogues = []
     for cue in burn_cues:
         if round(cue.end * 1000) <= round(cue.start * 1000):
             continue
-        for left, right, line in _ass_events(cue, karaoke=subtitle_mode == "karaoke"):
+        enabled = advanced_text_hook if cue.start < hook_duration else advanced_text
+        events = (word_events(cue, plan, font_style, ratio, layout, karaoke)
+                  if enabled and cue.words else _ass_events(cue, karaoke))
+        for left, right, line in events:
             begin_cs, end_cs = round(left * 100), round(right * 100)
             if end_cs > begin_cs:
                 dialogues.append(f"Dialogue: 0,{_stamp(begin_cs, 100)},{_stamp(end_cs, 100)},Default,,0,0,0,,{line}\n")
@@ -241,13 +270,16 @@ def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16",
 def write_thumbnail_title(path, title, font_style, ratio="9:16"):
     width, height = render_dimensions(ratio, ASS_REFERENCE_HEIGHT)
     font = "DejaVu Sans"
+    bold = 0
     if validate_font_style(font_style) != "CLASSIC":
         from clipping.config import DAFTAR_FONT
 
-        font = DAFTAR_FONT[font_style]["khusus"]["nama"]
+        face = DAFTAR_FONT[font_style]["khusus"]
+        font = face["nama"]
+        bold = -1 if face["bold"] else 0
     # Escape the title before adding our own ASS line breaks.
     lines = textwrap.wrap(_ass_text(_clean(title)), width=14 * width // 720)
     size = min(82, 990 * height // (1280 * max(1, len(lines))))
-    header = _ass_header(width, height, font, size, outline=4, align=5, margin_v=0)
+    header = _ass_header(width, height, font, size, bold=bold, outline=4, align=5, margin_v=0)
     text = r"\N".join(lines)
     path.write_text(header + f"Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{text}\n", encoding="utf-8")

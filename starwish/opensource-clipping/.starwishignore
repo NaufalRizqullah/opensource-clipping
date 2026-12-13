@@ -8,7 +8,10 @@
 !clip_ranges.py
 !caption_sources.py
 !caption_timing.py
+!kinetic.py
 !workspace_job.py
+!reuse.py
+!social_metadata.py
 !highlight.py
 !qwen_worker.py
 !silence_trim.py
@@ -17,9 +20,15 @@
 !render.py
 !framing.py
 !dynamic_split.py
+!speaker_focus.py
+!voiceover.py
+!voiceover.sha256
 !visual_layout.py
 !watermark.py
 !bgm.py
+!bgm_tracks.sha256
+!video_effects.py
+!video_quality.py
 !media_parts.py
 !LICENSE
 !fixtures/

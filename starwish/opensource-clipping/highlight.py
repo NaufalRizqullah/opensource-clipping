@@ -38,7 +38,7 @@ def interval_options(window):
     return choices
 
 
-def select_highlights(transcript, model, requested_clips=1):
+def select_highlights(transcript, model, requested_clips=1, *, social_video_id=None):
     """The model adapter counts the same chat tokens it uses for generation."""
     validate_clip_count(requested_clips)
 
@@ -66,7 +66,14 @@ def select_highlights(transcript, model, requested_clips=1):
     selected = select_candidates(nominees, requested_clips)
     if not selected:
         raise InvalidOutputError("No eligible highlight in the transcript.")
-    return [describe_highlight(clip, model, len(windows)) for clip in selected]
+    highlights = [describe_highlight(clip, model, len(windows)) for clip in selected]
+    if social_video_id is not None:
+        from social_metadata import generate_social
+
+        # Reuse the running llama.cpp server. Draft only for the winning excerpts.
+        for clip, highlight in zip(selected, highlights):
+            highlight.update(generate_social(clip["excerpt"], model, social_video_id))
+    return highlights
 
 
 def describe_highlight(best, model, window_count):

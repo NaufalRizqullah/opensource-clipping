@@ -1,12 +1,13 @@
-"""Visual-only podcast framing on the 30 fps render clock."""
+"""Podcast framing on the 30 fps render clock, optionally guided by speaker turns."""
 
 from itertools import chain
-from math import copysign
+from math import ceil, copysign
 from operator import attrgetter
 from typing import NamedTuple
 
 from framing import DEFAULT_TRACK_DEADZONE, MODEL_PATH, SAMPLE_RATE, detector_frames, face_candidates, validate_track_deadzone
 from visual_layout import choose_face_layout, surrounding_samples
+from video_quality import VideoQuality
 
 
 class Layout(NamedTuple):
@@ -15,6 +16,7 @@ class Layout(NamedTuple):
     top: tuple
     bottom: tuple
     cut: bool = False
+    dim: str = ""
 
 
 CENTER = (0.5, 0.5)
@@ -135,7 +137,41 @@ def layout_at(points, time):
     def between(a, b):
         return tuple(x + fraction * (y - x) for x, y in zip(a, b))
 
-    return Layout(time, left.split, between(left.top, right.top), between(left.bottom, right.bottom))
+    return Layout(time, left.split, between(left.top, right.top), between(left.bottom, right.bottom), dim=left.dim)
+
+
+def focus_layout(points, start, end, focus):
+    """Apply supplied speech turns to the two visible faces before timeline edits."""
+    def frame_time(t):
+        return ceil((t - start) * 30 - 1e-7) / 30
+
+    turns = [(frame_time(max(start, t["start"])), frame_time(min(end, t["end"])), t["speaker"], t["side"])
+             for t in focus["turns"] if t["start"] < end and t["end"] > start]
+    if not turns:
+        return points
+    # Insert speech boundaries between detector samples. The same points drive
+    # full clips, hook excerpts, thumbnails and any subsequent silence trims.
+    samples = {p.time: p for p in points}
+    for a, b, _, _ in turns:
+        for t in (a, b):
+            if 0 < t < end - start and t not in samples:
+                samples[t] = layout_at(points, t)._replace(time=t, cut=False)
+    result = []
+    previous = None
+    for t, p in sorted(samples.items()):
+        active = {(speaker, side) for a, b, speaker, side in turns if a <= t < b}
+        side = next(iter(active))[1] if p.split and len(active) == 1 else None
+        if side not in ("left", "right"):
+            side = None
+        if focus["mode"] == "switch":
+            # Do not interpolate across speakers, even within the same shot.
+            p = p._replace(split=p.split and not side, top=p.bottom if side == "right" else p.top,
+                           cut=p.cut or previous != side)
+        elif side:
+            p = p._replace(dim="bottom" if side == "left" else "top")
+        result.append(p)
+        previous = side
+    return result
 
 
 def _crop_axis(size, extent, anchor, a, b, duration, origin):
@@ -148,6 +184,7 @@ def _crop_axis(size, extent, anchor, a, b, duration, origin):
 
 
 def write_layout_commands(points, dest, timeline):
+    dimming = any(p.dim for p in points)
     with dest.open("w", encoding="ascii", newline="\n") as stream:
         for span in timeline:
             offset, start, duration = span.offset, span.start, span.duration
@@ -159,6 +196,9 @@ def write_layout_commands(points, dest, timeline):
                 # command on that frame even after conversion to microseconds.
                 t = int(t * 1e6) / 1e6
                 commands = [f"streamselect@layout map {int(p.split)}"]
+                if dimming:
+                    for panel in ("top", "bottom"):
+                        commands.append(f"drawbox@dim_{panel} enable {int(p.dim == panel)}")
                 origin = offset + p.time - start
                 motion_duration = q.time - p.time
                 for name, a, b in (("solo", p.top, q.top), ("top", p.top, q.top), ("bottom", p.bottom, q.bottom)):
@@ -168,14 +208,17 @@ def write_layout_commands(points, dest, timeline):
                 stream.write(f"{t:.6f} " + ", ".join(commands) + ";\n")
 
 
-def layout_filter(width, height, sar, initial, commands=None):
+def layout_filter(width, height, sar, initial, commands=None, *, quality=VideoQuality(), dimming=False):
     """One input and one output, so captions, hook and audio keep their existing paths."""
     def crop(name, h, center, zoom):
         x, y = center
         size = (f"w='max(2,trunc(min(iw,ih*{width}/{h}/{sar})*{zoom}/2)*2)':"
                 f"h='max(2,trunc(min(ih,iw*{sar}*{h}/{width})*{zoom}/2)*2)'")
-        return (f"crop@{name}={size}:x='iw*{x:.7f}-ow/2':y='ih*{y:.7f}-oh*0.40',"
-                f"scale={width}:{h},setsar=1")
+        panel = (f"crop@{name}={size}:x='iw*{x:.7f}-ow/2':y='ih*{y:.7f}-oh*0.40',"
+                 f"{quality.scale_filter(width, h)}")
+        if name != "solo" and (dimming or initial.dim):
+            panel += f",drawbox@dim_{name}=color=black@0.45:t=fill:enable={int(initial.dim == name)}"
+        return panel
 
     top_h = 2 * (height // 4)
     bottom_h = height - top_h

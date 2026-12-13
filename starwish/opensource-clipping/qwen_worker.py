@@ -109,7 +109,20 @@ def start_qwen():
 if __name__ == "__main__":
     transcript = sys.stdin.read()
     with start_qwen() as model:
-        if sys.argv[2] == "hook_v2":
+        if sys.argv[2] == "voiceover":
+            from voiceover import write_script
+            selected = write_script(json.loads(transcript), model)
+        elif sys.argv[2] == "bgm_mood":
+            from bgm import choose_mood
+            selected = [choose_mood(excerpt, model) for excerpt in json.loads(transcript)]
+        elif sys.argv[2] == "typography":
+            from kinetic import choose_plan
+            selected = choose_plan(json.loads(transcript), model)
+        elif sys.argv[2] == "social_metadata":
+            from social_metadata import generate_social
+            request = json.loads(transcript)
+            selected = [generate_social(text, model, request["video_id"]) for text in request["excerpts"]]
+        elif sys.argv[2] == "hook_v2":
             from hook_v2 import select_items
             selected = select_items(json.loads(transcript), model)
         elif sys.argv[2] == "broll":
@@ -120,5 +133,6 @@ if __name__ == "__main__":
             request = json.loads(transcript)
             selected = choose_cuts(request["candidates"], request["frames"], model)
         else:
-            selected = select_highlights(transcript, model, int(sys.argv[2]))
+            source = sys.argv[3] if len(sys.argv) == 4 else None
+            selected = select_highlights(transcript, model, int(sys.argv[2]), social_video_id=source)
     Path(sys.argv[1]).write_text(json.dumps(selected, ensure_ascii=False), encoding="utf-8")

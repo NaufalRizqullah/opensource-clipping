@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from starwish.build_manual import build_manual
+from starwish.build_manual import SOURCE, build_manual
 
 
 @pytest.fixture
@@ -21,26 +21,92 @@ def test_manual_build_has_only_render_dependencies(package):
     assert manifest["workspace"]["gpu"] == "t4"
     assert manifest["harness"]["run"] == "python3 harness.py --manual"
     params = manifest["inputs"]["params"]
-    assert params["required"] == ["ranges"] and "clips" not in params["properties"]
+    assert "ranges" not in params.get("required", []) and "clips" not in params["properties"]
+    assert "social_metadata" not in params["properties"]
+    assert params["properties"]["reuse"]["default"] is False
+    styles = params["properties"]["font_style"]
+    assert styles["default"] == "CLASSIC"
+    assert {"DEFAULT", "STORYTELLER"}.issubset(styles["enum"])
+    assert params["properties"]["ranges"]["items"]["properties"]["font_style"]["enum"] == styles["enum"]
     assert params["properties"]["ranges"]["maxItems"] == 3
     assert params["properties"]["dynamic_split"]["default"] is False
+    focus = params["properties"]["speaker_focus"]["properties"]
+    assert focus["mode"]["enum"] == ["off", "switch", "dim"]
+    assert focus["auto"]["enum"] == [True]
+    assert focus["turns"]["maxItems"] == 256
+    assert params["properties"]["voiceover"]["properties"]["mode"]["enum"] == ["off", "manual"]
+    assert (package / "voiceover.sha256").is_file()
     assert params["properties"]["subtitle_mode"]["default"] == "karaoke"
     assert params["properties"]["subtitle_mode"]["enum"] == ["karaoke", "plain", "off"]
+    assert params["properties"]["advanced_text"]["default"] is False
+    assert params["properties"]["advanced_text_hook"]["default"] is False
+    assert params["properties"]["typography_plan"]["maxItems"] == 6
+    assert params["properties"]["video_sharpen"]["default"] is False
+    assert params["properties"]["edge_glow"]["default"] is False
+    assert params["properties"]["edge_glow_mode"]["default"] == "smooth"
+    assert set(params["properties"]["edge_glow_mode"]["enum"]) == {"default", "smooth", "full"}
+    assert params["properties"]["video_crf"]["default"] == 20
+    assert params["properties"]["video_preset"]["default"] == "auto"
+    assert params["properties"]["video_bitrate"]["default"] == "off"
+    assert params["properties"]["video_scale_algo"]["default"] == "auto"
+    png, = [f for f in manifest["inputs"]["files"] if "image/png" in f["accept"]]
+    assert png["max_count"] == 1 and not png["required"]
+    mark = params["properties"]["watermark"]["properties"]
+    assert {"text", "image", "font_size", "padding"} <= mark.keys()
+    assert mark["padding"]["minimum"] == mark["font_size"]["minimum"] == 0
+    assert "default" not in mark["padding"]
     assert params["properties"]["silence_trim"]["enum"] == [False]
     assert params["properties"]["hook_v2"]["enum"] == [False]
     assert params["properties"]["broll"]["properties"]["placement"]["enum"] == ["center"]
-    for name in ("dynamic_split.py", "visual_layout.py"):
+    for name in ("dynamic_split.py", "speaker_focus.py", "voiceover.py", "visual_layout.py", "reuse.py", "social_metadata.py", "kinetic.py",
+                 "video_effects.py", "video_quality.py"):
         assert (package / name).is_file()
         assert name in (package / "install_render.sh").read_text(encoding="utf-8")
     install = manifest["workspace"]["install"] + (package / "install_render.sh").read_text(encoding="utf-8")
     for forbidden in ("vllm", "torch", "qwen"):
         assert forbidden not in install.lower()
     assert "faster-whisper" in install and "nvidia-cudnn" in install
+    assert "onnxruntime" in install
+    for model in ("mel.onnx", "step.onnx", "face_landmarker.task"):
+        assert f"  {model}\n" in install
+    assert "!speaker_focus.py" in (SOURCE / ".starwishignore").read_text(encoding="utf-8").splitlines()
+    assert "$project_url/studio/edge_glow.py" in install
+    assert '  $lib/clipping/studio/edge_glow.py" | sha256sum --check -' in install
+    assert "$project_url/studio/ffmpeg_utils.py" in install
+    assert "$project_url/studio/watermark.py" in install
+    assert '  $lib/clipping/studio/watermark.py" | sha256sum --check -' in install
+    assert '  $lib/clipping/studio/ffmpeg_utils.py" | sha256sum --check -' in install
     assert not (package / "qwen_worker.py").exists()
     assert not (package / "highlight.py").exists()
     assert (package / "fixtures/color-bars.mp4").is_file()
     with pytest.raises(FileExistsError):
         build_manual(package)
+
+
+def test_music_catalog_matches_pinned_studio_assets_and_both_packages(package):
+    import hashlib
+    import yaml
+    from starwish.build_manual import SOURCE
+
+    tracks = {}
+    for line in (SOURCE / "bgm_tracks.sha256").read_text(encoding="ascii").splitlines():
+        digest, name = line.split()
+        mp3 = SOURCE.parents[1] / "assets" / "bgm" / name
+        assert mp3.name not in tracks and mp3.suffix == ".mp3"
+        assert hashlib.sha256(mp3.read_bytes()).hexdigest() == digest
+        tracks[mp3.name] = mp3.parent.name
+    assert len(tracks) == 15 and set(tracks.values()) == {"chill", "epic", "sad", "upbeat", "suspense"}
+    assert "!bgm_tracks.sha256" in (SOURCE / ".starwishignore").read_text().splitlines()
+    for root in (SOURCE, package):
+        assert (root / "bgm_tracks.sha256").read_bytes() == (SOURCE / "bgm_tracks.sha256").read_bytes()
+        manifest = yaml.safe_load((root / "agent.yaml").read_text(encoding="utf-8"))
+        properties = manifest["inputs"]["params"]["properties"]
+        assert properties["bgm_mode"]["default"] == "off"
+        assert properties["bgm_normalize"]["type"] == "boolean"
+        assert set(properties["bgm_mood"]["enum"]) == set(tracks.values()) | ({"auto"} if root == SOURCE else set())
+        assert properties["bgm_track"]["enum"] == list(tracks)
+        assert properties["bgm_volume_percent"]["minimum"] == 0
+        assert properties["bgm_volume_percent"]["maximum"] == 100
 
 
 def test_manual_harness_requires_ranges_before_contacting_workspace(package, tmp_path, monkeypatch):
@@ -49,3 +115,12 @@ def test_manual_harness_requires_ranges_before_contacting_workspace(package, tmp
     monkeypatch.setenv("STARWISH_REQUEST_FILE", str(request))
     p = subprocess.run([sys.executable, "harness.py", "--manual"], cwd=package, capture_output=True, text=True)
     assert p.returncode != 0 and "requires one to three explicit ranges" in p.stderr
+
+
+def test_manual_build_rejects_auto_music_before_contacting_workspace(package, tmp_path, monkeypatch):
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps({"params": {"ranges": [{"start": 0, "end": 10}],
+                                              "bgm_mode": "ducking", "bgm_mood": "auto"}}))
+    monkeypatch.setenv("STARWISH_REQUEST_FILE", str(request))
+    p = subprocess.run([sys.executable, "harness.py", "--manual"], cwd=package, capture_output=True, text=True)
+    assert p.returncode != 0 and "bgm_mood" in p.stderr

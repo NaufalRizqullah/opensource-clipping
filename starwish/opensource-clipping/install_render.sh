@@ -5,28 +5,45 @@ apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core c
 apt-get install -y --no-install-recommends libgl1 libglib2.0-0
 fonts=/usr/local/share/fonts/opensource-clipping
 install -d "$fonts"
-# libass requests the family "Montserrat". Use the upstream static Regular face.
+# Studio uses three distinct static Montserrat faces.
 montserrat_url=https://raw.githubusercontent.com/JulietaUla/Montserrat/679ead9bcd0d6cef6d3712369dc49fe72e8bd8d7
 curl -fsSL --retry 3 --max-time 90 "$montserrat_url/fonts/ttf/Montserrat-Regular.ttf" -o "$fonts/montserrat.ttf"
+curl -fsSL --retry 3 --max-time 90 "$montserrat_url/fonts/ttf/Montserrat-Black.ttf" -o "$fonts/montserrat-black.ttf"
+curl -fsSL --retry 3 --max-time 90 "$montserrat_url/fonts/ttf/Montserrat-Medium.ttf" -o "$fonts/montserrat-medium.ttf"
 curl -fsSL --retry 3 --max-time 90 "$montserrat_url/OFL.txt" -o "$fonts/montserrat-LICENSE.txt"
-for family in anton roboto bebas-neue; do
-  curl -fsSL --retry 3 --max-time 90 "https://cdn.jsdelivr.net/fontsource/fonts/$family@5.3.0/latin-400-normal.ttf" -o "$fonts/$family.ttf"
+for family in anton roboto bebas-neue inter lora; do
+  weight=400
+  if [ "$family" = lora ]; then weight=700; fi
+  curl -fsSL --retry 3 --max-time 90 "https://cdn.jsdelivr.net/fontsource/fonts/$family@5.3.0/latin-$weight-normal.ttf" -o "$fonts/$family.ttf"
   curl -fsSL --retry 3 --max-time 90 "https://cdn.jsdelivr.net/npm/@fontsource/$family@5.3.0/LICENSE" -o "$fonts/$family-LICENSE.txt"
 done
 (cd "$fonts" && sha256sum -c -) <<'FONTS'
 3e8abe50c44c82e2242e97d1ec8c0d385c4890cdc50447bcdb8605c81a38cfb2  montserrat.ttf
+ea67b37f8776eebea135cd1fe9adeaf6f9427683e8dc11ab8398b6be5f102c60  montserrat-black.ttf
+dae47428bb041f9716604e0e07b5b0c8585b3bdd8183362f75c69fe7bb3cfaf4  montserrat-medium.ttf
+7c7c718a62e315a83fb5b5b0b086028bae10fc153701cf0f0b168e5f5a0c28f9  inter.ttf
+d36126af8af99e6b74c0451bcc94c2e6c5df02abd16ea65d69004c9d0074d612  lora.ttf
 56ff0da14df67cbdd38d47bd657c7bb65c3defe2af792472c895c21cb1c4e341  anton.ttf
 9ee3f5a5051700f9bc671d383ce46ee9f238543c4ce0c2dc3d6c23b55cf0efe4  roboto.ttf
 1551a5e5f8c3288fcb62dd7438525748e3e541d58683911392da95883bcbfa4e  bebas-neue.ttf
 FONTS
 fc-cache -f "$fonts"
-for family in Montserrat Anton Roboto 'Bebas Neue'; do
-  selected=$(fc-match -f '%{family[0]}' "$family:style=Regular")
-  echo "Font match: $family -> $selected"
-  test "$selected" = "$family"
-done
+# Family alone cannot distinguish the three Montserrat weights.
+check_face() {
+  selected=$(fc-match -f '%{postscriptname}' "$1")
+  echo "Font match: $1 -> $selected"
+  test "$selected" = "$2"
+}
+check_face 'Montserrat:style=Regular' Montserrat-Regular
+check_face 'Montserrat Black' Montserrat-Black
+check_face 'Montserrat Medium' Montserrat-Medium
+check_face Inter Inter-Regular
+check_face 'Lora:style=Bold' Lora-Bold
+check_face Anton Anton-Regular
+check_face Roboto Roboto-Regular
+check_face 'Bebas Neue' BebasNeue-Regular
 python3 -m pip install --no-cache-dir --only-binary=:all: 'faster-whisper==1.2.1' 'ctranslate2==4.6.3' 'huggingface-hub>=0.21,<1'
-python3 -m pip install --no-cache-dir --only-binary=:all: 'mediapipe==0.10.32' 'opencv-contrib-python==4.11.0.86'
+python3 -m pip install --no-cache-dir --only-binary=:all: 'mediapipe==0.10.32' 'opencv-contrib-python==4.11.0.86' 'pillow>=10,<14'
 install -d /opt/osc-framing
 face_model=/opt/osc-framing/blaze_face_short_range_v1.tflite
 curl -fsSL --retry 3 --max-time 90 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite' -o "$face_model"
@@ -41,6 +58,27 @@ options = mp.tasks.vision.FaceDetectorOptions(base_options=mp.tasks.BaseOptions(
 with mp.tasks.vision.FaceDetector.create_from_options(options) as detector:
     detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.zeros((128, 128, 3), dtype=np.uint8)))
 FACE
+# Sortformer runs on the CPU runtime already required by Faster-Whisper.
+python3 -c 'import onnxruntime as ort; assert "CPUExecutionProvider" in ort.get_available_providers()'
+speaker_url=https://huggingface.co/ardaminsin/diar_streaming_sortformer_4spk-v2.1-onnx/resolve/a274d1d4033c58f9ba508a4189ecc79995a8d55d
+for file in mel.onnx step.onnx LICENSE NOTICE; do
+  curl -fsSL --retry 3 --max-time 360 "$speaker_url/$file" -o "/opt/osc-framing/$file"
+done
+curl -fsSL --retry 3 --max-time 90 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task' -o /opt/osc-framing/face_landmarker.task
+(cd /opt/osc-framing && sha256sum -c -) <<'SPEAKERS'
+a0c233da80fcc5b7ca8b10f852f9809754e1f97d96e23fe75448adddf0980b14  mel.onnx
+e7240ce92b02cbd48063b7c15145cc1a44c7c7310b09950d303dba4245276d69  step.onnx
+6247d0a0d0c93ace18120a55ae9353f7cd0b384ec9dd3c70fd00c69df7261c65  LICENSE
+e487b20d2d9b1ff25ace55858ee1c847ebefb0fe393ea3229fc43c9e177f85f3  NOTICE
+64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  face_landmarker.task
+SPEAKERS
+# Original Supertone ONNX graphs and four stock voices, including the model license.
+voice_url=https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323
+install -d /opt/osc-voice/onnx /opt/osc-voice/voice_styles
+while read -r digest file; do
+  curl -fsSL --retry 3 --max-time 360 "$voice_url/$file" -o "/opt/osc-voice/$file"
+  echo "$digest  /opt/osc-voice/$file" | sha256sum --check -
+done < voiceover.sha256
 model_url=https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f
 install -d /opt/whisper-medium
 for file in config.json vocabulary.txt tokenizer.json model.bin; do
@@ -55,19 +93,28 @@ fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab  /opt/whisper-m
 SHA256
 lib=/usr/local/lib/opensource-clipping
 install -d "$lib/clipping"
-install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py render.py framing.py dynamic_split.py visual_layout.py watermark.py bgm.py silence_trim.py hook_v2.py broll_placement.py workspace_job.py "$lib/"
+install -m 644 voiceover.py "$lib/"
+install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py kinetic.py render.py framing.py dynamic_split.py speaker_focus.py visual_layout.py watermark.py bgm.py video_effects.py video_quality.py silence_trim.py hook_v2.py broll_placement.py reuse.py social_metadata.py workspace_job.py "$lib/"
 touch "$lib/clipping/__init__.py"
 project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
 curl -fsSL --retry 3 --max-time 60 "$project_url/config.py" -o "$lib/clipping/config.py"
 echo "719185f932c61d7c1fa07ea7f155cc5ae1a934babad958f297a023537dbbc330  $lib/clipping/config.py" | sha256sum --check -
-track=alex-morgan-background-music-545525.mp3
-install -d "$lib/clipping/studio" "$lib/assets/bgm/chill"
+install -d "$lib/clipping/studio" "$lib/assets/bgm"
+curl -fsSL --retry 3 --max-time 60 "$project_url/studio/watermark.py" -o "$lib/clipping/studio/watermark.py"
+echo "12a3deb2d98aed25aa0692198a75b337571fe3597bcf226b63ce734bbf7bb9ec  $lib/clipping/studio/watermark.py" | sha256sum --check -
+curl -fsSL --retry 3 --max-time 60 "$project_url/studio/ffmpeg_utils.py" -o "$lib/clipping/studio/ffmpeg_utils.py"
+echo "87b726ae7db5bf9240e9f3339e56a991eb9bcf6c8bc54890fd9b66af49256476  $lib/clipping/studio/ffmpeg_utils.py" | sha256sum --check -
+curl -fsSL --retry 3 --max-time 60 "$project_url/studio/edge_glow.py" -o "$lib/clipping/studio/edge_glow.py"
+echo "a72fc21035b5e52ecc1b3346c0ff608bb42ebbfca173e43e42eece0b83fae34f  $lib/clipping/studio/edge_glow.py" | sha256sum --check -
 curl -fsSL --retry 3 --max-time 60 "$project_url/studio/audio_bgm.py" -o "$lib/clipping/studio/audio_bgm.py"
-curl -fsSL --retry 3 --max-time 120 "${project_url%/clipping}/assets/bgm/chill/$track" -o "$lib/assets/bgm/chill/$track"
-(cd "$lib" && sha256sum -c -) <<'BGM'
-b7245893fcc640323d3ecfa45d383360128177a590d90b9c72f771b6c93794a4  clipping/studio/audio_bgm.py
-4eb9fcfd68823b73a1fff5bf599025258bfd5a59acc57e536aa359f47739b4b1  assets/bgm/chill/alex-morgan-background-music-545525.mp3
-BGM
+echo "b7245893fcc640323d3ecfa45d383360128177a590d90b9c72f771b6c93794a4  $lib/clipping/studio/audio_bgm.py" | sha256sum --check -
+# Both the installer and the renderer use this pinned Studio track list.
+tr -d '\r' < bgm_tracks.sha256 > "$lib/bgm_tracks.sha256"
+while read -r digest track; do
+  install -d "$lib/assets/bgm/${track%/*}"
+  curl -fsSL --retry 3 --max-time 120 "${project_url%/clipping}/assets/bgm/$track" -o "$lib/assets/bgm/$track"
+  echo "$digest  $lib/assets/bgm/$track" | sha256sum --check -
+done < "$lib/bgm_tracks.sha256"
 
 python3 -m pip install --no-cache-dir --only-binary=:all: --no-deps --target /opt/osc-render-cuda \
   'nvidia-cublas-cu12==12.8.4.1' 'nvidia-cudnn-cu12==9.10.2.21' \

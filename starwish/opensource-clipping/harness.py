@@ -10,12 +10,16 @@ import time
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
-from bgm import validate_bgm_mode
-from clip_ranges import normalize_broll, normalize_hook, normalize_ranges, validate_clip_count, validate_hook_v2
-from framing import validate_face_tracking, validate_track_deadzone
-from caption_timing import DEFAULT_RENDER_HEIGHT, render_dimensions, validate_font_style, validate_subtitle_mode
+from bgm import validate_bgm_settings
+from clip_ranges import normalize_broll, normalize_hook, normalize_ranges, validate_clip_count, validate_hook_v2, validate_reuse
+from framing import validate_face_tracking, validate_speaker_focus, validate_track_deadzone
+from caption_timing import DEFAULT_RENDER_HEIGHT, validate_render_size, validate_font_style, validate_subtitle_mode
 from watermark import normalize_watermark
 from silence_trim import validate_silence_trim
+from kinetic import TEXT_SETTINGS, validate_text_settings
+from video_effects import EFFECT_SETTINGS, validate_effects
+from video_quality import QUALITY_SETTINGS, quality_overrides
+from voiceover import validate_voiceover
 
 
 # CTranslate2 uses CUDA 12 libraries from workspace.install with the host GPU driver.
@@ -31,10 +35,20 @@ WORKSPACE_COMMAND = (
 
 def requested_video(params):
     supported = {"youtube_url", "clips", "ranges", "subtitle_language", "source_height", "exact_source_height",
-                 "font_style", "ratio", "watermark", "render_height", "bgm_mode", "hook", "face_tracking", "dynamic_split",
-                 "track_deadzone", "subtitle_mode", "silence_trim", "hook_v2", "broll"}
+                 "font_style", "ratio", "watermark", "render_height", "bgm_mode", "bgm_track", "bgm_volume_percent", "bgm_mood",
+                 "bgm_normalize", "hook", "face_tracking", "dynamic_split", "speaker_focus", "voiceover",
+                 "track_deadzone", "subtitle_mode", "silence_trim", "hook_v2", "broll", "reuse", "social_metadata",
+                 *TEXT_SETTINGS, *EFFECT_SETTINGS, *QUALITY_SETTINGS}
     if not isinstance(params, dict) or params.keys() - supported:
         raise ValueError("Unsupported parameter. Supported: " + ", ".join(sorted(supported)))
+    validate_reuse(params)
+    if "voiceover" in params:
+        validate_voiceover(params["voiceover"])
+    validate_text_settings(params)
+    validate_effects(params)
+    quality_overrides(params)
+    if "social_metadata" in params and type(params["social_metadata"]) is not bool:
+        raise ValueError("social_metadata must be a boolean.")
     if "clips" in params:
         validate_clip_count(params["clips"])
         if "youtube_url" not in params or "ranges" in params:
@@ -45,18 +59,20 @@ def requested_video(params):
         validate_subtitle_mode(params["subtitle_mode"])
     validate_silence_trim(params.get("silence_trim", False))
     validate_hook_v2(params.get("hook_v2", False), params.get("hook"))
-    validate_bgm_mode(params.get("bgm_mode", "off"))
+    validate_bgm_settings(params)
     if "broll" in params:
         normalize_broll(params["broll"])
     validate_face_tracking(params.get("face_tracking", False), params.get("ratio", "9:16"))
     validate_face_tracking(params.get("dynamic_split", False), params.get("ratio", "9:16"), "dynamic_split")
+    if "speaker_focus" in params:
+        validate_speaker_focus(params["speaker_focus"], params.get("ratio", "9:16"))
     if "track_deadzone" in params:
         validate_track_deadzone(params["track_deadzone"])
     if "hook" in params:
         normalize_hook(params["hook"])
-    render_dimensions(params.get("ratio", "9:16"), params.get("render_height", DEFAULT_RENDER_HEIGHT))
+    validate_render_size(params.get("ratio", "9:16"), params.get("render_height", DEFAULT_RENDER_HEIGHT))
     if "watermark" in params:
-        normalize_watermark(params["watermark"])
+        normalize_watermark(params["watermark"], short_edge=params.get("render_height", DEFAULT_RENDER_HEIGHT))
     if "exact_source_height" in params and (type(params["exact_source_height"]) is not bool or "youtube_url" not in params):
         raise ValueError("exact_source_height requires a YouTube URL and a boolean.")
     if "source_height" in params:
@@ -143,7 +159,8 @@ class Workspace:
                 "command": f"cat {receipt}", "timeout_seconds": 10,
             }})
             state = command_output(result).strip()
-            if result.get("isError") or not re.fullmatch(r"running(?: (?:source|captions|selecting|render-[1-3]))?", state):
+            if result.get("isError") or not re.fullmatch(
+                    r"running(?: (?:source|captions|selecting|render-[1-3]|social-metadata))?", state):
                 return not result.get("isError") and state == "exit=0"
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -153,10 +170,12 @@ class Workspace:
     def render(self, video_id, ranges=None, subtitle_language=None, source_height=1080, exact_source_height=False,
                clips=None, font_style=None, ratio=None, watermark=None, render_height=None, bgm_mode=None, hook=None,
                face_tracking=None, dynamic_split=None, track_deadzone=None, subtitle_mode=None, silence_trim=None,
-               hook_v2=None, broll=None):
+               hook_v2=None, broll=None, reuse=False, social_metadata=None, text_settings=None, effects=None,
+               quality=None, bgm_track=None, bgm_volume_percent=None, bgm_mood=None, bgm_normalize=None,
+               speaker_focus=None, voiceover=None):
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.21.0"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.37.0"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)
@@ -164,12 +183,20 @@ class Workspace:
         if not any(tool["name"] == "run_command" for tool in available["tools"]):
             raise RuntimeError("The workspace does not offer run_command.")
         payload = {"video_id": video_id}
+        if reuse:
+            payload["reuse"] = True
+        if social_metadata is not None:
+            payload["social_metadata"] = social_metadata
         if broll is not None:
             payload["broll"] = normalize_broll(broll)
         if face_tracking is not None:
             payload["face_tracking"] = validate_face_tracking(face_tracking, ratio or "9:16")
         if dynamic_split is not None:
             payload["dynamic_split"] = validate_face_tracking(dynamic_split, ratio or "9:16", "dynamic_split")
+        if speaker_focus is not None:
+            payload["speaker_focus"] = validate_speaker_focus(speaker_focus, ratio or "9:16")
+        if voiceover is not None:
+            payload["voiceover"] = validate_voiceover(voiceover)
         if track_deadzone is not None:
             payload["track_deadzone"] = validate_track_deadzone(track_deadzone)
         if hook is not None:
@@ -177,17 +204,32 @@ class Workspace:
         if hook_v2 is not None:
             payload["hook_v2"] = validate_hook_v2(hook_v2, hook)
         if bgm_mode is not None:
-            payload["bgm_mode"] = validate_bgm_mode(bgm_mode)
+            payload["bgm_mode"] = bgm_mode
+        if bgm_track is not None:
+            payload["bgm_track"] = bgm_track
+        if bgm_mood is not None:
+            payload["bgm_mood"] = bgm_mood
+        if bgm_volume_percent is not None:
+            payload["bgm_volume_percent"] = bgm_volume_percent
+        if bgm_normalize is not None:
+            payload["bgm_normalize"] = bgm_normalize
+        validate_bgm_settings(payload)
         if ratio is not None:
             payload["ratio"] = ratio
         if render_height is not None:
             payload["render_height"] = render_height
         if watermark is not None:
-            payload["watermark"] = normalize_watermark(watermark)
+            payload["watermark"] = normalize_watermark(watermark, short_edge=render_height or DEFAULT_RENDER_HEIGHT)
         if font_style is not None:
             payload["font_style"] = validate_font_style(font_style)
         if subtitle_mode is not None:
             payload["subtitle_mode"] = validate_subtitle_mode(subtitle_mode)
+        if text_settings:
+            payload.update(text_settings)
+        if effects:
+            payload.update(effects)
+        if quality:
+            payload.update(quality)
         if silence_trim is not None:
             payload["silence_trim"] = validate_silence_trim(silence_trim)
         if clips is not None:
@@ -231,10 +273,16 @@ def main(*, manual_only=False):
     params = {} if params is None else params
     video_id = requested_video(params)
     ranges = normalize_ranges(params["ranges"]) if "ranges" in params else None
-    if manual_only and (ranges is None or "clips" in params):
+    if manual_only and not params.get("reuse") and (ranges is None or "clips" in params):
         raise ValueError("The manual render build requires one to three explicit ranges.")
     if manual_only and params.get("silence_trim"):
         raise ValueError("silence_trim requires the full agent build with Qwen.")
+    if manual_only and params.get("social_metadata"):
+        raise ValueError("social_metadata requires the full agent build with Qwen.")
+    if manual_only and params.get("voiceover", {}).get("mode") == "auto":
+        raise ValueError("Automatic voiceover requires the full agent build with Qwen.")
+    if manual_only and params.get("bgm_mood") == "auto":
+        raise ValueError("Automatic bgm_mood requires the full agent build with Qwen.")
     if manual_only and params.get("hook_v2"):
         raise ValueError("hook_v2 requires the full agent build with Qwen.")
     if manual_only and params.get("broll", {}).get("placement") == "qwen":
@@ -246,7 +294,14 @@ def main(*, manual_only=False):
                        params.get("exact_source_height", False), params.get("clips"), params.get("font_style"),
                        params.get("ratio"), params.get("watermark"), params.get("render_height"), params.get("bgm_mode"),
                        params.get("hook"), params.get("face_tracking"), params.get("dynamic_split"), params.get("track_deadzone"),
-                       params.get("subtitle_mode"), params.get("silence_trim"), params.get("hook_v2"), params.get("broll"))
+                       params.get("subtitle_mode"), params.get("silence_trim"), params.get("hook_v2"), params.get("broll"),
+                       reuse=params.get("reuse", False), social_metadata=params.get("social_metadata"),
+                       text_settings={key: params[key] for key in TEXT_SETTINGS if key in params},
+                       effects={key: params[key] for key in EFFECT_SETTINGS if key in params},
+                       quality=quality_overrides(params), bgm_track=params.get("bgm_track"),
+                       bgm_volume_percent=params.get("bgm_volume_percent"), bgm_mood=params.get("bgm_mood"),
+                       bgm_normalize=params.get("bgm_normalize"), speaker_focus=params.get("speaker_focus"),
+                       voiceover=params.get("voiceover"))
 
 
 if __name__ == "__main__":

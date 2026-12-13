@@ -56,7 +56,8 @@ def test_long_transcript_covers_every_cue_and_selects_late_highlight():
 
 
 @pytest.mark.parametrize("with_track", [True, False])
-def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypatch, tmp_path):
+@pytest.mark.parametrize("social", [None, False])
+def test_url_only_renders_chosen_range_and_writes_manifest(with_track, social, monkeypatch, tmp_path):
     import workspace_job as job
     from caption_timing import Cue
     from highlight import select_highlights
@@ -76,6 +77,7 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
     def run(cmd, **kwargs):
         assert cmd[0] == sys.executable and Path(cmd[1]).name == "qwen_worker.py"
         assert cmd[3] == "1"
+        assert cmd[4:] == (["kR8bhkVAgBY"] if social is None else [])
         selected = select_highlights(kwargs["input"], MockQwen(), int(cmd[3]))
         Path(cmd[2]).write_text(json.dumps(selected))
         calls.append("select")
@@ -103,7 +105,7 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, monkeypat
     monkeypatch.setattr(job, "transcribe_audio", asr)
     monkeypatch.setattr(job, "render_interval", render)
     out = tmp_path / "out"
-    job.process(tmp_path / "in", out, "kR8bhkVAgBY")
+    job.process(tmp_path / "in", out, "kR8bhkVAgBY", social_metadata=social)
     assert calls == [*([] if with_track else ["whisper"]), "select", "render"]
     record, = json.loads((out / "metadata.json").read_text())["clips"]
     assert record["caption_source"] == ("youtube_auto" if with_track else "whisper_cuda")
@@ -134,6 +136,13 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
     from caption_timing import Cue, write_captions
     from highlight import select_highlights
     import workspace_job as job
+    import social_metadata
+
+    def draft(excerpt, instance, source):
+        assert source == video_id and instance is model
+        return {"youtube_title_final": "Draft " + re.search(r"cue_\d+", excerpt)[0]}
+
+    monkeypatch.setattr(social_metadata, "generate_social", draft)
 
     class RankedQwen(MockQwen):
         def complete(self, messages, schema, budget):
@@ -156,7 +165,7 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
     monkeypatch.setattr(job, "probe", lambda p: {"streams": [{"codec_type": "video", "duration": str(source_length)}]})
     def run(cmd, **kwargs):
         assert int(cmd[3]) == requested
-        selected = select_highlights(kwargs["input"], model, int(cmd[3]))
+        selected = select_highlights(kwargs["input"], model, int(cmd[3]), social_video_id=cmd[4])
         Path(cmd[2]).write_text(json.dumps(selected))
         return subprocess.CompletedProcess(cmd, 0)
     monkeypatch.setattr(job.subprocess, "run", run)
@@ -175,10 +184,14 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
     job.process(tmp_path / "input", output, video_id, clips=requested, subtitle_mode="plain")
     manifest = json.loads((output / "metadata.json").read_text())
     results = manifest["clips"]
+    drafts = json.loads((output / manifest["metadata_preview"]).read_text())
+    assert len(drafts) == len(results)
     assert manifest["requested_clips"] == requested and manifest["returned_clips"] == len(results) == expected
     assert bool(manifest.get("shortfall_reason")) == (expected < requested)
     assert model.seen == {f"cue_{c.start}" for c in cues}
     for index, result in enumerate(results):
+        assert drafts[index]["video"] == result["video"]
+        assert drafts[index]["youtube_title_final"] == result["youtube_title_final"] == "Draft " + result["title"]
         assert result["rank"] == index + 1 and result["viral_score"] == 99-index
         assert result["title"] in (output / result["subtitle"]).read_text() and (output / result["video"]).is_file()
         for previous in results[:index]:

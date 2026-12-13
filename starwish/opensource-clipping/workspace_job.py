@@ -11,15 +11,21 @@ import subprocess
 import sys
 import tempfile
 
-from bgm import validate_bgm_mode
+from bgm import BGM_MOODS, BGM_TRACK, BGM_VOLUME_PERCENT, pick_track, validate_bgm_settings
 from broll_placement import dialogue_windows
-from framing import DEFAULT_TRACK_DEADZONE, validate_face_tracking, validate_track_deadzone
+from framing import DEFAULT_TRACK_DEADZONE, validate_face_tracking, validate_speaker_focus, validate_track_deadzone
+from voiceover import validate_voiceover
 from media_parts import join_parts
 from silence_trim import kept_spans, pause_candidates, retime_cues, validate_silence_trim
-from clip_ranges import WHITE_FLASH_FRAMES, hook_timeline, normalize_broll, normalize_ranges, validate_clip_count, validate_hook_v2
+from clip_ranges import WHITE_FLASH_FRAMES, hook_timeline, normalize_broll, normalize_ranges, validate_clip_count, validate_hook_v2, validate_reuse
 from hook_v2 import candidates as hook_candidates
+from social_metadata import SOCIAL_FIELDS
+from kinetic import candidates as typography_candidates, render_settings, validate_text_settings
+from video_effects import effect_settings
+from video_quality import VideoQuality
+from watermark import normalize_watermark, take_logo
 from caption_sources import WhisperTranscriber
-from caption_timing import DEFAULT_RENDER_HEIGHT, Cue, Word, clip_cues, render_dimensions, shift_cue, validate_font_style, validate_subtitle_mode
+from caption_timing import DEFAULT_RENDER_HEIGHT, clip_cues, saved_cues, shift_cue, validate_font_style, validate_render_size, validate_subtitle_mode
 from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, probe, render_interval, run_media, video_stream
 
 
@@ -51,16 +57,68 @@ def tool_media(video_id, stage):
     return source
 
 
-def choose_highlights(cues, stage, count):
+def choose_highlights(cues, stage, count, *, social_video_id=None):
     if not cues:
         raise RenderError("Automatic selection needs speech or captions across the full video.")
     transcript = "\n".join(f"[{cue.start:.3f} - {cue.end:.3f}] {' '.join(cue.text.split())}" for cue in cues)
     output = stage / "selection.json"
     command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), str(count)]
+    if social_video_id is not None:
+        command.append(social_video_id)
     result = subprocess.run(command, input=transcript, text=True, encoding="utf-8")
     if result.returncode or not output.is_file():
         raise RenderError("Qwen could not select a highlight. See the workspace log.")
     return json.loads(output.read_text(encoding="utf-8"))
+
+
+def plan_music(excerpts, stage):
+    """Use one Qwen process for all requested intervals, preserving clip order."""
+    choices = [None] * len(excerpts)
+    if any(text.strip() for text in excerpts):
+        output = stage / "bgm-moods.json"
+        command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "bgm_mood"]
+        # Bound the prompt even for very long or malformed captions.
+        samples = [text if len(text) <= 4000 else text[:2000] + " … " + text[-2000:] for text in excerpts]
+        try:
+            result = subprocess.run(command, input=json.dumps(samples, ensure_ascii=False), text=True, encoding="utf-8")
+            selected = json.loads(output.read_text(encoding="utf-8")) if not result.returncode else None
+            if isinstance(selected, list) and len(selected) == len(excerpts):
+                choices = selected
+        except (OSError, ValueError):
+            pass  # Music is optional. Report the fallback separately on each clip.
+    tracks = []
+    for text, mood in zip(excerpts, choices):
+        if text.strip() and mood in BGM_MOODS:
+            tracks.append(pick_track(mood, "qwen"))
+        else:
+            name, detail = pick_track("chill", "fallback")
+            detail["bgm_mood_warning"] = "Qwen mood unavailable." if text.strip() else "No dialogue in this clip."
+            tracks.append((name, detail))
+    return tracks
+
+
+def add_social_drafts(records, excerpts, stage, video_id=None):
+    """Share one worker across manual intervals without touching the edited timeline."""
+    output = stage / "social-drafts.json"
+    if not any(text.strip() for text in excerpts):
+        for record in records:
+            record["social_metadata_warnings"] = ["No dialogue in this clip."]
+        return
+    command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "social_metadata"]
+    try:
+        result = subprocess.run(command, input=json.dumps({"excerpts": excerpts, "video_id": video_id}),
+                                text=True, encoding="utf-8")
+        drafts = json.loads(output.read_text(encoding="utf-8")) if not result.returncode else None
+    except (OSError, ValueError):
+        drafts = None
+    # A partial batch cannot be reliably matched to the already rendered files.
+    if (not isinstance(drafts, list) or len(drafts) != len(records)
+            or not all(isinstance(d, dict) for d in drafts)):
+        for record in records:
+            record["social_metadata_warnings"] = ["Qwen metadata generation was unavailable."]
+        return
+    for record, draft in zip(records, drafts):
+        record.update({k: draft[k] for k in SOCIAL_FIELDS if k in draft})
 
 
 def transcribe_audio(model, media_path, stage, language, *, local_start=0, length=None):
@@ -99,6 +157,27 @@ def plan_trim(source, start, end, cues, stage):
                 for a, b in kept_spans(0, frames, cuts)]
     return cuts, {"silence_trim": True, "keep_segments": segments, "pause_candidates": len(candidates),
                   "trim_model": "Qwen/Qwen3-4B-GGUF" if candidates else None}
+
+
+def plan_typography(cues, stage):
+    words = typography_candidates(cues)[:192]
+    worker = Path(__file__).with_name("qwen_worker.py")
+    if not words or not worker.is_file():
+        return None
+    request = {"words": words, "dialogue": " ".join(c.text for c in cues)[:4000]}
+    with tempfile.TemporaryDirectory(dir=stage) as temp:
+        output = Path(temp) / "plan.json"
+        try:
+            subprocess.run([sys.executable, str(worker), str(output), "typography"],
+                           input=json.dumps(request), text=True, encoding="utf-8", check=True)
+            plan = json.loads(output.read_text(encoding="utf-8"))
+            validate_text_settings({"typography_plan": plan})
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            print("Typography selection unavailable. Using local keywords.", file=sys.stderr)
+            return None
+        if any(item["kata_utama"] not in words for item in plan):
+            return None
+        return plan or None
 
 
 def plan_micro_hooks(cues, length, stage):
@@ -149,8 +228,7 @@ def prepare_transcript(video_id, source, stage, model, language):
         track_path = source.with_name("captions.json")
         if track_path.is_file() and not track_path.is_symlink():
             track = json.loads(track_path.read_text(encoding="utf-8"))
-            cues = [Cue(c["start"], c["end"], c["text"], tuple(Word(**w) for w in c["words"]))
-                    for c in track["cues"]]
+            cues = saved_cues(track)
             if cues:
                 return cues, track["language"], track["source"]
     if not any(s.get("codec_type") == "audio" for s in probe(source).get("streams", [])):
@@ -162,22 +240,49 @@ def prepare_transcript(video_id, source, stage, model, language):
 def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None, clips=None, font_style="CLASSIC",
             ratio="9:16", watermark=None, render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None,
             face_tracking=False, dynamic_split=False, track_deadzone=DEFAULT_TRACK_DEADZONE, subtitle_mode="karaoke",
-            silence_trim=False, hook_v2=False, broll=None):
+            silence_trim=False, hook_v2=False, broll=None, social_metadata=None,
+            advanced_text=False, advanced_text_hook=False, typography_plan=None,
+            video_sharpen=False, edge_glow=False, edge_glow_mode="smooth",
+            bgm_track=None, bgm_volume_percent=BGM_VOLUME_PERCENT, bgm_mood=None, bgm_normalize=True,
+            speaker_focus=None, voiceover=None, **quality_options):
+    # Validate before any download, transcription or model work.
+    VideoQuality(**quality_options)
+    effects = effect_settings(video_sharpen, edge_glow, edge_glow_mode)
+    text_settings = render_settings(advanced_text, advanced_text_hook, typography_plan)
     validate_hook_v2(hook_v2, hook)
     validate_silence_trim(silence_trim)
     validate_subtitle_mode(subtitle_mode)
-    validate_bgm_mode(bgm_mode)
+    music = {"bgm_mode": bgm_mode, "bgm_volume_percent": bgm_volume_percent, "bgm_normalize": bgm_normalize}
+    if bgm_track is not None:
+        music["bgm_track"] = bgm_track
+    if bgm_mood is not None:
+        music["bgm_mood"] = bgm_mood
+    validate_bgm_settings(music)
+    mood = bgm_mood if bgm_mode != "off" and bgm_volume_percent else None
     validate_face_tracking(face_tracking, ratio)
     validate_face_tracking(dynamic_split, ratio, "dynamic_split")
+    if speaker_focus is not None:
+        validate_speaker_focus(speaker_focus, ratio)
+    if voiceover is not None:
+        validate_voiceover(voiceover)
     validate_track_deadzone(track_deadzone)
-    render_dimensions(ratio, render_height)
+    validate_render_size(ratio, render_height)
     validate_font_style(font_style)
     automatic = video_id is not None and ranges is None
+    if social_metadata is None:
+        social_metadata = automatic
+    if type(social_metadata) is not bool:
+        raise ValueError("social_metadata must be a boolean.")
     if not automatic and clips is not None:
         raise ValueError("Use clips with a YouTube URL and omit manual ranges.")
     requested = validate_clip_count(1 if clips is None else clips) if automatic else None
     intervals = normalize_ranges(ranges) if ranges is not None else [{"start": 0.2, "end": 59.6}]
     files = [p for p in input_dir.rglob("*") if p.is_file() or p.is_symlink()]
+    logo = None
+    if watermark is not None:
+        watermark = normalize_watermark(watermark, short_edge=render_height)
+        if "image" in watermark:
+            logo = take_logo(files, input_dir, watermark["image"])
     insert = {}
     if broll is not None:
         broll = normalize_broll(broll)
@@ -210,11 +315,14 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             limit = math.floor(duration(media, video_stream(media)) * 1000) / 1000
             selection_cues = [replace(c, end=min(c.end, limit)) for c in cues if c.start < limit]
             report_stage("selecting")
-            selections = choose_highlights(selection_cues, stage, requested)
+            selections = choose_highlights(selection_cues, stage, requested,
+                                           social_video_id=video_id if social_metadata else None)
             intervals = normalize_ranges([{"start": pick["start"], "end": pick["end"]} for pick in selections])
         transcript = {"timebase": "absolute_source_seconds", "coverage": "full_source", "source": origin,
                       "language": language, "cues": [asdict(c) for c in cues], "supplements": []}
         records = []
+        excerpts = []
+        plans = []
         for index, interval in enumerate(intervals, start=1):
             start, end = interval["start"], interval["end"]
             local = clip_cues(cues, start, end)
@@ -232,7 +340,12 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             style = interval.get("font_style", font_style)
             title = selections[index - 1]["title"] if automatic else interval.get("title")
             trim_meta = {}
-            edits = {}
+            edits = {**text_settings, **effects, **quality_options}
+            if logo is not None:
+                edits["watermark_image"] = logo
+            if text_settings and typography_plan is None and subtitle_mode != "off":
+                model.model = None
+                edits["plan_selector"] = plan_typography
             qwen_broll = broll is not None and broll.get("placement") == "qwen"
             if hook_v2 or silence_trim or qwen_broll:
                 model.model = None
@@ -242,41 +355,72 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             if silence_trim:
                 cuts, trim_meta = plan_trim(source, start, end, local, stage)
                 edits["cuts"] = cuts
+            if (social_metadata and not automatic) or mood == "auto":
+                # Use the edited main dialogue once, before adding any repeated hook.
+                dialogue = retime_cues(local, edits["cuts"]) if edits.get("cuts") else local
+                excerpts.append(" ".join(c.text for c in dialogue))
             clip_insert = insert
             if qwen_broll:
                 frame, decision = plan_broll(local, end - start, edits.get("cuts", []), broll, stage)
                 clip_insert = {} if frame is None else {**insert, "broll_start_frame": frame}
-            report_stage(f"render-{index}")
-            record = render_interval(source, stage, start, end, source_offset=0, index=index,
-                                     captions=local, font_style=style, thumbnail_title=title, ratio=ratio,
-                                     watermark=watermark, render_height=render_height, bgm_mode=bgm_mode, hook=hook,
-                                     face_tracking=face_tracking, dynamic_split=dynamic_split, track_deadzone=track_deadzone,
-                                     subtitle_mode=subtitle_mode, **edits, **clip_insert)
+            settings = dict(index=index, captions=local, font_style=style, thumbnail_title=title,
+                            **edits, **clip_insert)
+            details = dict(caption_source=clip_origin, caption_language=clip_language,
+                           caption_timebase="clip_seconds", **trim_meta)
             if qwen_broll:
-                record["broll"] = {**broll, **record.get("broll", {}), "applied": frame is not None, **decision}
-            record.update(caption_source=clip_origin, caption_language=clip_language,
-                          caption_timebase="clip_seconds", **trim_meta)
+                details["broll"] = {**broll, "applied": frame is not None, **decision}
             if hook_v2:
-                record["hook_v2"] = intro
+                details["hook_v2"] = intro
             if automatic:
                 selection = selections[index - 1]
-                record.update(rank=index, selection_mode="automatic", model="Qwen/Qwen3-4B-GGUF",
-                              quantization="Q4_K_M", provider="llama.cpp",
-                              title=selection["title"], reason=selection["reason"], viral_score=selection["viral_score"],
-                              windows_evaluated=selection["windows_evaluated"])
+                details.update(rank=index, selection_mode="automatic", model="Qwen/Qwen3-4B-GGUF",
+                               quantization="Q4_K_M", provider="llama.cpp",
+                               title=selection["title"], reason=selection["reason"], viral_score=selection["viral_score"],
+                               windows_evaluated=selection["windows_evaluated"])
+                details.update({key: selection[key] for key in SOCIAL_FIELDS if key in selection})
+            plans.append((start, end, settings, details))
+        model.model = None
+        if mood == "auto":
+            report_stage("bgm-mood")
+            tracks = plan_music(excerpts, stage)
+        elif mood:
+            tracks = [pick_track(mood, "manual") for _ in plans]
+        else:
+            tracks = [(bgm_track or BGM_TRACK, {}) for _ in plans]
+        for (start, end, settings, details), (track, selection_info) in zip(plans, tracks, strict=True):
+            report_stage(f"render-{settings['index']}")
+            record = render_interval(source, stage, start, end, source_offset=0, ratio=ratio,
+                                     watermark=watermark, render_height=render_height, bgm_mode=bgm_mode, hook=hook,
+                                     bgm_track=track, bgm_volume_percent=bgm_volume_percent, bgm_normalize=bgm_normalize,
+                                     face_tracking=face_tracking, dynamic_split=dynamic_split, track_deadzone=track_deadzone,
+                                     subtitle_mode=subtitle_mode, speaker_focus=speaker_focus, voiceover=voiceover, **settings)
+            if "broll" in details:
+                details["broll"].update(record.get("broll", {}))
+            record.update(details, **selection_info)
             records.append(record)
+        if social_metadata and not automatic and excerpts:
+            report_stage("social-metadata")
+            add_social_drafts(records, excerpts, stage, video_id)
         finish_render(stage, output_dir, records, transcript, requested)
+
+
+def run_job(input_dir, output_dir, job):
+    params = dict(job)
+    video_id = params.pop("video_id")
+    validate_reuse(params)
+    validate_bgm_settings(params)
+    if params.pop("reuse", False):
+        from reuse import render_saved
+
+        if video_id is not None:
+            raise ValueError("Reuse requires the original attached MP4.")
+        return render_saved(input_dir, output_dir, params)
+    return process(input_dir, output_dir, video_id, **params)
 
 
 if __name__ == "__main__":
     try:
-        job = json.load(sys.stdin)
-        process(Path("/job/input"), Path("/job/output"), job["video_id"], job.get("ranges"),
-                job.get("subtitle_language"), job.get("clips"), job.get("font_style", "CLASSIC"),
-                job.get("ratio", "9:16"), job.get("watermark"), job.get("render_height", DEFAULT_RENDER_HEIGHT),
-                job.get("bgm_mode", "off"), job.get("hook"), job.get("face_tracking", False), job.get("dynamic_split", False),
-                job.get("track_deadzone", DEFAULT_TRACK_DEADZONE), job.get("subtitle_mode", "karaoke"),
-                job.get("silence_trim", False), job.get("hook_v2", False), job.get("broll"))
+        run_job(Path("/job/input"), Path("/job/output"), json.load(sys.stdin))
     except (RenderError, ValueError, OSError) as exc:
         sys.exit(f"Render failed: {exc}")
     print("STARWISH_CPU_CLIP_COMPLETE")

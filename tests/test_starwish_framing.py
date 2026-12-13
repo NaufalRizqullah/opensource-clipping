@@ -148,6 +148,65 @@ def test_camera_ignores_jitter_and_returns_after_occlusion(framing):
     assert framing.smooth_positions([0, 1], 0.4)[0] == 0.2
 
 
+@pytest.mark.parametrize("bad", [{"start": False}, {"start": -1}, {"end": float("inf")},
+                                 {"start": float("nan")}, {"end": 1}, {"side": "top"},
+                                 {"speaker": " "}, {"speaker": None}, {"extra": True}])
+def test_speaker_turn_validation(framing, bad):
+    turn = {"start": 1, "end": 2, "speaker": "A", "side": "left"}
+    with pytest.raises(ValueError, match="speaker_focus"):
+        framing.validate_speaker_focus({"mode": "dim", "turns": [{**turn, **bad}]}, "9:16")
+
+
+def test_speaker_switch_tracks_shot_boundaries_and_uncertainty(framing):
+    from dynamic_split import Layout, focus_layout, layout_at
+
+    left, right = (0.25, 0.4), (0.75, 0.4)
+    points = [Layout(0, True, left, right), Layout(2, False, left, right, cut=True)]
+    turns = [{"start": 9, "end": 10.5, "speaker": "A", "side": "right"},
+             {"start": 10.5, "end": 11.5, "speaker": "B", "side": "left"},
+             {"start": 11, "end": 11.25, "speaker": "C", "side": "right"},
+             {"start": 11.5, "end": 11.75, "speaker": "C", "side": "unknown"},
+             {"start": 11.9, "end": 13, "speaker": "A", "side": "right"}]
+    result = focus_layout(points, 10, 13, {"mode": "switch", "turns": turns})
+    assert layout_at(result, 0.49).top == right  # no pan toward the next speaker
+    assert layout_at(result, 0.5).top == left
+    assert not layout_at(result, 0.5).split
+    assert layout_at(result, 1).split  # simultaneous speakers
+    assert layout_at(result, 1.6).split  # unknown side
+    assert layout_at(result, 1.8).split  # gap
+    assert layout_at(result, 1.95).top == right
+    assert layout_at(result, 2).top == left  # solo shot wins
+    shaded = focus_layout(points, 10, 13, {"mode": "dim", "turns": turns})
+    assert [layout_at(shaded, t).dim for t in (0.4, 0.5, 1, 1.6, 1.8, 2)] == ["top", "bottom", "", "", "", ""]
+    assert focus_layout(points, 20, 23, {"mode": "dim", "turns": turns}) == points
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+@pytest.mark.parametrize("mode", ["dim", "switch"])
+def test_focus_pixels_replay_hook_and_reset_for_body(framing, tmp_path, mode):
+    from clip_ranges import hook_timeline
+    from dynamic_split import Layout, focus_layout, layout_at, layout_filter, write_layout_commands
+
+    points = [Layout(0, True, (0.25, 0.4), (0.75, 0.4))]
+    turns = [{"start": 10.1, "end": 10.2, "speaker": "A", "side": "left"},
+             {"start": 10.2, "end": 10.3, "speaker": "B", "side": "right"}]
+    points = focus_layout(points, 10, 10.4, {"mode": mode, "turns": turns})
+    commands = tmp_path / "layout.txt"
+    write_layout_commands(points, commands, hook_timeline([{"start": 0.2, "end": 0.3}], 0.4))
+    vf = layout_filter(36, 64, "1", layout_at(points, 0.2), commands.name, dimming=mode == "dim")
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "nullsrc=s=256x64:r=30,format=yuv420p,geq=lum=X:cb=128:cr=128", "-vf", vf, "-frames:v", "15",
+        "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], cwd=tmp_path)
+    for i, state in enumerate(["right", "both", "left", "right", "both"]):
+        for j in range(3):
+            offset = (3 * i + j) * 36 * 64 * 3 // 2
+            top, bottom = (raw[offset + y * 36 + 18] for y in (16, 48))
+            expected = {"both": (64, 192), "left": (64, 64), "right": (192, 192)}
+            if mode == "dim":
+                expected.update(left=(64, 113), right=(42, 192))
+            assert (top, bottom) == pytest.approx(expected[state], abs=3), (i, j)
+
+
 def test_face_in_right_window_maps_back_to_source_coordinates(framing):
     np = pytest.importorskip("numpy")
     rgb = np.zeros((100, 200, 3), dtype=np.uint8)

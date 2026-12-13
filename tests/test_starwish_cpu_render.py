@@ -49,6 +49,15 @@ def test_invalid_dynamic_split_is_rejected_before_workspace(harness, params):
         harness.requested_video(params)
 
 
+@pytest.mark.parametrize("focus", [None, True, {}, {"mode": "off", "turns": []},
+                                   {"mode": "switch", "auto": 1}, {"mode": "off", "auto": True},
+                                   {"mode": "dim", "auto": True, "turns": []},
+                                   {"mode": "switch"}, {"mode": "dim", "turns": []}])
+def test_invalid_speaker_focus_is_rejected_before_workspace(harness, focus):
+    with pytest.raises(ValueError, match="speaker_focus"):
+        harness.requested_video({"speaker_focus": focus})
+
+
 @pytest.mark.parametrize("hook", [None, {}, {"start": True, "end": 2}, {"start": 2, "end": 2},
                                   {"start": 2, "end": 1}, {"start": 2, "end": 2.001},
                                   {"start": 0, "end": float("inf")}, {"start": 0, "end": 1, "extra": 3}])
@@ -265,14 +274,37 @@ def test_broll_covers_exact_frames_after_trim_without_importing_audio(tmp_path, 
 
 @pytest.mark.parametrize("quality", [{}, {"watermark": {"text": "OpenSource Clipping", "position": "top-right"}},
                                      {"watermark": {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}},
+                                     {"watermark": {"image": "Logo.png", "position": "top-right", "scale": 3}},
+                                     {"watermark": {"text": "OSC", "position": "bottom-left", "padding": 0, "font_size": 32}},
+                                     {"watermark": {"image": "Logo.png", "position": "top-right", "scale": 3, "padding": 48}},
                                      {"bgm_mode": "background"}, {"bgm_mode": "ducking"},
+                                     {"bgm_mode": "ducking", "bgm_normalize": False},
+                                     {"bgm_mode": "background", "bgm_normalize": True, "clips": 2},
+                                     {"bgm_mode": "ducking", "bgm_mood": "auto", "clips": 3},
+                                     {"bgm_mode": "background", "bgm_mood": "upbeat"},
+                                     {"bgm_mode": "ducking", "bgm_track": "the_mountain-epic-mood-129192.mp3",
+                                      "bgm_volume_percent": 20, "clips": 3},
+                                     {"bgm_volume_percent": 0},
                                      {"broll": {"file": "detail.mp4"}},
                                      {"subtitle_mode": "karaoke"}, {"subtitle_mode": "plain"}, {"subtitle_mode": "off"},
+                                     {"advanced_text": True, "advanced_text_hook": False, "typography_plan": []},
+                                     {"video_sharpen": True, "edge_glow": True, "edge_glow_mode": "full"},
+                                     {"edge_glow": False, "video_sharpen": False},
+                                     {"video_crf": 18, "video_preset": "fast", "video_bitrate": "auto",
+                                      "video_scale_algo": "lanczos"},
+                                     {"video_crf": 0},
+                                     {"video_encoder": "nvenc"},
                                      {"silence_trim": True}, {"silence_trim": False}, {"hook_v2": True}, {"hook_v2": False},
                                      {"hook": {"start": "00:01.5", "end": 3}},
                                      {"face_tracking": True}, {"face_tracking": False},
                                      {"dynamic_split": True, "track_deadzone": 0.12}, {"dynamic_split": False},
+                                     {"speaker_focus": {"mode": "switch", "auto": True}},
+                                     {"voiceover": {"mode": "auto", "style": "reaction"}},
+                                     {"voiceover": {"mode": "manual", "script": "Halo teman!"}},
+                                     {"speaker_focus": {"mode": "switch", "turns": [
+                                         {"speaker": "A", "start": 360, "end": 364, "side": "left"}]}},
                                      {"ratio": "16:9", "render_height": 480}, {"source_height": 2160}, {"exact_source_height": True}, {"font_style": "HORMOZI"},
+                                     {"render_height": 1440}, {"render_height": 2160}, {"render_height": "source"},
                                      {"clips": 3, "source_height": 1080, "exact_source_height": True}])
 def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypatch, harness, quality):
     monkeypatch.setenv("STARWISH_MCP_URL", "https://example.invalid")
@@ -308,13 +340,17 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     call = calls[-1][1]
     assert call["name"] == "run_command"
     assert harness.WORKSPACE_COMMAND in call["arguments"]["command"]
-    selection = {"clips": 3} if "clips" in quality else {"ranges": [{"start": 360, "end": 405}]}
-    if "bgm_mode" in quality:
-        selection["bgm_mode"] = quality["bgm_mode"]
+    selection = {"clips": quality["clips"]} if "clips" in quality else {"ranges": [{"start": 360, "end": 405}]}
     if "broll" in quality:
         selection["broll"] = {"file": "detail.mp4", "duration": 4}
     if "subtitle_mode" in quality:
         selection["subtitle_mode"] = quality["subtitle_mode"]
+    for key in ("voiceover", "speaker_focus", "bgm_mode", "bgm_track", "bgm_mood", "bgm_volume_percent", "bgm_normalize",
+                "advanced_text", "advanced_text_hook", "typography_plan",
+                "video_sharpen", "edge_glow", "edge_glow_mode",
+                "video_encoder", "video_crf", "video_preset", "video_bitrate", "video_scale_algo"):
+        if key in quality:
+            selection[key] = quality[key]
     if "silence_trim" in quality:
         selection["silence_trim"] = quality["silence_trim"]
     if "hook_v2" in quality:
@@ -345,6 +381,7 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
 @pytest.mark.parametrize(("states", "success"), [
     (["running", "exit=0"], True), (["exit=1"], False), ([""], False),
     (["unrecognized"], False), (["running selecting"] * 10 + ["running render-3", "exit=0"], True),
+    (["running render-1", "running social-metadata", "exit=0"], True),
     (["running"] * 12, False),
 ])
 def test_workspace_checks_same_render_after_malformed_relay(monkeypatch, harness, states, success):
@@ -394,7 +431,7 @@ def test_invalid_ratio_rejected_before_downloading(harness, ratio):
         harness.requested_video({"youtube_url": "https://youtu.be/mewsIHj4xmw", "ratio": ratio})
 
 
-@pytest.mark.parametrize("height", [None, True, 1080.0, "720", 1440, 0])
+@pytest.mark.parametrize("height", [None, True, 1080.0, "720", "max", 1441, 0])
 def test_invalid_render_height_rejected_before_downloading(harness, height):
     with pytest.raises(ValueError, match="render_height"):
         harness.requested_video({"youtube_url": "https://youtu.be/mewsIHj4xmw", "render_height": height})
@@ -404,6 +441,44 @@ def test_invalid_render_height_rejected_before_downloading(harness, height):
 def test_rejects_invalid_bgm_before_download(harness, mode):
     with pytest.raises(ValueError, match="bgm_mode"):
         harness.requested_video({"bgm_mode": mode})
+
+
+@pytest.mark.parametrize("key,value", [
+    ("bgm_track", "../demo.mp3"), ("bgm_track", "https://example.org/song.mp3"),
+    ("bgm_track", "chill/alex-morgan-background-music-545525.mp3"), ("bgm_track", None),
+    ("bgm_track", []), ("bgm_volume_percent", True), ("bgm_volume_percent", "20"),
+    ("bgm_volume_percent", 0.2), ("bgm_volume_percent", None),
+    ("bgm_volume_percent", -1), ("bgm_volume_percent", 101),
+    ("bgm_normalize", 1), ("bgm_normalize", "false"), ("bgm_normalize", None),
+])
+def test_invalid_music_settings_fail_before_download(harness, key, value):
+    with pytest.raises(ValueError, match=key):
+        harness.requested_video({"youtube_url": "https://youtu.be/D5MnF6tq8ao", key: value})
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+def test_studio_track_and_volume_affect_mix(monkeypatch):
+    from array import array
+
+    monkeypatch.syspath_prepend(str(AGENT))
+    from bgm import BGM_TRACK, music_input_and_filter
+
+    jazz = "alex-morgan-peaceful-cafe-jazz-relaxing-coffee-shop-541031.mp3"
+
+    def music(track, percent):
+        options = music_input_and_filter("background", False, 2, track, percent)
+        return array("f", subprocess.check_output([
+            "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "anullsrc=d=2",
+            *options, "-t", "2", "-map", "[a_out]", "-ac", "1", "-ar", "8000", "-f", "f32le", "-",
+        ]))
+
+    quiet, loud = music(jazz, 20), music(jazz, 100)
+    assert len(quiet) == len(loud) == 16000
+    assert max(quiet) > 0 and max(loud) == pytest.approx(5 * max(quiet), rel=0.001)
+    assert quiet != music(BGM_TRACK, 20)
+    defaults = music_input_and_filter("ducking", True, 2)
+    assert Path(defaults[defaults.index("-i") + 1]).name == BGM_TRACK
+    assert "volume=0.25[bgm]" in defaults[-1] and "sidechaincompress" in defaults[-1]
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
@@ -435,6 +510,33 @@ def test_invalid_watermark_rejected_before_download(harness, value):
 def test_invalid_watermark_opacity_rejected(harness, opacity):
     with pytest.raises(ValueError, match=r"watermark\.opacity"):
         harness.requested_video({"watermark": {"text": "example", "opacity": opacity}})
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("padding", -1), ("padding", True), ("padding", 1.5), ("padding", 180),
+    ("font_size", -1), ("font_size", False), ("font_size", "24"), ("font_size", None),
+])
+def test_watermark_sizes_rejected_before_download(harness, field, bad):
+    with pytest.raises(ValueError, match="watermark." + field):
+        harness.requested_video({"youtube_url": "https://youtu.be/mewsIHj4xmw", "render_height": 360,
+                                 "watermark": {"text": "OSC", field: bad}})
+
+
+def test_watermark_auto_size_and_explicit_pixels(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(AGENT))
+    from watermark import drawtext_filter, normalize_watermark
+
+    def make_filter(**options):
+        mark = normalize_watermark({"text": "OSC", **options}, short_edge=360)
+        return drawtext_filter(mark, tmp_path, 360, 640)
+
+    assert make_filter() == make_filter(font_size=0)
+    assert "fontsize=19:" in make_filter() and "x=w-tw-7:y=7" in make_filter()
+    flush = make_filter(padding=0, font_size=32, position="bottom-left")
+    assert "fontsize=32:" in flush and "x=0:y=h-th-0" in flush
+    centered = make_filter(padding=20, position="center")
+    assert "x=(w-tw)/2:y=(h-th)/2" in centered
+    assert "fontsize=80:" in make_filter(padding=30, font_size=1000)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
@@ -555,6 +657,7 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
                     face_tracking, dynamic_split, track_deadzone, subtitle_mode, **settings):
         assert subtitle_mode == "off"
         assert dynamic_split is True and face_tracking is False and track_deadzone == 0.12
+        assert settings["speaker_focus"] == focus
         assert font_style == ("CINEMATIC" if index == 2 else "HORMOZI")
         assert thumbnail_title == f"Saved title {index}"
         assert source.is_file()
@@ -573,9 +676,10 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
     ranges = [{"start": s, "end": s + 45, "title": f"Saved title {i}"} for i, s in enumerate(starts, 1)]
     ranges[1]["font_style"] = "CINEMATIC"
+    focus = {"mode": "dim", "turns": [{"speaker": "A", "start": starts[0], "end": starts[0]+4, "side": "left"}]}
     workspace_job.process(tmp_path / "input", output, "kR8bhkVAgBY", ranges,
                           subtitle_language="en", font_style="HORMOZI", dynamic_split=True, track_deadzone=0.12,
-                          subtitle_mode="off")
+                          subtitle_mode="off", speaker_focus=focus)
     assert transcribed == ([] if caption_source == "youtube_manual" else [(media.name, "en")])
     assert rendered == [(s, s + 45, 0, i) for i, s in enumerate(starts, 1)]
     metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
@@ -673,6 +777,53 @@ def test_error_in_later_range_cannot_deliver_partial_results(tmp_path, monkeypat
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg is required")
+@pytest.mark.parametrize("normalize", [True, False])
+def test_bgm_cli_requires_normalization_unless_disabled(tmp_path, normalize):
+    source = tmp_path / "voice.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(FIXTURE), "-f", "lavfi",
+                    "-i", "sine=frequency=550:duration=2", "-t", "2", "-c:v", "copy",
+                    "-c:a", "aac", str(source)], check=True)
+    output = tmp_path / "out"
+    cmd = [sys.executable, str(AGENT / "render.py"), "--input", str(source), "--output-dir", str(output),
+           "--start", "0", "--end", "1.8", "--render-height", "360", "--bgm-mode", "ducking",
+           "--bgm-volume-percent", "20"]
+    if not normalize:
+        cmd.append("--no-bgm-normalize")
+    subprocess.run(cmd, check=True)
+    record = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
+    assert record["bgm_normalize"] is normalize
+    if normalize:
+        assert record["bgm_loudness"]["gain_db"] == pytest.approx(4.44, abs=0.1)
+        assert record["bgm_loudness"]["output_lufs"] > -70
+    else:
+        assert "bgm_loudness" not in record
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg is required")
+@pytest.mark.parametrize("mode,percent,has_audio", [(None, 20, False), ("ducking", 0, False),
+                                                     ("background", 20, True)])
+def test_bgm_cli_requires_enabled_mode_and_positive_volume(tmp_path, mode, percent, has_audio):
+    track = "the_mountain-epic-mood-129192.mp3"
+    output = tmp_path / "out"
+    cmd = [sys.executable, str(AGENT / "render.py"), "--input", str(FIXTURE), "--output-dir", str(output),
+           "--render-height", "360", "--start", "0", "--end", "1", "--bgm-track", track,
+           "--bgm-volume-percent", str(percent)]
+    if mode:
+        cmd.extend(["--bgm-mode", mode])
+    subprocess.run(cmd, check=True)
+    record = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
+    assert record["has_audio"] is has_audio and record["bgm_mode"] == (mode or "off")
+    assert record["bgm_normalize"] is True
+    if has_audio:
+        assert record["bgm_loudness"] == {"skipped": "no_source_audio"}
+    else:
+        assert "bgm_loudness" not in record
+    if mode:
+        assert record["bgm_track"] == track and record["bgm_volume_percent"] == percent
+        assert record["bgm_volume"] == percent / 100
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg is required")
 @pytest.mark.parametrize("with_audio,ratio,render_height,size", [
     (False, None, None, (1080, 1920)), (True, "16:9", 480, (854, 480)),
 ])
@@ -691,12 +842,21 @@ def test_render_outputs_and_preserves_audio(tmp_path, with_audio, ratio, render_
     if ratio:
         cmd.extend(["--ratio", ratio])
     if with_audio:
-        cmd.extend(["--watermark-text", "OpenSource Clipping", "--watermark-opacity", "40"])
+        cmd.extend(["--watermark-text", "OpenSource Clipping", "--watermark-opacity", "40",
+                    "--watermark-padding", "24", "--watermark-font-size", "22",
+                    "--video-crf", "24", "--video-preset", "fast", "--video-scale-algo", "area",
+                    "--video-bitrate", "1500k"])
     subprocess.run(cmd, check=True)
     assert {p.name for p in output.iterdir()} == {"clip.mp4", "metadata.json", "thumbnail.jpg"}
     record = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
     if with_audio:
-        assert record["watermark"] == {"text": "OpenSource Clipping", "position": "top-right", "opacity": 40}
+        assert record["watermark"] == {"text": "OpenSource Clipping", "position": "top-right",
+                                        "opacity": 40, "padding": 24, "font_size": 22}
+        assert record["video_crf"] == 24 and record["video_preset"] == "fast"
+        assert record["video_scale_algo"] == "area" and record["video_maxrate"] == "1500k"
+    else:
+        assert record["video_crf"] == 20 and record["video_preset"] == "veryfast"
+        assert record["video_scale_algo"] == "auto" and record["video_maxrate"] is None
     assert record["render_height"] == (render_height or 1080)
     assert (record["width"], record["height"]) == size
     assert record["ratio"] == (ratio or "9:16") and record["has_audio"] == with_audio

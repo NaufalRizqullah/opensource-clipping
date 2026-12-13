@@ -5,6 +5,9 @@ import re
 from typing import NamedTuple
 
 from caption_timing import validate_font_style
+from kinetic import TEXT_SETTINGS
+from video_effects import EFFECT_SETTINGS
+from video_quality import QUALITY_SETTINGS
 
 
 _CLOCK = re.compile(r"(?:(?P<hours>[0-9]+):)?(?P<minutes>[0-9]+):(?P<seconds>[0-5][0-9](?:\.[0-9]+)?)")
@@ -35,6 +38,22 @@ def validate_clip_count(value):
     if type(value) is not int or not 1 <= value <= 3:
         raise ValueError("clips must be an integer from 1 to 3.")
     return value
+
+
+# These settings can change without changing the saved dialogue timeline.
+REUSE_SETTINGS = {"font_style", "subtitle_mode", "ratio", "render_height", "watermark",
+                  "bgm_mode", "bgm_track", "bgm_volume_percent", "bgm_normalize",
+                  "dynamic_split", "face_tracking", "track_deadzone", "speaker_focus", "voiceover",
+                  *TEXT_SETTINGS, *EFFECT_SETTINGS, *QUALITY_SETTINGS}
+
+
+def validate_reuse(params):
+    if type(params.get("reuse", False)) is not bool:
+        raise ValueError("reuse must be a boolean.")
+    if params.get("reuse") and "bgm_mood" in params:
+        raise ValueError("Reuse keeps the saved music. Omit bgm_mood or choose a replacement bgm_track.")
+    if params.get("reuse") and params.keys() - REUSE_SETTINGS - {"reuse"}:
+        raise ValueError("Reuse takes the original MP4, saved edits and transcript. Only override render settings.")
 
 
 def normalize_hook(value):

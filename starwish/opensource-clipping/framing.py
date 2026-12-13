@@ -26,6 +26,38 @@ def validate_face_tracking(enabled, ratio, option="face_tracking"):
     return enabled
 
 
+def validate_speaker_focus(value, ratio):
+    """Speaker turns use the original source clock, before hooks or cuts."""
+    if not isinstance(value, dict) or value.keys() - {"mode", "turns", "auto"}:
+        raise ValueError("speaker_focus requires a mode and optional turns.")
+    if value == {"mode": "off"}:
+        return value
+    if value.get("mode") not in ("switch", "dim"):
+        raise ValueError("Use speaker_focus mode switch or dim, or off alone.")
+    if ratio != "9:16":
+        raise ValueError("speaker_focus requires 9:16 output.")
+    if "auto" in value:
+        if value["auto"] is not True or "turns" in value:
+            raise ValueError("Choose speaker_focus auto=true or explicit turns, never both.")
+        return value
+    turns = value.get("turns")
+    if not isinstance(turns, list) or not 1 <= len(turns) <= 256:
+        raise ValueError("speaker_focus requires 1 to 256 turns.")
+    for turn in turns:
+        if not isinstance(turn, dict) or turn.keys() != {"speaker", "start", "end", "side"}:
+            raise ValueError("Each speaker_focus turn requires speaker, start, end and side.")
+        label = turn["speaker"]
+        if not isinstance(label, str) or not 1 <= len(label) <= 64 or not label.strip():
+            raise ValueError("Use a short nonempty speaker label in speaker_focus.")
+        if turn["side"] not in ("left", "right", "unknown"):
+            raise ValueError("Use left, right or unknown for speaker_focus side.")
+        start, end = turn["start"], turn["end"]
+        if (any(type(t) not in (int, float) or not 0 <= t < math.inf for t in (start, end))
+                or end <= start):
+            raise ValueError("speaker_focus requires finite source seconds with 0 <= start < end.")
+    return value
+
+
 class _Face(NamedTuple):
     center: float
     y: float
@@ -92,29 +124,37 @@ def detector_frames(source, seek, length, video_index, ffmpeg, input_options, mo
     # Import only when requested. The harness and ordinary gameplay renders both
     # use the standard-library portion of this module.
     import mediapipe as mp
-    import numpy as np
-
     options = mp.tasks.vision.FaceDetectorOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path)), min_detection_confidence=0.5)
-    scale = "scale=w='max(1,round(min(320,320*dar)))':h='max(1,round(min(320,320/dar)))',setsar=1"
-    cmd = [*ffmpeg, "-ss", f"{seek:.6f}", "-t", f"{length:.6f}", *input_options, "-i", str(source),
-           "-map", f"0:{video_index}", "-vf", f"setpts=PTS-STARTPTS,fps={fps}:start_time=0,{scale}",
-           "-c:v", "ppm", "-pix_fmt", "rgb24", "-f", "image2pipe", "pipe:1"]
-    with mp.tasks.vision.FaceDetector.create_from_options(options) as detector, tempfile.TemporaryFile() as err:
+    with mp.tasks.vision.FaceDetector.create_from_options(options) as detector:
         def detect(rgb):
             image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             return detector.detect(image).detections
 
+        for rgb in rgb_frames(source, seek, length, video_index, ffmpeg, input_options, fps):
+            yield rgb, detect
+
+
+def rgb_frames(source, seek, length, video_index, ffmpeg, input_options, fps, *, size=320, stride=1):
+    """Stream square-pixel frames on the same clock for face and lip measurements."""
+    import numpy as np
+
+    scale = f"scale=w='max(1,round(min({size},{size}*dar)))':h='max(1,round(min({size},{size}/dar)))',setsar=1"
+    select = f"select='not(mod(n,{stride}))'," if stride > 1 else ""
+    cmd = [*ffmpeg, "-ss", f"{seek:.6f}", "-t", f"{length:.6f}", *input_options, "-i", str(source),
+           "-map", f"0:{video_index}", "-vf", f"setpts=PTS-STARTPTS,fps={fps}:start_time=0,{select}{scale}",
+           "-fps_mode", "passthrough", "-c:v", "ppm", "-pix_fmt", "rgb24", "-f", "image2pipe", "pipe:1"]
+    with tempfile.TemporaryFile() as err:
         with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err) as proc:
             try:
                 while magic := proc.stdout.readline():
                     if magic.strip() != b"P6":
                         raise ValueError("Invalid face sampling frame.")
                     w, h = map(int, proc.stdout.readline().split())
-                    if not (0 < w <= 320 and 0 < h <= 320 and proc.stdout.readline().strip() == b"255"):
+                    if not (0 < w <= size and 0 < h <= size and proc.stdout.readline().strip() == b"255"):
                         raise ValueError("Invalid face sampling dimensions.")
                     rgb = np.frombuffer(proc.stdout.read(w * h * 3), dtype=np.uint8).reshape(h, w, 3)
-                    yield rgb, detect
+                    yield rgb
                 if proc.wait():
                     err.seek(max(0, err.tell() - 1024))
                     raise ValueError("Face sampling failed: " + err.read().decode("utf-8", errors="replace"))
