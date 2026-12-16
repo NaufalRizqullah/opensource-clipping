@@ -10,15 +10,22 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from bgm import (BGM_MODES, BGM_MOODS, BGM_TRACK, BGM_TRACKS, BGM_VOLUME_PERCENT,
                  music_input_and_filter, pick_track, studio_mix, validate_bgm)
-from caption_timing import ASPECT_RATIOS, DEFAULT_RENDER_HEIGHT, RENDER_HEIGHTS, prepend_hook_cues, render_dimensions, validate_subtitle_mode, write_captions, write_thumbnail_title
+from caption_timing import (ASPECT_RATIOS, DEFAULT_RENDER_HEIGHT, DEFAULT_WORDS_PER_SUB, RENDER_HEIGHTS,
+                            prepend_hook_cues, render_dimensions, validate_subtitle_mode, validate_words_per_sub,
+                            thumbnail_font, write_captions, write_thumbnail_title)
+from ai_settings import provider_name
+from clip_batch import (ARCHIVE_NAME, BatchLimit, DIRECT_CLIPS, DISK_LIMIT, MAX_FILE_BYTES, TIME_LIMIT,
+                        media_names, media_timeout)
 from kinetic import candidates as typography_candidates, local_plan, render_settings
-from video_effects import GLOW_MODES, SHARPEN, effect_settings, glow_filter, glow_overlay
+from video_effects import GLOW_MODES, SHARPEN, effect_settings, glow_filter, glow_overlay, hook_cut_filter
 from video_quality import ENCODERS, PRESETS, SCALE_ALGOS, VideoQuality
 from voiceover import audio_intro, insert_cues, prepare_intro, validate_voiceover, video_intro
 from clip_ranges import WHITE_FLASH_FRAMES, hook_timeline, normalize_hook
+from studio_core import broll_module, hook_module, thumbnail_module, trim_module
 from social_metadata import preview_records
 from silence_trim import retime_cues, trim_filters
 from dynamic_split import focus_layout, layout_at, layout_filter, sample_layout, write_layout_commands
@@ -40,17 +47,24 @@ class RenderError(Exception):
 
 def run_media(command, stage, *, cwd=None):
     with tempfile.TemporaryFile() as errors:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors, cwd=cwd)
+        timeout = media_timeout()
+        try:
+            completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
+                                       cwd=cwd, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise BatchLimit(TIME_LIMIT) from None
         if completed.returncode:
             errors.seek(max(0, errors.tell() - 2048))
             detail = errors.read().decode("utf-8", errors="replace").strip()
+            if timeout is not None and "No space left on device" in detail:
+                raise BatchLimit(DISK_LIMIT)
             message = f"{stage} failed (exit {completed.returncode})."
             raise RenderError(f"{message}\n{detail}" if detail else message)
     return completed.stdout
 
 
 def probe(path):
-    entries = "format=duration:stream=index,codec_type,codec_name,width,height,duration:stream_disposition=attached_pic"
+    entries = "format=duration:stream=index,codec_type,codec_name,width,height,duration,avg_frame_rate:stream_disposition=attached_pic"
     options = MP4_INPUT if path.suffix.lower() == ".mp4" else []
     return json.loads(run_media([
         "ffprobe", "-v", "error", *options, "-show_entries", entries, "-of", "json", str(path)
@@ -118,14 +132,21 @@ def mix_background_music(clip, length, mode, track, percent, *, has_audio, micro
     return report
 
 
-def finish_render(stage, output_dir, records, transcript=None, requested_clips=None):
+def finish_render(stage, output_dir, records, transcript=None, requested_clips=None, *, shortfall=None):
+    if not records:
+        raise RenderError(shortfall or "No complete clip to deliver.")
     metadata = stage / "metadata.json"
     manifest = {**records[0], "clips": records}
     if requested_clips is not None:
         manifest.update(requested_clips=requested_clips, returned_clips=len(records))
         if len(records) < requested_clips:
-            manifest["shortfall_reason"] = "Fewer non-overlapping 20-60 second candidates were available in the shortlist."
-    names = [record[field] for record in records for field in ("video", "thumbnail", "subtitle") if record.get(field)]
+            manifest["shortfall_reason"] = shortfall or "Fewer non-overlapping 20-60 second candidates were available in the shortlist."
+    names = [name for record in records[:DIRECT_CLIPS] for name in media_names(record)]
+    extra = records[DIRECT_CLIPS:]
+    if extra:
+        manifest["clips_archive"] = ARCHIVE_NAME
+        for record in extra:
+            record["archive"] = ARCHIVE_NAME
     preview = preview_records(records)
     if preview:
         manifest["metadata_preview"] = "metadata_preview.json"
@@ -141,6 +162,17 @@ def finish_render(stage, output_dir, records, transcript=None, requested_clips=N
     # Jobs may mount /tmp and /job/output on different filesystems. Deliver metadata last.
     created = []
     try:
+        if extra:
+            # Stream once directly into the delivery filesystem. MP4 and JPEG
+            # are already compressed. Do not spend CPU deflating them again.
+            archive = output_dir / ARCHIVE_NAME
+            with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as bundle:
+                created.append(archive)
+                for record in extra:
+                    for name in media_names(record):
+                        bundle.write(stage / name, arcname=name)
+            if archive.stat().st_size > MAX_FILE_BYTES:
+                raise RenderError("The clip archive exceeds the Starwish file size limit.")
         for name in [*names, metadata.name]:
             dest = output_dir / name
             try:
@@ -153,14 +185,14 @@ def finish_render(stage, output_dir, records, transcript=None, requested_clips=N
                     shutil.copyfileobj(src, target)
             else:
                 created.append(dest)
-    except OSError:
+    except (OSError, RenderError, zipfile.LargeZipFile):
         for dest in created:
             dest.unlink()
         raise
 
 
 def hook_media_args(source, seek, video_index, has_audio, timeline, vf, audio_filter="", extra_inputs=(),
-                    voice_index=None):
+                    voice_index=None, voice_frames=None):
     """Join selected source spans before framing, burning captions or mixing music."""
     inputs, graph = [], []
     audio_labels = []
@@ -170,27 +202,25 @@ def hook_media_args(source, seek, video_index, has_audio, timeline, vf, audio_fi
         if i < len(timeline) - 1:
             # Retain the frame on screen at the seek point on low-fps sources.
             inputs.append("-noaccurate_seek")
-            frames = round(span.duration * 30)
+            frames = span.frames
             video = f"tpad=stop_mode=clone:stop=1,fps=30:start_time=0,trim=end_frame={frames}"
             if span.flash_frames:
                 # Reserve the transition frames. Paint them after captions and layout below.
                 video += f",tpad=stop_mode=clone:stop={span.flash_frames}"
             else:
-                video += f",chromashift=cbh=4:crh=-4:enable='gte(n,{max(0, frames - 4)})'"
+                video += "," + hook_cut_filter(frames)
         else:
             inputs.extend(["-t", f"{span.duration:.6f}"])
             video = "setpts=PTS-STARTPTS,fps=30"
         inputs.extend([*MP4_INPUT, "-i", str(source)])
         graph.append(f"[{i}:{video_index}]{video}[v{i}]")
         if add_audio:
-            dialogue = (f"[{i}:a:0]atrim=start=0:end={span.end-span.start:.6f},aresample=async=1:first_pts=0,apad"
+            dialogue = (f"[{i}:a:0]atrim=start=0:end={span.content_end-span.start:.6f},aresample=async=1:first_pts=0,apad"
                         if has_audio else "anullsrc=r=48000:cl=stereo")
             graph.append(f"{dialogue},atrim=duration={span.duration:.6f},asetpts=PTS-STARTPTS[a{i}]")
             audio_labels.append(f"[a{i}]")
             if span.flash_frames:
-                # A quiet, rising sweep with a soft attack and decay inside the white frames.
-                graph.append(f"aevalsrc=0.14*sin(2*PI*(520*t+3400*t*t))*exp(-22*t):s=48000:"
-                             f"d={span.flash_frames/30:.6f},afade=t=in:d=0.008,afade=t=out:st=0.09:d=0.04[fx{i}]")
+                graph.append(hook_module().transition_audio(span.flash_frames, sweep=True) + f"[fx{i}]")
                 audio_labels.append(f"[fx{i}]")
     count = len(timeline)
     video_labels = "".join(f"[v{i}]" for i in range(count))
@@ -204,9 +234,11 @@ def hook_media_args(source, seek, video_index, has_audio, timeline, vf, audio_fi
             graph.append(sound + "[outa]")
         else:
             graph.append(sound + ",aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB[edited]")
-            graph.append(audio_intro(voice_index, round(timeline[-1].offset * 30)))
+            graph.append(audio_intro(voice_index, timeline[-1].offset_frames, voice_frames))
         mapping += ["-map", "[outa]"]
-    return [*inputs, *extra_inputs, "-filter_complex_threads", "2", "-filter_complex", ";".join(graph), *mapping]
+    # Concat can leave the output rate unspecified even when every span is 30 fps.
+    return [*inputs, *extra_inputs, "-filter_complex_threads", "2", "-filter_complex", ";".join(graph),
+            *mapping, "-r", "30", "-fps_mode", "cfr"]
 
 
 def encode_clip(clip, media_args, length, quality, maxrate, **options):
@@ -247,12 +279,13 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
                     font_style="CLASSIC", thumbnail_title=None, ratio="9:16", watermark=None, watermark_image=None,
                     render_height=DEFAULT_RENDER_HEIGHT, bgm_mode="off", hook=None, face_tracking=False, dynamic_split=False,
                     track_deadzone=DEFAULT_TRACK_DEADZONE, subtitle_mode="karaoke", cuts=(), micro_hooks=(),
-                    broll_file=None, broll_duration=4, broll_start_frame=None, advanced_text=False,
+                    broll_file=None, broll_duration=broll_module().DEFAULT_DURATION, broll_start_frame=None, advanced_text=False,
                     advanced_text_hook=False, typography_plan=None, plan_selector=None,
                     video_sharpen=False, edge_glow=False, edge_glow_mode="smooth",
                     bgm_track=BGM_TRACK, bgm_volume_percent=BGM_VOLUME_PERCENT, bgm_normalize=True,
-                    speaker_focus=None, voiceover=None, **quality_options):
+                    speaker_focus=None, voiceover=None, words_per_sub=DEFAULT_WORDS_PER_SUB, **quality_options):
     validate_subtitle_mode(subtitle_mode)
+    validate_words_per_sub(words_per_sub)
     narrate = voiceover is not None and validate_voiceover(voiceover)["mode"] != "off"
     quality = VideoQuality(**quality_options)
     effects = effect_settings(video_sharpen, edge_glow, edge_glow_mode)
@@ -292,10 +325,10 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
     timeline = hook_timeline([hook] if hook else micro_hooks, main_length,
                              flash_frames=WHITE_FLASH_FRAMES if micro_hooks else 0)
     hook_duration = timeline[-1].offset
-    hook_frames = round(hook_duration * 30)
+    hook_frames = timeline[-1].offset_frames
     length = main_length + hook_duration
     if hook_frames:
-        captions = prepend_hook_cues(captions, timeline)
+        captions = prepend_hook_cues(captions, timeline, words_per_sub)
 
     suffix = "" if index == 1 else f"_{index}"
     clip = stage / f"clip{suffix}.mp4"
@@ -353,53 +386,67 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
             vf = (f"setpts=PTS-STARTPTS,sendcmd=f={commands.name},crop@follow={crop}:"
                   f"x='iw*{tracking_path[0]:.9f}-ow/2',{scale}")
             encode_options["cwd"] = stage
+    if micro_hooks or broll_file is not None:
+        # After concat the last frame may have no duration. Keep the full
+        # 30 fps timeline through the last frame before trimming or overlay.
+        vf += f",tpad=stop_mode=clone:stop=-1,trim=end_frame={round(length * 30)},settb=1/30,setpts=N"
+    elif not hook_frames and not narrate:
+        # At EOF fps may drop one *source* frame, which spans six output
+        # frames for a 5 fps video. The output -t still caps the hold.
+        rate = original.get("avg_frame_rate", "0/0").split("/")
+        hold = 1
+        if len(rate) == 2 and all(s.isdigit() for s in rate) and int(rate[0]):
+            hold = max(1, min(30, math.ceil(30 * int(rate[1]) / int(rate[0]))))
+            if main_length * int(rate[0]) <= int(rate[1]) + 1e-6:
+                # With a single source frame, fps can discard it before the final hold.
+                vf = "tpad=stop_mode=clone:stop=1," + vf
+        vf += f",tpad=stop_mode=clone:stop={hold}"
     video_trim = audio_filter = ""
     burn_cues = None
-    removed = sum(b - a for a, b in cuts) / 30
+    trim = trim_module()
+    removed = trim.removed_seconds(cuts)
     if cuts:
         output_cuts = [(a + hook_frames, b + hook_frames) for a, b in cuts]
         video_trim, audio_filter = trim_filters(output_cuts)
-        burn_cues = tuple(captions)
-        captions = retime_cues(burn_cues, output_cuts)
+        # ASS is burned before the select filter. Exclude deleted speech on
+        # both tracks, but shift timestamps only once on each output frame.
+        original_cues = tuple(captions)
+        burn_cues = retime_cues(original_cues, output_cuts, before_video_trim=True)
+        captions = retime_cues(original_cues, output_cuts)
         length -= removed
     extra_inputs = []
     next_input = len(timeline)  # One input for each hook excerpt and the main interval.
     insert_meta = {}
+    insert = None
     if broll_file is not None:
         asset = probe(broll_file)
         track = video_stream(asset)
-        if min(main_length - removed, duration(asset, track)) + 1e-8 < broll_duration:
-            raise RenderError("The B-roll video and edited main clip must both cover broll.duration.")
-        if not hook_frames:
-            # A low-fps source can end between frame timestamps. Hold its last picture
-            # through the requested cut so overlay and subtitles see the full interval.
-            vf += f",tpad=stop_mode=clone:stop=-1,trim=end_frame={round(main_length * 30)},settb=1/30,setpts=N"
+        core = broll_module()
+        try:
+            body = core.place(main_length - removed, broll_duration, first=broll_start_frame,
+                              footage_seconds=duration(asset, track))
+        except ValueError as exc:
+            raise RenderError(str(exc)) from exc
+        insert = body.shifted(hook_frames)
         if video_trim:
             # Position both the insert and its overlaid captions on the final edited timeline.
             vf += "," + video_trim
             video_trim = ""
             burn_cues = None
-        room = main_length - removed - broll_duration
-        if broll_start_frame is not None and (type(broll_start_frame) is not int or not 0 <= broll_start_frame <= round(room * 30)):
-            raise RenderError("Selected B-roll starts outside the edited main clip.")
-        first = hook_frames + (round(room * 15) if broll_start_frame is None else broll_start_frame)
-        stop = first + broll_duration * 30
         extra_inputs = ["-threads", "2", "-t", str(broll_duration), *MP4_INPUT, "-i", str(broll_file.resolve())]
-        vf += (f"[body];[{next_input}:{track['index']}]setpts=PTS-STARTPTS,crop={crop},{scale},"
-               f"settb=1/30,setpts=N+{first}[insert];[body][insert]"
-               f"overlay=enable='between(round(t*30),{first},{stop-1})'")
+        insert_stream = f"[{next_input}:{track['index']}]"
         next_input += 1
-        insert_meta = {"broll": {"file": broll_file.name, "start_seconds": first / 30, "end_seconds": stop / 30}}
-    if video_sharpen:
-        vf += "," + SHARPEN
+    finishing = "," + SHARPEN if video_sharpen else ""
     if watermark and "image" in watermark:
         logo_args, overlay_filter = image_overlay(watermark, watermark_image, stage, width, height, next_input)
         extra_inputs.extend(logo_args)
-        vf += overlay_filter
+        finishing += overlay_filter
         next_input += 1
     elif watermark:
-        vf += "," + drawtext_filter(watermark, stage, width, height)
+        finishing += "," + drawtext_filter(watermark, stage, width, height)
         encode_options["cwd"] = stage
+    if insert is None:
+        vf += finishing
     voice_index = None
     if narrate:
         dialogue = [cue for cue in captions if cue.start >= hook_duration]
@@ -423,12 +470,19 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
         # A second fps filter after concat may discard the last body frame
         # when its duration is unknown. Hold the last picture until audio ends.
         vf += f",tpad=stop_mode=clone:stop=-1,trim=end_frame={round(length * 30)},settb=1/30,setpts=N"
-        if "broll" in insert_meta:
-            for key in ("start_seconds", "end_seconds"):
-                insert_meta["broll"][key] += intro.duration
+        if insert is not None:
+            insert = insert.shifted(intro.frames)
         insert_meta.update(voiceover=intro.settings, voiceover_intro={
             "script_source": intro.source, "tts": "Supertonic 3", "start_seconds": hook_duration,
             "duration_frames": intro.frames, "duration_seconds": intro.duration, "caption_count": len(intro.cues)})
+    if insert is not None:
+        # Compose on the final clock. An insert at body frame zero must not
+        # become the frozen background of the preceding narration card.
+        vf += (f"[body];{insert_stream}setpts=PTS-STARTPTS,crop={crop},{scale},"
+               f"settb=1/{core.FPS},setpts=N+{insert.first}[insert];[body][insert]"
+               f"overlay=enable='between(round(t*{core.FPS}),{insert.first},{insert.stop-1})'"
+               + finishing)
+        insert_meta["broll"] = {"file": broll_file.name, **insert.timestamps()}
     caption_count = word_timed_cues = 0
     plan_source = "provided" if typography_plan is not None else None
     if captions:
@@ -439,7 +493,7 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
                 # Replays never receive a selector, even in the full workspace.
                 selected = plan_selector(targets, stage) if plan_selector else None
                 text_settings["typography_plan"] = selected or local_plan(typography_candidates(targets))
-                plan_source = "qwen" if selected else "local"
+                plan_source = provider_name() if selected else "local"
         srt, ass = clip.with_suffix(".srt"), clip.with_suffix(".ass")
         caption_count, word_timed_cues = write_captions(
             captions, srt, ass, font_style, ratio, subtitle_mode, burn_cues=burn_cues,
@@ -451,11 +505,7 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
         subtitle = srt.name
     if micro_hooks:
         # Cover even the split-screen divider and watermark for the whole flash.
-        flashes = []
-        for span in timeline[:-1]:
-            first = round((span.offset + span.duration) * 30)
-            flashes.append(f"between(n,{first},{first + span.flash_frames - 1})")
-        vf += f",drawbox=color=white:t=fill:enable='{'+'.join(flashes)}'"
+        vf += "," + hook_module().flash_overlay(timeline)
     if video_trim:
         # Keep each word on exactly the same source frames, including the first frame after a splice.
         vf += "," + video_trim
@@ -478,11 +528,10 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
             media_args += ["-map", f"0:{original['index']}", "-map", "0:a:0?", "-vf", vf]
         if has_audio and audio_filter:
             media_args += ["-af", audio_filter]
+        media_args += ["-r", "30", "-fps_mode", "cfr"]
     else:
         media_args = hook_media_args(source, seek, original["index"], has_audio, timeline, vf, audio_filter, extra_inputs,
-                                     voice_index)
-    if cuts or narrate:
-        media_args += ["-r", "30", "-fps_mode", "cfr"]
+                                     voice_index, intro.frames if narrate else None)
     encoder, fallback = encode_clip(clip, media_args, length, quality, maxrate, **encode_options)
     loudness = {}
     if mix_music:
@@ -503,23 +552,40 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
     if thumbnail_title or watermark:
         # Generate the cover from the source to keep the video watermark off the JPEG.
         seek = start - source_offset
-        cover_time = min(5, (main_length - removed) / 2) if thumbnail_title else 0
-        for left, right in cuts:
-            if cover_time >= left / 30:
-                cover_time += (right - left) / 30
+        covers = thumbnail_module()
+        _, frame = covers.pick_frame([trim.frame_count(main_length - removed)], titled=bool(thumbnail_title))
+        cover_time = trim.source_time(frame / covers.FPS, cuts)
+        seek += cover_time
         vf = frame_filter
         if layouts:
             vf = layout_filter(width, height, SAR, layout_at(layouts, cover_time), quality=quality)
         elif tracking_path:
             x = position_at(tracking_path, cover_time)
             vf = f"crop={crop}:x='iw*{x:.9f}-ow/2',{scale}"
-        if thumbnail_title:
+        face = thumbnail_font(font_style)[2] if thumbnail_title else None
+        if thumbnail_title and face is None:
+            # Local FFmpeg-only installations can still use system fonts.
             title_track = thumb.with_suffix(".ass")
             write_thumbnail_title(title_track, thumbnail_title, font_style, ratio)
-            seek += cover_time
-            vf += f",setpts=PTS-STARTPTS,drawbox=color=black@0.5:t=fill,ass=filename={title_track.name}"
-        run_media([*FFMPEG, "-ss", f"{seek:.6f}", *MP4_INPUT, "-i", str(source), "-map", f"0:{original['index']}",
-                   "-vf", vf, "-frames:v", "1", "-q:v", "2", str(thumb)], "Thumbnail encoding", cwd=stage)
+            vf += f",setpts=PTS-STARTPTS,format=yuv444p,drawbox=color=black@0.5:t=fill,ass=filename={title_track.name}"
+        # Keep the frame spanning the seek point even between the last two
+        # timestamps of low-fps media. The first output frame is at the seek.
+        vf = "tpad=stop_mode=clone:stop=1,fps=30:start_time=0," + vf
+        command = [*FFMPEG, "-ss", f"{seek:.6f}", "-noaccurate_seek", *MP4_INPUT, "-i", str(source),
+                   "-map", f"0:{original['index']}", "-vf", vf, "-frames:v", "1"]
+        if face is None:
+            run_media([*command, "-q:v", "2", str(thumb)], "Thumbnail encoding", cwd=stage)
+        else:
+            from PIL import Image
+
+            # Use the exact measured font file. System font lookup can silently
+            # substitute another family even when the requested file is present.
+            pixels = run_media([*command, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                               "Thumbnail extraction", cwd=stage)
+            if len(pixels) != width * height * 3:
+                raise RenderError("No complete frame available for the thumbnail.")
+            frame_image = Image.frombytes("RGB", (width, height), pixels)
+            covers.draw_title(frame_image, thumbnail_title, face).save(thumb, quality=92)
     else:
         run_media([*FFMPEG, "-i", str(clip), "-map", "0:v:0", "-frames:v", "1", "-q:v", "2", str(thumb)],
                   "Thumbnail encoding")
@@ -544,7 +610,8 @@ def render_interval(source, stage, start, end, *, source_offset=0.0, index=1, ca
         **({"hook": {**hook, "duration_seconds": hook_duration}} if hook else {}),
         **({"bgm_track": bgm_track, "bgm_volume_percent": bgm_volume_percent,
             "bgm_volume": bgm_volume_percent / 100} if bgm_mode != "off" else {}),
-        "font_style": font_style, "subtitle_mode": subtitle_mode, "thumbnail_title": thumbnail_title,
+        "font_style": font_style, "subtitle_mode": subtitle_mode, "words_per_sub": words_per_sub,
+        "thumbnail_title": thumbnail_title,
         **effects,
         **text_settings,
         **({"typography_plan_source": plan_source} if plan_source else {}),

@@ -8,12 +8,13 @@ from statistics import median, pstdev
 
 from dynamic_split import layout_at
 from framing import rgb_frames
+from studio_core import speaker_module
 
 
 MODEL_DIR = Path("/opt/osc-framing")
 SAMPLE_RATE = 16000
 STEP = 0.08  # Sortformer subsamples eight 10 ms mel frames.
-FPS = 30
+FPS = speaker_module().FPS
 STRIDE = 2
 
 
@@ -80,29 +81,18 @@ def voice_turns(scores, length):
 
 def solo_windows(layouts, turns, length):
     """Split at edits and voice boundaries, never carry a side across shots."""
-    # Sweep the audio events once. Half-open intervals prevent an overlap
-    # when one person starts on the same frame that another stops.
-    events = {}
-    for turn in turns:
-        for key, add in (("start", True), ("end", False)):
-            frame = math.ceil(turn[key] * FPS - 1e-7)
-            events.setdefault(frame, []).append((add, turn["speaker"]))
-    active = set()
+    core = speaker_module()
+    speech = core.clip_timeline(turns, 0, length)
     layout = iter(layouts)
     current = next(layout)
     following = next(layout, None)
     shot = 0
-    for frame in range(math.ceil(length * FPS - 1e-7)):
+    for frame in range(core.frame_index(length)):
         while following and frame >= round(following.time * FPS):
             if following.cut or following.split != current.split:
                 shot += 1
             current, following = following, next(layout, None)
-        for add, speaker in events.get(frame, ()):
-            if add:
-                active.add(speaker)
-            else:
-                active.discard(speaker)
-        speaker = next(iter(active)) if current.split and len(active) == 1 else None
+        speaker = speech.solo_at(frame / FPS) if current.split else None
         yield shot, speaker
 
 

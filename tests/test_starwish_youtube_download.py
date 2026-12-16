@@ -78,6 +78,9 @@ def test_only_public_media_and_cues_leave_the_tool(downloader, monkeypatch, tmp_
     downloader.fetch(video_id, "en", verification, verify_fit=True)
     assert "VERIFIED_MP4_BYTES 3" in log.getvalue()
     assert not list(verification.iterdir())
+    monkeypatch.setattr(YDL, "urlopen", lambda *args: pytest.fail("Forced Whisper fetched a caption track"))
+    downloader.fetch(video_id, "skip", verification)
+    assert {p.name for p in verification.iterdir()} == {video_id + ".parts.json", video_id + ".0000.part"}
 
 
 @pytest.mark.parametrize(("tracks", "ready"), [

@@ -1,97 +1,95 @@
-"""Read a public YouTube caption track or transcribe local audio in the CPU workspace."""
+"""Read a YouTube caption track or transcribe local audio in the Starwish workspace."""
 
-import html
+from dataclasses import dataclass
+import hashlib
 import json
-import math
-import re
+from pathlib import Path
+import shutil
 import wave
 from urllib.parse import parse_qs, urlsplit
 
-from caption_timing import Cue, Word
+from studio_core import subtitle_module
 
 
-def _number(value):
-    if isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value):
-        return value
-    return None
+# The YouTube tool creates these records without importing the render workspace.
+@dataclass(frozen=True)
+class Word:
+    start: float
+    end: float
+    text: str
 
 
-_YOUTUBE_MARKERS = re.compile(r"\[[\w\s'’.,♪♫♬♩-]*\]|(?:^[ \t]*|>>[ \t]*)-[ \t]+|>>|[♪♫♬♩]", re.MULTILINE)
+@dataclass(frozen=True)
+class Cue:
+    start: float
+    end: float
+    text: str
+    words: tuple[Word, ...] = ()
 
 
-def _clean_youtube_parts(parts):
-    # An annotation can span several JSON3 fragments. Replace it with spaces
-    # of the same length so each fragment keeps its own timing boundary.
-    joined = "".join(text for text, _ in parts)
-    cleaned = _YOUTUBE_MARKERS.sub(lambda m: " " * len(m[0]), joined)
-    offset = 0
-    result = []
-    for text, time_ms in parts:
-        stop = offset + len(text)
-        result.append((re.sub(r"\s+", " ", cleaned[offset:stop]), time_ms))
-        offset = stop
-    return result
+DEFAULT_WHISPER_MODEL = "medium"
+DEFAULT_WHISPER_DEVICE = "auto"
+# Systran/faster-whisper-* revision, snapshot bytes and model.bin SHA-256.
+# Only medium is baked into the workspace. Optional weights live in the job's temp directory.
+_WHISPER_DOWNLOADS = {
+    "base": ("ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66", 147882941,
+             "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"),
+    "small": ("536b0662742c02347bc0e980a01041f333bce120", 486212372,
+              "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
+    "large-v3": ("edaa852ec7e145841d8ffdb056a99866b5f0a478", 3090835702,
+                 "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"),
+}
 
 
-def _timed_words(parts, start, end):
-    # A manual caption often has one JSON3 segment for its whole sentence.
-    # Word highlighting needs individual offsets from the source.
-    if len(parts) < 2 or any(len(text.split()) > 1 for text, _ in parts):
-        return ()
-    starts = []
-    for index, (_, offset) in enumerate(parts):
-        if offset is None and index == 0:
-            offset = 0
-        if offset is None or offset < 0:
-            return ()
-        timestamp = start + offset / 1000
-        if timestamp >= end or (starts and timestamp <= starts[-1]):
-            return ()
-        starts.append(timestamp)
-    return tuple(Word(a, b, text) for a, b, (text, _) in zip(starts, [*starts[1:], end], parts)
-                 if text.strip())
+def validate_whisper(model, device):
+    if model not in (DEFAULT_WHISPER_MODEL, *_WHISPER_DOWNLOADS):
+        raise ValueError("whisper_model must be base, small, medium or large-v3.")
+    if device not in ("auto", "cpu", "cuda"):
+        raise ValueError("whisper_device must be auto, cpu or cuda.")
+
+
+def validate_subtitle_source(source, youtube):
+    if source not in ("auto", "youtube", "whisper"):
+        raise ValueError("subtitle_source must be auto, youtube or whisper.")
+    if source == "youtube" and not youtube:
+        raise ValueError("subtitle_source=youtube requires a YouTube URL. Use auto or whisper for other sources.")
+
+
+def _model_path(name, stage):
+    if name == DEFAULT_WHISPER_MODEL:
+        return "/opt/whisper-medium"
+    revision, size, expected = _WHISPER_DOWNLOADS[name]
+    if shutil.disk_usage(stage).free < size:
+        raise ValueError(f"Insufficient workspace disk for Whisper {name}. Choose the installed medium model.")
+    from huggingface_hub import snapshot_download
+
+    files = ["config.json", "tokenizer.json", "model.bin"]
+    files += ["preprocessor_config.json", "vocabulary.json"] if name == "large-v3" else ["vocabulary.txt"]
+    try:
+        folder = Path(snapshot_download(
+            repo_id=f"Systran/faster-whisper-{name}", revision=revision, allow_patterns=files,
+            cache_dir=str(stage / "whisper-cache"), token=False, max_workers=2,
+        ))
+    except Exception:
+        # Hub exceptions can contain temporary signed URLs.
+        raise ValueError(f"Could not download Whisper {name}. Retry or choose the installed medium model.") from None
+    if not all((folder / file).is_file() for file in files):
+        raise ValueError(f"Incomplete Whisper {name} download.")
+    digest = hashlib.sha256()
+    with (folder / "model.bin").open("rb") as weights:
+        for block in iter(lambda: weights.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != expected:
+        raise ValueError(f"Whisper {name} failed SHA-256 verification.")
+    return str(folder)
 
 
 def parse_json3(payload):
-    """Return nonempty cues on the original source timeline, in seconds."""
-    if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
-        return []
-    events = {}
-    for event in payload["events"]:
-        if not isinstance(event, dict) or not isinstance(event.get("segs"), list):
-            continue
-        start_ms = _number(event.get("tStartMs"))
-        if start_ms is None or start_ms < 0:
-            continue
-        parts = []
-        for seg in event["segs"]:
-            if not isinstance(seg, dict) or not isinstance(seg.get("utf8"), str):
-                continue
-            text = html.unescape(seg["utf8"]).replace("\u200b", "")
-            text = re.sub(r"</?(?:i|b|u|font)(?:\s[^>]*)?>", "", text, flags=re.IGNORECASE)
-            if text.strip():
-                parts.append((text, _number(seg.get("tOffsetMs"))))
-            elif text and parts:
-                previous, offset = parts[-1]
-                parts[-1] = (previous + text, offset)
-        if parts:
-            # A later update at exactly the same time is the displayed version.
-            events[start_ms / 1000] = (_number(event.get("dDurationMs")), parts)
-
-    starts = sorted(events)
-    cues = []
-    for index, start in enumerate(starts):
-        duration_ms, parts = events[start]
-        next_start = starts[index + 1] if index + 1 < len(starts) else math.inf
-        # Rolling captions may outlive their successor. End at that transition.
-        end = min(start + duration_ms / 1000, next_start) if duration_ms is not None else next_start
-        if not math.isfinite(end) or end <= start:
-            continue
-        parts = _clean_youtube_parts(parts)
-        text = " ".join("".join(fragment for fragment, _ in parts).split())
-        if text:
-            cues.append(Cue(start, end, text, _timed_words(parts, start, end)))
-    return cues
+    """Keep the tool's serializable cue format and use only source word timings."""
+    return [
+        Cue(cue.start, cue.end, cue.text, tuple(Word(*word) for word in cue.words))
+        for cue in subtitle_module().iter_json3_cues(payload)
+    ]
 
 
 def _tracks(info, preferred_language):
@@ -135,9 +133,14 @@ def read_youtube_track(ydl, info, preferred_language=None):
 
 
 class WhisperTranscriber:
-    def __init__(self):
+    def __init__(self, model_name=DEFAULT_WHISPER_MODEL, device=DEFAULT_WHISPER_DEVICE):
+        validate_whisper(model_name, device)
+        self.model_name = model_name
+        self.device = device
+        self._model_dir = None
         self.model = None
         self.source = "none"
+        self.runtime = {}
 
     def transcribe(self, path, language=None):
         """Transcribe the mono 16 kHz PCM16 WAV produced by transcribe_audio."""
@@ -153,14 +156,23 @@ class WhisperTranscriber:
             return [], language
         samples /= 32768.0
         if self.model is None:
-            from ctranslate2 import get_cuda_device_count
+            from clipping.config import whisper_runtime_compute_type
 
-            precision = "float16" if get_cuda_device_count() else "int8"
-            self.model = WhisperModel("/opt/whisper-medium", device="auto", compute_type=precision,
+            if self.device == "cuda":
+                from ctranslate2 import get_cuda_device_count
+                if not get_cuda_device_count():
+                    raise ValueError("whisper_device=cuda requires a GPU. Choose auto or cpu for this workspace.")
+            precision = whisper_runtime_compute_type(self.device, "float16")
+            # Qwen can take the GPU between two gaps in the same YouTube track.
+            if self._model_dir is None:
+                self._model_dir = _model_path(self.model_name, Path(path).parent)
+            self.model = WhisperModel(self._model_dir, device=self.device, compute_type=precision,
                                       cpu_threads=2, local_files_only=True)
             backend = self.model.model
             self.source = f"whisper_{backend.device}"
-            print(f"Whisper medium: {backend.device}, {backend.compute_type}", flush=True)
+            self.runtime = {"whisper_model": self.model_name, "whisper_device": backend.device,
+                            "whisper_compute_type": backend.compute_type}
+            print(f"Whisper {self.model_name}: {backend.device}, {backend.compute_type}", flush=True)
         segments, info = self.model.transcribe(samples, language=language, task="transcribe",
                                                word_timestamps=True, vad_filter=True, beam_size=3)
         cues = []

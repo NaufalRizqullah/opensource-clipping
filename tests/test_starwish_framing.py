@@ -30,18 +30,22 @@ def test_opt_in_requires_portrait_and_boolean(framing):
         framing.validate_face_tracking(True, "16:9")
 
 
-def test_visual_rule_shipped_in_agent_matches_studio():
+def test_visual_rule_runs_from_studio(framing):
+    import dynamic_split
+    from studio_core import studio_module
+
     repo = Path(__file__).resolve().parents[1]
-    assert (repo / "starwish/opensource-clipping/visual_layout.py").read_text() == (
-        repo / "clipping/studio/visual_layout.py").read_text()
+    assert not (repo / "starwish/opensource-clipping/visual_layout.py").exists()
+    assert dynamic_split._layout is studio_module("visual_layout")
+    assert Path(dynamic_split._layout.__file__) == repo / "clipping/studio/visual_layout.py"
 
 
 def test_sparse_studio_tracks_do_not_borrow_faces_from_another_shot(framing):
-    from visual_layout import surrounding_samples
+    from studio_core import studio_module
 
     times = [0.1, 0.3, 1.0, 1.2]
     def bracket(t):
-        return surrounding_samples(times, t, float, cuts=[0.4, 0.8])
+        return studio_module("visual_layout").surrounding_samples(times, t, float, cuts=[0.4, 0.8])
 
     assert bracket(0.2) == (0.1, 0.3)
     assert bracket(0.39) == (0.3, 0.3)

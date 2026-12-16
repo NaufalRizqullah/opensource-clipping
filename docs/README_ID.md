@@ -49,6 +49,12 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 
 ---
 
+## Starwish
+
+Agen eksperimental `opensource-clipping` menerima satu MP4 atau tautan publik YouTube, Google Drive, TikTok, atau Instagram. Qwen memilih satu highlight secara bawaan. Anda bisa meminta hingga 30 klip otomatis atau menentukan sendiri 1–3 rentang waktu.
+
+[Panduan penggunaan dan contoh permintaan](../starwish/USAGE.md) · [Referensi teknis agen](../starwish/README.md)
+
 ## ✨ Fitur Utama
 
 | Fitur | Deskripsi |
@@ -63,14 +69,14 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 | **Multi-Hook Intro (V2)** | Membuat intro dengan 3-4 potongan hook cepat yang disertai transisi white flash/glitch |
 | **Smart Segment Trimming** | AI dinamis memotong bagian kosong/membosankan di tengah video untuk pacing cepat |
 | **Auto-BGM & Ducking** | Musik latar otomatis dari koleksi lokal (`assets/bgm/`) dengan 2 mode: *sidechain ducking* (volume BGM otomatis turun saat bicara) atau *background* (volume konstan). File MP3 di-loop otomatis jika lebih pendek dari video |
-| **Auto-Thumbnail** | Ekstraksi frame dengan overlay gelap dan teks judul besar |
+| **Auto-Thumbnail** | Judul di tengah menyesuaikan font dan ukuran gambar. Frame diambil pada detik ke-5 atau titik tengah bagian utama setelah pemotongan, mana yang lebih awal. |
 | **Watermark Engine** | Watermark teks & gambar kustom dengan posisi yang dapat diatur (9 posisi), padding, opacity, dan ukuran dinamis |
 | **Metadata Lintas Platform** | Judul/deskripsi/tag YouTube + caption TikTok — semua dalam Bahasa Inggris |
 | **Auto YouTube Uploader** | Upload klip highlight beserta metadata ke YouTube secara otomatis dengan penjadwalan (opsional) |
 | **Auto Facebook Reels Uploader** | Upload Reels ke Facebook Pages via Meta Graph API dengan penjadwalan otomatis — klip pertama langsung publish, klip berikutnya dijadwalkan otomatis dengan interval yang bisa dikonfigurasi (opsional) |
 | **Podcast Split-Screen** | Diarization speaker otomatis via **Pyannote** dengan layout split-screen atas-bawah untuk podcast (9:16). Mendukung **3+ speaker lintas scene** dengan frozen frame fallback per-speaker |
 | **Podcast Camera Switch** | Deteksi speaker aktif otomatis dengan switching yang scene-aware — crop full 9:16 fokus ke pembicara aktif; blurred pillarbox hanya saat speaker di scene yang sama bicara bersamaan (9:16) |
-| **AI Voice-Over** | Mengubah auto-clip menjadi video reaksi/komentar original menggunakan **Gemini** (pembuat script) dan **edge-tts** (text-to-speech gratis), lengkap dengan audio ducking, penimpaan teks subtitle, dan ambient edge glow |
+| **AI Voice-Over** | Menambahkan narasi pembuka dengan **edge-tts**, gambar diam, gelombang suara, dan cahaya tepi. Dialog klip diputar setelah pembuka. |
 
 ## 📋 Prasyarat
 
@@ -524,16 +530,11 @@ python main.py --url "URL_VIDEO" --hook-v2 --hook-v2-items 4 --hook-v2-style "gl
 
 ## 🗣️ AI Voice-Over Commentary
 
-Cegah teguran hak cipta (copyright) atau konten berulang (reused content) dari YouTube dengan mengubah klip mentah menjadi **video komentar/reaksi original** secara otomatis.
+Aktifkan `--voiceover` untuk memutar narasi pembuka setelah hook jika ada. Studio menyusun naskah dari dialog yang dipertahankan dan mengirimkannya ke **edge-tts** untuk sintesis suara. Jika tersedia waktu per kata, Studio menyaring kata di luar rentang terpilih. Studio melewati narasi otomatis jika tidak ada dialog yang tersisa.
 
-Ketika Anda menggunakan argumen `--voiceover`, sistem akan:
-1. Membuat script analisis/opini tajam menggunakan **Gemini AI** berdasarkan transkrip khusus klip tersebut.
-2. Mengubah script menjadi suara natural menggunakan **edge-tts** (gratis, tanpa butuh GPU).
-3. **Mengecilkan (ducking)** suara video asli ke volume 15% dan menimpa dengan suara AI Voice-Over di volume 100%.
-4. **Menimpa** teks subtitle karaoke di layar sehingga menampilkan kata-kata dari narator AI, bukan dari transkrip video asli.
-5. **Peningkatan Visual**: Menampilkan visualizer spektrum audio yang tenang dan ambient edge glow yang elegan bergerak perlahan mengitari intro freeze-frame.
+Pembuka memakai gambar diam dari awal bagian yang dipertahankan, gelombang suara, cahaya tepi, dan subtitle narator bila diaktifkan. Studio menyisakan jeda setengah detik setelah suara narator dan membulatkan durasi ke atas hingga satu frame penuh. Klip utama kemudian diputar dengan dialog dan subtitlenya sendiri. [Narasi Starwish](../starwish/README.md#narasi-pembuka-dengan-ai) memakai perhitungan waktu yang sama dengan suara lokal Supertonic 3 dan jeda tersendiri.
 
-**Contoh Penggunaan:**
+**Contoh penggunaan**
 ```bash
 # Voice-over bahasa Inggris (Menggunakan default en-US-AvaNeural dan bahasa Inggris)
 python main.py --url "URL_VIDEO" --voiceover
@@ -548,7 +549,7 @@ python main.py --url "URL_VIDEO" --voiceover --voiceover-lang id --voiceover-voi
 - `--voiceover-style`: Gaya bahasa `analysis` (default), `reaction`, `lesson`, atau `summary`.
 - `--voiceover-length`: Panjang naskah (`short` [default: 5-15 dtk], `normal` [20-40 dtk], `long` [40-60 dtk]).
 - `--voiceover-volume`: Volume suara narator (default 1.0).
-- `--original-volume`: Volume suara video asli saat narator bicara (default 0.15).
+- Studio tetap menerima `--original-volume` untuk kompatibilitas. Opsi ini tidak memengaruhi narasi pembuka yang diputar terpisah.
 - `--edge-glow`: Terapkan efek ambient edge glow ke **seluruh** video, tidak hanya di intro voice-over.
 - `--edge-glow-mode`: Strategi edge glow (`default`, `smooth` [default], atau `full`). Pilihan `smooth` secara matematis menyesuaikan kecepatan putaran warna agar loop tidak terlihat patah.
 

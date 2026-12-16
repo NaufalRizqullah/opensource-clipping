@@ -8,6 +8,48 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [v1.17.8]
+
+- Starwish agent `0.57.1` hardens the three package profiles. The builders check shared modules and Linux entry points, exclude unrelated files, pin Python wheels by SHA-256, and enforce the 14 GB install budget. Input schemas now match the enabled AI providers and reject conflicting options. All GPU job sizes count source acquisition against the same ten-minute budget.
+
+- Studio and Starwish agent `0.57.0` share the active-speaker timeline in `clipping/speaker_core.py`. Studio indexes speaker changes once per render for both face detection and camera selection. Starwish uses the same frame boundaries for automatic voice matching and manual speaker focus. Ending one of two overlapping turns for the same speaker no longer drops the remaining turn.
+
+- Studio and Starwish agent `0.56.0` use one YouTube JSON3 parser in `clipping/subtitle_core.py`. It keeps the last update at each start time, ends rolling captions at the next line and resolves word boundaries in milliseconds before converting to seconds. Studio estimates missing word times between known boundaries. Starwish keeps the sentence static when individual offsets are unreliable.
+
+- Studio and Starwish agent `0.55.0` share Advanced Typography in `clipping/typography_core.py`. Both renderers use the same font and emphasis rules, word wrapping, bounce and stagger animations, and karaoke colours. Each keeps its font measurements and timing. Both advanced text flags remain off by default.
+
+- Studio and Starwish agent `0.54.0` share sharpening, frame-based edge glow and transition filters in `clipping/video_effects_core.py` and `clipping/hook_core.py`. The glow overlay covers the final partial frame. Hook timing and audio are unchanged.
+- Fixed Studio's final edge glow pass writing MPEG-TS to an MP4 file and re-encoding AAC. It now preserves the original video timestamps and copies the audio into MP4.
+
+- Studio and Starwish agent `0.53.0` share five aspect ratios, even output dimensions, ASS font sizes, margins and word emphasis scales in `clipping/render_layout_core.py`. Each renderer keeps its source sizing and rounding rules. The isolated YouTube tool can parse caption timestamps without loading the render layout.
+
+- Studio and Starwish agent `0.52.0` share watermark anchors, logo scaling and alpha handling in `clipping/watermark_core.py`. Studio caches the prepared overlay per frame size. The agent ships the shared module with its SHA-256 checksum and keeps its existing padding, logo fit and attachment checks.
+
+- Studio and Starwish agent `0.51.0` share camera deadzones, smoothing and crop interpolation in `clipping/framing_core.py`. Studio hybrid, split-screen and camera switch retain their own tracking and zoom settings. Starwish keeps the 8% dynamic split deadzone, immediate resets on camera cuts and optional face tracking.
+
+- Studio and Starwish agent `0.50.0` share thumbnail frame selection and font-aware title layout in `clipping/thumbnail_core.py`. Titled covers use the earlier of five seconds and the midpoint of the retained main footage, excluding hooks and narration. Short clips no longer depend on a frame at five seconds. Studio keeps its configured font and Starwish uses each preset's title face.
+
+- Studio and Starwish agent `0.49.0` share narration guidance, frame timing and audio alignment in `clipping/voiceover_core.py`. Studio uses the retained dialogue and keeps its half-second pause even when the waveform ends early. Starwish keeps local Supertonic 3 speech, manual scripts and saved narration.
+
+- Studio and Starwish agent `0.48.0` share frame-based B-roll timing through `clipping/broll_core.py`. Studio resumes footage across trimmed gaps and accepts B-roll in camera-switch mode. Starwish keeps cutaways out of the narration card and restores their dialogue position when the intro changes.
+
+- Studio and Starwish agent `0.47.0` share segment validation, frame boundaries and audio cuts through `clipping/trim_core.py`. Studio encodes the main dialogue once across retained segments. Starwish reuses source timestamps for saved edits and removes cut words from both burned captions and SRT. Silence trimming remains off by default on Starwish.
+
+- Studio and Starwish agent `0.46.0` share Hook V2 selection and frame timing in `clipping/hook_core.py`. Studio encodes the intro audio in one pass to prevent timing drift across cuts. Starwish retains distinct transcript picks, four-frame flashes with sound and saved intro order. The existing package preparation command now includes both shared modules.
+
+- Studio and Starwish agent `0.45.0` share JSON3 cleanup, word grouping and karaoke timing in `clipping/subtitle_core.py`. Studio now handles annotations across JSON3 fragments. Starwish keeps untimed sentences intact and leaves pauses unhighlighted. Run `python starwish/prepare_core.py` before packaging the default agent. Manual and provider builds stage the module automatically.
+
+- Starwish agent `0.44.0` reuses Studio's dynamic split rules and loads the shared layout, BGM, bitrate, PNG watermark and edge glow modules once per process. Manual, full and provider workspace builds verify their core modules against one pinned revision and SHA-256 manifest.
+
+- Starwish agent `0.43.0` accepts 1–30 automatic highlights, default 1. Manual cuts stay at 1–3. Larger jobs score candidates in groups and check time, disk and provider limits. Ranks after the third ship in `clips_extra.zip`, including on replay. Metadata records any shortfall. The renderer also holds the last source frame through its intended duration on low-frame-rate inputs.
+- Starwish agent `0.42.0` keeps local Qwen as the default. A new opt-in build lets operators enable Gemini, NVIDIA NIM, vLLM and LiteLLM for highlight selection and other text-based editing tasks. The harness restricts models and credential destinations. Replay and manual-only builds keep their existing behavior.
+
+- Starwish agent `0.41.0` accepts public Google Drive video files, TikTok videos and Instagram Reels or single video posts through the Studio `url` and `source` fields. A separate downloader without account credentials transfers verified MP4 parts to the existing Whisper, Qwen and manual render pipeline. The original `youtube_url` and MP4 inputs remain supported.
+- Starwish agent `0.40.0` adds `subtitle_source` (auto, youtube or whisper), Studio's `use_dlp_subs` switch, four Whisper model sizes and CPU/CUDA selection. The default still prefers YouTube captions with a local medium model on auto as fallback. Other models download only when needed. Metadata records the actual transcription device and precision.
+- Fixed a short video tail on Starwish renders without a hook when a final caption and the audio reached the end of the source.
+- Starwish agent `0.39.0` supports `words_per_sub` (1–15 timed words per cue, default 5) and `hook_v2_items` (2–6 excerpts per teaser, default 3). Hook V2 remains opt-in and can use fewer distinct moments. Replay can regroup subtitles while preserving saved edits.
+- Starwish agent `0.38.0` selects 1–3 highlights from an attached MP4 without `ranges` using the same full-transcript Qwen selection as YouTube. The default is one. For the previous fixed MP4 cut, explicitly pass `"ranges": [{"start": 0.2, "end": 59.6}]`. Silent videos need manual ranges.
+
 ## [v1.17.7]
 
 - Starwish agent `0.37.0` adds opt-in `video_encoder: nvenc` for H.264 MP4 exports with automatic libx264 fallback. CPU remains the default and handles lossless CRF 0. Each clip records the requested encoder, actual encoder and any fallback reason.

@@ -1,11 +1,14 @@
-"""Offline checks for the Starwish URL-only entry point and the GGUF shortlist."""
+"""Offline checks for Starwish YouTube and MP4 highlight selection."""
 
+from contextlib import nullcontext
 from dataclasses import asdict
+from io import StringIO
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
@@ -55,9 +58,9 @@ def test_long_transcript_covers_every_cue_and_selects_late_highlight():
     assert chosen["title"] and chosen["reason"]
 
 
-@pytest.mark.parametrize("with_track", [True, False])
+@pytest.mark.parametrize("source", ["youtube_auto", "youtube_asr", "mp4", "mp4_broll", "gdrive", "tiktok", "instagram"])
 @pytest.mark.parametrize("social", [None, False])
-def test_url_only_renders_chosen_range_and_writes_manifest(with_track, social, monkeypatch, tmp_path):
+def test_no_ranges_defaults_to_one_highlight(source, social, monkeypatch, tmp_path):
     import workspace_job as job
     from caption_timing import Cue
     from highlight import select_highlights
@@ -66,10 +69,24 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, social, m
     cues[-1] = Cue(95, 104, "PAYOFF")  # The last subtitle outlasts the media stream.
     calls = []
 
-    download = tmp_path / "tool-output" / "call"
+    video_id = "kR8bhkVAgBY" if source.startswith("youtube") else None
+    public = source if source in ("gdrive", "tiktok", "instagram") else None
+    download = tmp_path / "in" if source.startswith("mp4") else tmp_path / "tool-output" / "call"
     download.mkdir(parents=True)
-    (download / "kR8bhkVAgBY.mp4").touch()
-    monkeypatch.setattr(job, "TOOL_OUTPUT", download.parent)
+    name = f"{public or video_id or 'podcast'}.mp4"
+    if public:
+        from media_parts import split_file
+        media = tmp_path / name
+        media.write_bytes(b"synthetic video")
+        split_file(media, download, public)
+    else:
+        (download / name).touch()
+    broll = None
+    if source == "mp4_broll":
+        broll = {"file": "insert.mp4"}
+        (download / broll["file"]).touch()
+    monkeypatch.setattr(job, "TOOL_OUTPUT", tmp_path / "tool-output")
+    with_track = source == "youtube_auto"
     if with_track:
         (download / "captions.json").write_text(json.dumps({"cues": [asdict(c) for c in cues],
                                                           "source": "youtube_auto", "language": "en"}))
@@ -77,14 +94,17 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, social, m
     def run(cmd, **kwargs):
         assert cmd[0] == sys.executable and Path(cmd[1]).name == "qwen_worker.py"
         assert cmd[3] == "1"
-        assert cmd[4:] == (["kR8bhkVAgBY"] if social is None else [])
+        expected = ["--social"] if social is None else []
+        if expected and video_id:
+            expected.append(video_id)
+        assert cmd[4:] == expected
         selected = select_highlights(kwargs["input"], MockQwen(), int(cmd[3]))
         Path(cmd[2]).write_text(json.dumps(selected))
         calls.append("select")
         return subprocess.CompletedProcess(cmd, 0)
 
     def asr(model, path, stage, language):
-        assert path.name == "kR8bhkVAgBY.mp4" and path.is_file()
+        assert path.name == name and path.is_file()
         model.source = "whisper_cuda"
         calls.append("whisper")
         return cues, "en"
@@ -92,11 +112,14 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, social, m
     def render(path, stage, start, end, *, source_offset, index, captions, thumbnail_title, subtitle_mode, **settings):
         assert subtitle_mode == "karaoke"
         assert thumbnail_title == "A final answer"
+        assert path.name == name
+        if broll:
+            assert settings["broll_file"] == download / broll["file"]
         assert path.is_file() and source_offset == 0 and index == 1 and end == 100
         assert 20 <= end-start <= 60 and any(c.text == "PAYOFF" for c in captions)
         calls.append("render")
-        for name in ["clip.mp4", "thumbnail.jpg", "clip.srt"]:
-            (stage / name).touch()
+        for output_name in ["clip.mp4", "thumbnail.jpg", "clip.srt"]:
+            (stage / output_name).touch()
         return dict(start_seconds=start, end_seconds=end, video="clip.mp4", thumbnail="thumbnail.jpg", subtitle="clip.srt")
 
     monkeypatch.setattr(job.subprocess, "run", run)
@@ -105,13 +128,60 @@ def test_url_only_renders_chosen_range_and_writes_manifest(with_track, social, m
     monkeypatch.setattr(job, "transcribe_audio", asr)
     monkeypatch.setattr(job, "render_interval", render)
     out = tmp_path / "out"
-    job.process(tmp_path / "in", out, "kR8bhkVAgBY", social_metadata=social)
+    job.process(tmp_path / "in", out, video_id, social_metadata=social, broll=broll, source_platform=public)
     assert calls == [*([] if with_track else ["whisper"]), "select", "render"]
-    record, = json.loads((out / "metadata.json").read_text())["clips"]
+    manifest = json.loads((out / "metadata.json").read_text())
+    assert manifest["requested_clips"] == manifest["returned_clips"] == 1
+    record, = manifest["clips"]
+    assert record["source_platform"] == (public or ("youtube" if video_id else "mp4"))
+    if public:
+        assert "source_url" not in record
     assert record["caption_source"] == ("youtube_auto" if with_track else "whisper_cuda")
     assert record["selection_mode"] == "automatic" and record["title"] and record["reason"]
     assert record["model"] == "Qwen/Qwen3-4B-GGUF" and record["provider"] == "llama.cpp"
     assert len(json.loads((out / "transcript.json").read_text())["cues"]) == len(cues)
+
+
+@pytest.mark.parametrize("params", [{}, {"clips": 1}, {"clips": 2}, {"clips": 3, "social_metadata": False}])
+def test_mp4_request_goes_straight_to_workspace(tmp_path, monkeypatch, params):
+    import harness
+
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps({"params": params}))
+    monkeypatch.setenv("STARWISH_REQUEST_FILE", str(request))
+    monkeypatch.setenv("STARWISH_MCP_URL", "https://example.invalid")
+    monkeypatch.setenv("STARWISH_MCP_TOKEN", "test")
+    calls = []
+
+    def rpc(self, method, payload, **kwargs):
+        if method == "tools/call":
+            calls.append(payload["name"])
+            assert json.loads(payload["arguments"]["stdin"]) == {"video_id": None, **params}
+            return {"content": [{"type": "text", "text": "STARWISH_CPU_CLIP_COMPLETE"}]}
+        return {"protocolVersion": "2025-06-18", "tools": [{"name": "run_command"}]}
+
+    monkeypatch.setattr(harness.Workspace, "rpc", rpc)
+    harness.main()
+    assert calls == ["run_command"]
+
+
+@pytest.mark.parametrize("has_audio", [False, True])
+def test_unusable_mp4_transcript_requests_manual_ranges_before_qwen(tmp_path, monkeypatch, has_audio):
+    import workspace_job as job
+    from caption_timing import Cue
+
+    source = tmp_path / "in"
+    source.mkdir()
+    (source / "podcast.mp4").touch()
+    streams = [{"codec_type": "video", "duration": "60"}]
+    if has_audio:
+        streams.append({"codec_type": "audio"})
+    monkeypatch.setattr(job, "probe", lambda path: {"streams": streams})
+    monkeypatch.setattr(job, "transcribe_audio", lambda *args: ([Cue(5, 12, "Short")], "en"))
+    monkeypatch.setattr(job.subprocess, "run", lambda *a, **k: pytest.fail("unexpected worker"))
+    with pytest.raises(job.RenderError, match="manual ranges"):
+        job.run_job(source, tmp_path / "out", {"video_id": None})
+    assert not (tmp_path / "out").exists()
 
 
 def test_no_speech_fails_without_selecting_a_default_range(tmp_path):
@@ -122,8 +192,10 @@ def test_no_speech_fails_without_selecting_a_default_range(tmp_path):
 
 
 @pytest.mark.parametrize("params", [
-    {"clips": 2}, {"youtube_url": "https://youtu.be/kR8bhkVAgBY", "clips": 1, "ranges": []},
-    *[{"youtube_url": "https://youtu.be/kR8bhkVAgBY", "clips": n} for n in (0, 4, True, 2.5, "3", None)],
+    {"clips": 2, "ranges": [{"start": 0, "end": 10}]},
+    {"youtube_url": "https://youtu.be/kR8bhkVAgBY", "clips": 1, "ranges": []},
+    *[{"clips": n} for n in (0, 31, True, 2.5, "3", None)],
+    *[{"youtube_url": "https://youtu.be/kR8bhkVAgBY", "clips": n} for n in (0, 31, True, 2.5, "3", None)],
 ])
 def test_invalid_automatic_count_rejected(params):
     from harness import requested_video
@@ -131,10 +203,13 @@ def test_invalid_automatic_count_rejected(params):
         requested_video(params)
 
 
-@pytest.mark.parametrize("requested,source_length,expected", [(1, 240, 1), (2, 240, 2), (3, 240, 3), (3, 35, 1)])
-def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expected, monkeypatch, tmp_path):
+@pytest.mark.parametrize("video_id", ["kR8bhkVAgBY", None])
+@pytest.mark.parametrize("requested,source_length,expected", [
+    (1, 240, 1), (2, 240, 2), (3, 240, 3), (3, 35, 1), (4, 240, 4), (30, 600, 30), (30, 35, 1),
+])
+def test_automatic_ranked_outputs_and_shortfall(video_id, requested, source_length, expected, monkeypatch, tmp_path):
     from caption_timing import Cue, write_captions
-    from highlight import select_highlights
+    import qwen_worker
     import workspace_job as job
     import social_metadata
 
@@ -145,7 +220,17 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
     monkeypatch.setattr(social_metadata, "generate_social", draft)
 
     class RankedQwen(MockQwen):
+        rated = 0
+
         def complete(self, messages, schema, budget):
+            fields = schema["properties"]["clips"]["items"]["properties"]
+            if "score_1" in fields:
+                self.windows += 1
+                self.seen.update(re.findall(r"cue_\d+", messages[-1]["content"]))
+                assert len(fields) <= 12
+                scores = {key: 99 - self.rated - i for i, key in enumerate(fields)}
+                self.rated += len(fields)
+                return scores
             if "choice" in schema["properties"]["clips"]["items"]["properties"]:
                 pick = super().complete(messages, schema, budget)
                 pick["viral_score"] = 100 - self.windows
@@ -154,19 +239,36 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
             return {"title": cue, "reason": f"Moment beginning at {cue}"}
 
     model = RankedQwen()
-    video_id = "kR8bhkVAgBY"
-    directory = tmp_path / "tool-output" / "c1"
+    directory = tmp_path / "tool-output" / "c1" if video_id else tmp_path / "input"
     directory.mkdir(parents=True)
-    (directory / f"{video_id}.mp4").touch()
     cues = [Cue(t, t+5, f"cue_{t} PAYOFF") for t in range(0, source_length, 5)]
-    (directory / "captions.json").write_text(json.dumps({"cues": [asdict(c) for c in cues],
-                                                       "language": "en", "source": "youtube_auto"}))
-    monkeypatch.setattr(job, "TOOL_OUTPUT", directory.parent)
-    monkeypatch.setattr(job, "probe", lambda p: {"streams": [{"codec_type": "video", "duration": str(source_length)}]})
+    if video_id:
+        (directory / f"{video_id}.mp4").touch()
+        (directory / "captions.json").write_text(json.dumps({"cues": [asdict(c) for c in cues],
+                                                           "language": "en", "source": "youtube_auto"}))
+        monkeypatch.setattr(job, "TOOL_OUTPUT", directory.parent)
+    else:
+        (directory / "podcast.mp4").touch()
+        def transcribe(model, path, stage, language):
+            assert path == directory / "podcast.mp4"
+            model.source = "whisper_cpu"
+            return cues, "en"
+
+        monkeypatch.setattr(job, "transcribe_audio", transcribe)
+    monkeypatch.setattr(job, "probe", lambda p: {"streams": [{"codec_type": "video", "duration": str(source_length)},
+                                                            {"codec_type": "audio"}]})
+    monkeypatch.setattr(qwen_worker, "start_qwen", lambda: nullcontext(model))
+
     def run(cmd, **kwargs):
         assert int(cmd[3]) == requested
-        selected = select_highlights(kwargs["input"], model, int(cmd[3]), social_video_id=cmd[4])
-        Path(cmd[2]).write_text(json.dumps(selected))
+        with monkeypatch.context() as worker:
+            if requested > 3:
+                assert 0 < kwargs["timeout"] <= 600
+                for name in ("OSC_SELECTION_DEADLINE", "OSC_CALLS_PER_CLIP"):
+                    worker.setenv(name, kwargs["env"][name])
+            worker.setattr(sys, "argv", cmd[1:])
+            worker.setattr(sys, "stdin", StringIO(kwargs["input"]))
+            qwen_worker.main()
         return subprocess.CompletedProcess(cmd, 0)
     monkeypatch.setattr(job.subprocess, "run", run)
     def render(path, stage, start, end, *, index, captions, thumbnail_title, subtitle_mode, **settings):
@@ -188,12 +290,30 @@ def test_automatic_ranked_outputs_and_shortfall(requested, source_length, expect
     assert len(drafts) == len(results)
     assert manifest["requested_clips"] == requested and manifest["returned_clips"] == len(results) == expected
     assert bool(manifest.get("shortfall_reason")) == (expected < requested)
+    if expected > 3:
+        assert len(list(output.iterdir())) == 13
+        with zipfile.ZipFile(output / manifest["clips_archive"]) as bundle:
+            assert bundle.testzip() is None
+            assert len(bundle.namelist()) == (expected - 3) * 3
+            for result in results[3:]:
+                assert result["archive"] == "clips_extra.zip"
+                assert result["title"] in bundle.read(result["subtitle"]).decode()
+                assert result["video"] in bundle.namelist() and result["thumbnail"] in bundle.namelist()
+        assert model.windows < expected
+    else:
+        assert "clips_archive" not in manifest and not (output / "clips_extra.zip").exists()
     assert model.seen == {f"cue_{c.start}" for c in cues}
     for index, result in enumerate(results):
         assert drafts[index]["video"] == result["video"]
+        if video_id is None:
+            assert "source_url" not in result and "source_url" not in drafts[index]
         assert drafts[index]["youtube_title_final"] == result["youtube_title_final"] == "Draft " + result["title"]
         assert result["rank"] == index + 1 and result["viral_score"] == 99-index
-        assert result["title"] in (output / result["subtitle"]).read_text() and (output / result["video"]).is_file()
+        if index < 3:
+            assert result["title"] in (output / result["subtitle"]).read_text() and (output / result["video"]).is_file()
+        else:
+            assert drafts[index]["archive"] == result["archive"]
+            assert not (output / result["video"]).exists()
         for previous in results[:index]:
             assert result["end_seconds"] <= previous["start_seconds"] or previous["end_seconds"] <= result["start_seconds"]
 

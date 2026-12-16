@@ -135,6 +135,8 @@ python main.py --url "VIDEO_URL" --use-dlp-subs
 
 This can significantly speed up processing. If YouTube subtitles are not available, the system automatically falls back to Whisper.
 
+Studio and Starwish share the JSON3 parser. It keeps the last revision at a given start time and ends a rolling caption when the next one appears. When YouTube supplies only a sentence or incomplete word timings, Studio estimates word times within the known interval. Starwish displays that sentence without karaoke.
+
 > **Note:** `--use-dlp-subs` only works with YouTube sources. Other platforms always use Whisper.
 
 ---

@@ -20,10 +20,26 @@ def test_manual_build_has_only_render_dependencies(package):
     manifest = yaml.safe_load((package / "agent.yaml").read_text(encoding="utf-8"))
     assert manifest["workspace"]["gpu"] == "t4"
     assert manifest["harness"]["run"] == "python3 harness.py --manual"
+    tools = {tool["name"]: tool for tool in manifest["tools"]}
+    public = tools["public-source"]
+    assert not public.get("credentials") and "-r requirements-public.txt" in public["install"]
+    public_lock = (package / "requirements-public.txt").read_text(encoding="ascii")
+    assert "gdown==" in public_lock and "yt-dlp==" in public_lock
+    assert public["run"] == "./public_download.py" and (package / "public_download.py").is_file()
+    assert "OSC_YOUTUBE_COOKIES" in tools["youtube-source"]["credentials"]
+    for filename in ("public_download.py", "video_sources.py"):
+        assert "!" + filename in (SOURCE / ".starwishignore").read_text().splitlines()
     params = manifest["inputs"]["params"]
     assert "ranges" not in params.get("required", []) and "clips" not in params["properties"]
     assert "social_metadata" not in params["properties"]
     assert params["properties"]["reuse"]["default"] is False
+    for key, choices, default in [
+        ("subtitle_source", ["auto", "youtube", "whisper"], "auto"),
+        ("whisper_model", ["base", "small", "medium", "large-v3"], "medium"),
+        ("whisper_device", ["auto", "cpu", "cuda"], "auto"),
+    ]:
+        option = params["properties"][key]
+        assert option["enum"] == choices and option["default"] == default
     styles = params["properties"]["font_style"]
     assert styles["default"] == "CLASSIC"
     assert {"DEFAULT", "STORYTELLER"}.issubset(styles["enum"])
@@ -57,25 +73,29 @@ def test_manual_build_has_only_render_dependencies(package):
     assert "default" not in mark["padding"]
     assert params["properties"]["silence_trim"]["enum"] == [False]
     assert params["properties"]["hook_v2"]["enum"] == [False]
+    assert "hook_v2_items" not in params["properties"]
+    words = params["properties"]["words_per_sub"]
+    assert (words["minimum"], words["default"], words["maximum"]) == (1, 5, 15)
     assert params["properties"]["broll"]["properties"]["placement"]["enum"] == ["center"]
-    for name in ("dynamic_split.py", "speaker_focus.py", "voiceover.py", "visual_layout.py", "reuse.py", "social_metadata.py", "kinetic.py",
-                 "video_effects.py", "video_quality.py"):
+    for name in ("dynamic_split.py", "speaker_focus.py", "voiceover.py", "studio_core.py", "clipping_core.sha256",
+                 "reuse.py", "social_metadata.py", "kinetic.py",
+                 "video_effects.py", "video_quality.py", "video_sources.py"):
         assert (package / name).is_file()
         assert name in (package / "install_render.sh").read_text(encoding="utf-8")
     install = manifest["workspace"]["install"] + (package / "install_render.sh").read_text(encoding="utf-8")
     for forbidden in ("vllm", "torch", "qwen"):
         assert forbidden not in install.lower()
-    assert "faster-whisper" in install and "nvidia-cudnn" in install
+    assert "faster-whisper==" in (package / "requirements-workspace.txt").read_text(encoding="ascii")
+    assert "nvidia-cudnn-cu12==" in (package / "requirements-cuda.txt").read_text(encoding="ascii")
+    assert manifest["workspace"]["install"].rstrip().endswith("sh install_check.sh /opt/whisper-medium/model.bin")
     assert "onnxruntime" in install
     for model in ("mel.onnx", "step.onnx", "face_landmarker.task"):
         assert f"  {model}\n" in install
     assert "!speaker_focus.py" in (SOURCE / ".starwishignore").read_text(encoding="utf-8").splitlines()
-    assert "$project_url/studio/edge_glow.py" in install
-    assert '  $lib/clipping/studio/edge_glow.py" | sha256sum --check -' in install
-    assert "$project_url/studio/ffmpeg_utils.py" in install
-    assert "$project_url/studio/watermark.py" in install
-    assert '  $lib/clipping/studio/watermark.py" | sha256sum --check -' in install
-    assert '  $lib/clipping/studio/ffmpeg_utils.py" | sha256sum --check -' in install
+    assert not (package / "visual_layout.py").exists()
+    assert 'sh install_render.sh full' not in manifest["workspace"]["install"]
+    assert '"$project_url/$module" -o "$lib/clipping/$module"' in install
+    assert '  $lib/clipping/$module" | sha256sum --check -' in install
     assert not (package / "qwen_worker.py").exists()
     assert not (package / "highlight.py").exists()
     assert (package / "fixtures/color-bars.mp4").is_file()

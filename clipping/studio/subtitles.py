@@ -21,6 +21,7 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
+from clipping import render_layout_core, subtitle_core, typography_core
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
@@ -106,41 +107,29 @@ def buat_file_ass(
     gaya = cfg.gaya_font_aktif
     font_dir = cfg.font_dir
 
-    font_utama_dict = daftar_font[gaya]["utama"]
-    font_khusus_dict = daftar_font[gaya]["khusus"]
+    faces = daftar_font[gaya]
+    font_utama = faces["utama"]["nama"]
 
-    font_utama = font_utama_dict["nama"]
-    font_khusus = font_khusus_dict["nama"]
-
-    scale_base_khusus = (
-        cfg.scale_kata_khusus_916 if _is_vertical_ratio(rasio) else cfg.scale_kata_khusus_169
+    vertical = _is_vertical_ratio(rasio)
+    scales = render_layout_core.emphasis_scales(
+        cfg.scale_kata_khusus_916 if vertical else cfg.scale_kata_khusus_169
     )
     warna_khusus = cfg.warna_kata_khusus
-
-    def get_scale_value(level):
-        if level == 3:
-            return scale_base_khusus
-        elif level == 2:
-            return int((scale_base_khusus + 100) / 2)
-        else:
-            return 110
 
     def fmt_time(d):
         return f"{int(d // 3600)}:{int((d % 3600) // 60):02d}:{int(d % 60):02d}.{int((d - int(d)) * 100):02d}"
 
     play_res_x, play_res_y = _get_render_dims(cfg, rasio, source_h=source_dim[1] if source_dim else 1080)
     
-    # Calculate scale relative to standard 1080p vertical (1920 height)
-    # This ensures typography looks consistent across different render resolutions
-    scale_factor = play_res_y / (1920 if _is_vertical_ratio(rasio) else 1080)
-    if rasio == "split":
-        align = 5
-        margin_v = 0
+    if vertical:
+        size, alignment, bottom = cfg.ass_font_916, cfg.ass_align_916, cfg.ass_margin_916
+    elif rasio == "split":
+        size, alignment, bottom = cfg.ass_font_169, 5, 0
     else:
-        align = cfg.ass_align_916 if _is_vertical_ratio(rasio) else cfg.ass_align_169
-        margin_v = int((cfg.ass_margin_916 if _is_vertical_ratio(rasio) else cfg.ass_margin_169) * scale_factor)
-    font_sz = int((cfg.ass_font_916 if _is_vertical_ratio(rasio) else cfg.ass_font_169) * scale_factor)
-    margin_lr = int((60 if _is_vertical_ratio(rasio) else 40) * scale_factor)
+        size, alignment, bottom = cfg.ass_font_169, cfg.ass_align_169, cfg.ass_margin_169
+    font_sz, align, margin_v, margin_lr = render_layout_core.caption_layout(
+        rasio, play_res_y, font_size=size, align=alignment, margin=bottom,
+    )
 
     header = (
         f"[Script Info]\n"
@@ -169,16 +158,9 @@ def buat_file_ass(
                 if seg_s >= seg_e:
                     continue
 
-                for i, w in enumerate(seg["words"]):
-                    w_s = max(0, w["start"] - start_clip)
-                    if i < len(seg["words"]) - 1:
-                        w_e = min(
-                            end_clip - start_clip,
-                            seg["words"][i + 1]["start"] - start_clip,
-                        )
-                    else:
-                        w_e = min(end_clip - start_clip, w["end"] - start_clip)
-
+                times = [(w["start"] - start_clip, w["end"] - start_clip) for w in seg["words"]]
+                windows = subtitle_core.karaoke_windows(times, 0, end_clip - start_clip, hold_until_next=True)
+                for i, (w_s, w_e) in enumerate(windows):
                     if w_s < w_e:
                         text_parts = []
                         for j, x in enumerate(seg["words"]):
@@ -205,10 +187,9 @@ def buat_file_ass(
     # Advanced typography mode
     font_cache = {}
 
-    def get_cached_font(is_khusus, scale_val):
-        key = f"{is_khusus}_{scale_val}"
+    def get_cached_font(f_info, scale_val):
+        key = (f_info["file"], scale_val)
         if key not in font_cache:
-            f_info = font_khusus_dict if is_khusus else font_utama_dict
             f_file = f_info["file"]
             f_path = os.path.join(font_dir, f_file)
 
@@ -221,169 +202,57 @@ def buat_file_ass(
             )
         return font_cache[key]
 
-    def build_font_tag(font_info):
-        nama = str(font_info["nama"]).replace("{", "").replace("}", "").strip()
-        bold = 1 if int(font_info.get("bold", 0)) else 0
-        return f"\\fn{nama}\\b{bold}"
+    def measure_words(words):
+        for index, word in enumerate(words):
+            text = word["word"]
+            item = typo_dict.get(text.lower().strip(string.punctuation))
+            style = typography_core.emphasis(item, faces, scales)
+            font = get_cached_font(style.face, style.scale)
+            raw_width = font.getlength(text) if hasattr(font, "getlength") else len(text) * (20 if item else 15)
+            yield typography_core.WordBox(index, text, style, raw_width * 0.95,
+                                          font_sz * (style.scale / 100.0), font_sz * 0.25)
 
     max_line_width = play_res_x - (margin_lr * 2)
-    space_width = font_sz * 0.25
-    TIGHTNESS = 0.95
-
+    line_spacing = 15
     with open(nama_file_ass, "w", encoding="utf-8") as f:
         f.write(header)
-
         for seg in data_segmen:
             seg_s = max(0, seg["start"] - start_clip)
             seg_e = min(end_clip - start_clip, seg["end"] - start_clip)
             if seg_s >= seg_e:
                 continue
 
-            lines = []
-            current_line = []
-            current_w = 0
-            max_line_h = 0
-
-            for w_dict in seg["words"]:
-                word_clean = w_dict["word"].lower().strip(string.punctuation)
-                plan = typo_dict.get(word_clean)
-
-                if plan:
-                    w_style = plan.get("style", "khusus")
-                    w_scale = get_scale_value(plan.get("scale_level", 2))
-                    is_khusus = w_style == "khusus"
-
-                    pil_font = get_cached_font(is_khusus, w_scale)
-                    raw_w = (
-                        pil_font.getlength(w_dict["word"])
-                        if hasattr(pil_font, "getlength")
-                        else len(w_dict["word"]) * 20
-                    )
-                    w_len = raw_w * TIGHTNESS
-                    h_len = font_sz * (w_scale / 100.0)
-                else:
-                    w_scale = 100
-                    pil_font = get_cached_font(False, w_scale)
-                    raw_w = (
-                        pil_font.getlength(w_dict["word"])
-                        if hasattr(pil_font, "getlength")
-                        else len(w_dict["word"]) * 15
-                    )
-                    w_len = raw_w * TIGHTNESS
-                    h_len = font_sz
-
-                if current_line and (current_w + space_width + w_len > max_line_width):
-                    lines.append(
-                        {
-                            "words": current_line,
-                            "width": current_w,
-                            "height": max_line_h,
-                        }
-                    )
-                    current_line = []
-                    current_w = 0
-                    max_line_h = 0
-
-                x_offset = current_w if not current_line else current_w + space_width
-                current_line.append(
-                    {
-                        "text": w_dict["word"],
-                        "plan": plan,
-                        "w": w_len,
-                        "h": h_len,
-                        "x_offset": x_offset,
-                        "start": max(0, w_dict["start"] - start_clip),
-                        "end": min(end_clip - start_clip, w_dict["end"] - start_clip),
-                    }
-                )
-
-                current_w = x_offset + w_len
-                max_line_h = max(max_line_h, h_len)
-
-            if current_line:
-                lines.append(
-                    {"words": current_line, "width": current_w, "height": max_line_h}
-                )
-
-            line_spacing = 15
-            total_stack_h = (
-                sum(l["height"] for l in lines) + (len(lines) - 1) * line_spacing
-            )
+            times = [(w["start"] - start_clip, w["end"] - start_clip) for w in seg["words"]]
+            windows = list(subtitle_core.karaoke_windows(times, seg_s, seg_e)) if pakai_karaoke else times
+            lines = list(typography_core.wrap_words(measure_words(seg["words"]), max_line_width))
+            stack_height = sum(line.height for line in lines) + (len(lines) - 1) * line_spacing
             if rasio == "split":
-                current_y = (play_res_y - total_stack_h) / 2
+                current_y = (play_res_y - stack_height) / 2
             else:
-                current_y = play_res_y - margin_v - total_stack_h
+                current_y = play_res_y - margin_v - stack_height
 
             for line in lines:
-                start_x = (play_res_x - line["width"]) / 2
-                
+                center = play_res_x / 2
                 if get_x_func and cfg.dev_mode and source_dim:
-                    sw, sh = source_dim
-                    # Reference time: midpoint of the current segment/line
-                    t_ref = line["words"][0]["start"] + start_clip
-                    center_x_src = get_x_func(t_ref)
-                    # Target center in PlayResX (1920)
-                    target_center_x = center_x_src * (play_res_x / sw)
-                    start_x = target_center_x - (line["width"] / 2)
-
-                line_y = current_y + line["height"]
-
-                for w_data in line["words"]:
-                    word_x = start_x + w_data["x_offset"] + (w_data["w"] / 2)
-                    w_appear_ms = int((w_data["start"] - seg_s) * 1000)
-                    w_end_ms = int((w_data["end"] - seg_s) * 1000)
-
-                    if w_data["plan"]:
-                        w_style = w_data["plan"].get("style", "khusus")
-                        w_anim = w_data["plan"].get("animasi", "bounce_pop")
-                        target_scale = get_scale_value(
-                            w_data["plan"].get("scale_level", 2)
-                        )
-                        font_info = (
-                            font_khusus_dict if w_style == "khusus" else font_utama_dict
-                        )
-                        f_tag = build_font_tag(font_info)
-                        c_tag = f"\\c{warna_khusus}"
-                    else:
-                        w_anim = "none"
-                        target_scale = 100
-                        f_tag = build_font_tag(font_utama_dict)
-                        c_tag = "\\c&HFFFFFF&"
-
-                    t_start = w_appear_ms
-                    t_pop = w_appear_ms + 80
-                    t_settle = w_appear_ms + 150
-
+                    ref = max(0, windows[line.first_index][0]) + start_clip
+                    center = get_x_func(ref) * (play_res_x / source_dim[0])
+                start_x = center - line.width / 2
+                line_y = current_y + line.height
+                for box, offset in line.words:
+                    x, y = int(start_x + offset + box.width / 2), int(line_y)
+                    begin, stop = windows[box.index]
+                    start_ms = int((max(0, begin) - seg_s) * 1000)
+                    style = box.emphasis
+                    color = rf"\c&H{typography_core.WHITE}&"
                     if pakai_karaoke:
-                        pos_tag = f"\\pos({int(word_x)},{int(line_y)})"
-                        c_tag = "\\c&HFFFFFF&"
-                        anim_tag = f"\\fscx{target_scale}\\fscy{target_scale}\\t({t_start},{t_start},\\c&H00FFFF&)\\t({w_end_ms},{w_end_ms},\\c&HFFFFFF&)"
+                        end_ms = int((min(end_clip - start_clip, stop) - seg_s) * 1000)
+                        pos = typography_core.position(x, y)
+                        tags = typography_core.karaoke_tags(style.scale, start_ms, end_ms)
                     else:
-                        if w_anim == "stagger_up":
-                            y_start = int(line_y + 30)
-                            pos_tag = f"\\move({int(word_x)},{y_start},{int(word_x)},{int(line_y)},{t_start},{t_settle})"
-                            anim_tag = f"\\alpha&HFF&\\fscx{target_scale}\\fscy{target_scale}\\t({t_start},{t_start},\\alpha&H00&)"
-                        elif w_anim == "bounce_pop":
-                            init_scale = int(target_scale * 0.7)
-                            overshoot = int(target_scale * 1.15)
-                            pos_tag = f"\\pos({int(word_x)},{int(line_y)})"
-                            anim_tag = (
-                                f"\\alpha&HFF&\\fscx{init_scale}\\fscy{init_scale}"
-                                f"\\t({t_start},{t_start},\\alpha&H00&)"
-                                f"\\t({t_start},{t_pop},\\fscx{overshoot}\\fscy{overshoot})"
-                                f"\\t({t_pop},{t_settle},\\fscx{target_scale}\\fscy{target_scale})"
-                            )
-                        else:
-                            pos_tag = f"\\pos({int(word_x)},{int(line_y)})"
-                            anim_tag = f"\\alpha&HFF&\\fscx{target_scale}\\fscy{target_scale}\\t({t_start},{t_start},\\alpha&H00&)"
+                        if style.is_keyword:
+                            color = rf"\c{warna_khusus}"
+                        pos, tags = typography_core.plain_tags(style, x, y, rise=30, delay_ms=start_ms)
 
-                    event_text = (
-                        f"{{\\an2{pos_tag}{f_tag}{c_tag}{anim_tag}}}{w_data['text']}"
-                    )
-                    f.write(
-                        f"Dialogue: 0,{fmt_time(seg_s)},{fmt_time(seg_e)},Default,,0,0,0,,{event_text}\n"
-                    )
-
-                current_y += line["height"] + line_spacing
-
-
+                    event = rf"{{\an2{pos}{style.font_tag()}{color}{tags}}}{box.text}"
+                    f.write(f"Dialogue: 0,{fmt_time(seg_s)},{fmt_time(seg_e)},Default,,0,0,0,,{event}\n")
+                current_y += line.height + line_spacing

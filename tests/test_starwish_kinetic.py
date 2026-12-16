@@ -71,6 +71,19 @@ def test_karaoke_stays_visible_and_only_highlights_active_word(tmp_path, timed):
                       ["0:00:00.80", "0:00:01.50"]]
 
 
+@pytest.mark.parametrize("advanced", [False, True])
+def test_karaoke_windows_match_through_overlap_and_pause(tmp_path, advanced):
+    from caption_timing import Cue, Word, write_captions
+
+    cue = Cue(0, 3, "satu dua tiga", (Word(0, 1.2, "satu"), Word(1, 1.5, " dua"), Word(2.0, 3, " tiga")))
+    ass = tmp_path / "clip.ass"
+    write_captions([cue], tmp_path / "clip.srt", ass, "HORMOZI", advanced_text=advanced)
+    active = [line.split(",")[1:3] for line in ass.read_text(encoding="utf-8").splitlines()
+              if line.startswith("Dialogue:") and r"\1c&H00FFFF&" in line]
+    assert sorted(active) == [["0:00:00.00", "0:00:01.00"], ["0:00:01.00", "0:00:01.50"],
+                              ["0:00:02.00", "0:00:03.00"]]
+
+
 def test_long_word_fits_at_bounce_peak_and_escapes_ass(tmp_path):
     from caption_timing import Cue, Word, write_captions
 

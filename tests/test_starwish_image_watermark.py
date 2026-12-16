@@ -59,7 +59,6 @@ def test_only_one_valid_named_static_png_is_accepted(tmp_path, problem):
     ({"padding": 48, "position": "center"}, "x=144:y=144"),
 ])
 def test_logo_padding_in_output_pixels(tmp_path, options, anchor):
-    pytest.importorskip("cv2")
     from watermark import image_overlay, normalize_watermark
 
     logo = Image.new("RGBA", (72, 72), "red")

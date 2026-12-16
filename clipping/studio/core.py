@@ -30,6 +30,7 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
+from clipping import hook_core, thumbnail_core, trim_core, video_effects_core, voiceover_core
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
@@ -262,115 +263,52 @@ def proses_klip(
                 broll_aktif.append(br_copy)
 
     std_p = get_ts_encode_args(video_encoder, fps=30)
+    segment_temps = []
 
     try:
         # HOOK
         render_stage = "hook"
-        hook_v2_data = clip.get("hook_v2", {})
+        hook_v2_data = clip.get("hook_v2") or {}
         # Hook V2 is independent of --no-hook (which only disables v1 teaser)
         use_hook_v2 = getattr(cfg, "hook_v2", False)
 
         if use_hook_v2:
             print("   📸 [Hook V2] Rendering Multi-Hook Intro...")
-            h_ts_parts = []
-            items = hook_v2_data.get("items", []) if hook_v2_data else []
-
-            # Fallback: if AI didn't provide hook_v2 items, generate from hook timing
+            items = hook_v2_data.get("items")
+            requested = getattr(cfg, "hook_v2_items", hook_core.DEFAULT_HOOK_V2_ITEMS)
+            parts = hook_core.studio_excerpts(items, h_start, h_end, requested)
             if not items:
-                num_items = getattr(cfg, "hook_v2_items", 3)
-                hook_total = h_end - h_start
-                chunk_dur = max(0.5, hook_total / num_items)
-                items = []
-                for fi in range(num_items):
-                    fi_start = h_start + fi * chunk_dur
-                    fi_end = min(fi_start + chunk_dur, h_end)
-                    if fi_end <= fi_start:
-                        break
-                    items.append({"start_time": fi_start, "end_time": fi_end, "text": ""})
-                print(f"   ⚠️ [Hook V2] AI tidak memberi items, fallback ke {len(items)} potongan dari hook timing.")
-
-            out_w_v2, out_h_v2 = _get_render_dims(cfg, rasio, source_h=sh)
-            flash_dur = getattr(cfg, "white_flash_duration", 0.12)
-
-            for i, item in enumerate(items):
-                item_start = float(item["start_time"])
-                item_end = float(item["end_time"])
-                item_silent = f"h_v2_silent_{rank}_{i}.mp4"
-                item_ts = f"h_v2_ts_{rank}_{i}.ts"
-
-                # Render visual (face-tracked crop)
-                buat_video_hybrid(
-                    file_hook_src, item_silent,
-                    item_start, item_end, rasio, cfg,
-                    label=f"Rank {rank} HookV2 Item {i}",
-                )
-
-                # Build video filter + audio mux
-                vf_parts = []
-                if cfg.video_sharpen:
-                    vf_parts.append("unsharp=5:5:0.5:5:5:0.0")
-
-                cmd_item = [
-                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-i", item_silent,
-                    "-ss", str(item_start), "-to", str(item_end),
-                    "-i", file_hook_src,
-                    "-map", "0:v:0", "-map", "1:a:0",
-                ]
-                if vf_parts:
-                    cmd_item += ["-vf", ",".join(vf_parts)]
-                cmd_item += std_p
-
-                cmd_item_full = build_ffmpeg_progress_cmd(cmd_item, item_ts)
-                run_ffmpeg_with_progress(
-                    cmd_item_full, item_end - item_start,
-                    label=f"Rank {rank} HookV2 FFmpeg {i}",
-                )
-                h_ts_parts.append(item_ts)
-
-                # Transition between items AND after the last item (before main clip)
-                trans_mp4 = f"h_v2_trans_{rank}_{i}.mp4"
-                trans_ts = f"h_v2_trans_{rank}_{i}.ts"
-                trans_type = hook_v2_data.get("transition", {}).get("type", "white_flash") if hook_v2_data else "white_flash"
-                if "glitch" in trans_type:
-                    v2_helpers.create_glitch_transition(
-                        trans_mp4, duration=flash_dur,
-                        width=out_w_v2, height=out_h_v2,
+                print(f"   ⚠️ [Hook V2] AI tidak memberi items, fallback ke {len(parts)} potongan dari hook timing.")
+            flash = hook_core.transition_frames(getattr(cfg, "white_flash_duration", hook_core.DEFAULT_FLASH_SECONDS))
+            # AI picks are absolute timestamps. A custom hook uses a separate file.
+            source_start, source_end = (m_start, m_end) if items else (h_start, h_end)
+            if custom_hook:
+                source_start, source_end = 0, vid_duration
+            spans = hook_core.intro_spans(parts, flash_frames=flash, source_start=source_start, source_end=source_end)
+            trans_type = hook_v2_data.get("transition", {}).get("type", "white_flash")
+            crops = []
+            try:
+                for i, span in enumerate(spans):
+                    item_silent = f"h_v2_silent_{rank}_{i}.mp4"
+                    crops.append(item_silent)
+                    buat_video_hybrid(
+                        file_hook_src, item_silent, span.start, span.end, rasio, cfg,
+                        label=f"Rank {rank} HookV2 Item {i}",
                     )
-                else:
-                    v2_helpers.create_white_flash_transition(
-                        trans_mp4, duration=flash_dur,
-                        width=out_w_v2, height=out_h_v2,
+                if spans:
+                    cmd = v2_helpers.intro_command(
+                        file_hook_src, crops, spans, glitch="glitch" in trans_type, sharpen=cfg.video_sharpen,
                     )
-                # Convert to .ts for concat (stream copy — already encoded by v2_helpers)
-                subprocess.run(
-                    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                     "-i", trans_mp4, "-c", "copy",
-                     "-bsf:v", "h264_mp4toannexb",
-                     "-f", "mpegts", trans_ts],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-                h_ts_parts.append(trans_ts)
-                lbl = f"Transisi {i+1}" if i < len(items) - 1 else "Transisi akhir"
-                print(f"      ⚡ {lbl} ({trans_type}) berhasil ditambahkan.")
-
-            # Concat all hook v2 pieces into h_ts
-            if h_ts_parts:
-                concat_str = "concat:" + "|".join(h_ts_parts)
-                subprocess.run(
-                    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                     "-i", concat_str, "-c", "copy", h_ts],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-
-            # Cleanup temp files
-            for tf in h_ts_parts:
-                if os.path.exists(tf):
-                    os.remove(tf)
-            for i in range(len(items)):
-                for ext_f in [f"h_v2_silent_{rank}_{i}.mp4", f"h_v2_trans_{rank}_{i}.mp4"]:
-                    if os.path.exists(ext_f):
-                        os.remove(ext_f)
+                    rc, errors = run_ffmpeg_with_progress(
+                        build_ffmpeg_progress_cmd(cmd + std_p, h_ts), spans[-1].next_frame / hook_core.FPS,
+                        label=f"Rank {rank} Hook V2",
+                    )
+                    if rc != 0:
+                        raise RuntimeError("FFmpeg Hook V2 gagal:\n" + "\n".join(errors))
+            finally:
+                for crop in crops:
+                    if os.path.exists(crop):
+                        os.remove(crop)
 
         elif aktif_hook:
             get_x_h = None
@@ -434,7 +372,7 @@ def proses_klip(
                 vf_hook_list = []
             
             if cfg.video_sharpen:
-                vf_hook_list.append("unsharp=5:5:0.5:5:5:0.0")
+                vf_hook_list.append(video_effects_core.SHARPEN)
             
             vf_hook = ",".join(vf_hook_list) if vf_hook_list else None
 
@@ -470,50 +408,52 @@ def proses_klip(
 
         # MAIN
         render_stage = "main"
-        keep_segments = clip.get("keep_segments")
-        use_segments = (
-            keep_segments
-            and len(keep_segments) > 1
-            and not getattr(cfg, "no_segment_trim", False)
-        )
-
-        if use_segments:
-            print(f"   📸 [Main] Rendering {len(keep_segments)} segments (smart trim)...")
+        # Use cropped footage before ASS, hooks and narration are added.
+        cover_sources = []
+        spans = trim_core.studio_spans(clip, cfg, m_start, m_end)
+        if spans:
+            print(f"   📸 [Main] Rendering {len(spans)} segments (smart trim)...")
+            segments = trim_core.source_segments(m_start, m_end, spans)
+            cuts = trim_core.removed_spans(spans, trim_core.frame_count(m_end - m_start))
+            kept_frames = sum(b - a for a, b in spans)
+            seg_total_dur = kept_frames / trim_core.FPS
             seg_ts_parts = []
 
-            for idx, seg in enumerate(keep_segments):
-                s_start = float(seg["start_time"])
-                s_end = float(seg["end_time"])
+            for idx, (seg, (first, stop)) in enumerate(zip(segments, spans)):
+                s_start, s_end = seg["start_time"], seg["end_time"]
                 s_silent = f"m_seg_silent_{rank}_{idx}.mp4"
                 s_ass = f"m_seg_ass_{rank}_{idx}.ass"
                 s_ts = f"m_seg_ts_{rank}_{idx}.ts"
+                segment_temps.extend((s_silent, s_ass, s_ts))
+                cover_sources.append((s_silent, stop - first))
 
                 # Render visual per segment
+                overlays = broll.segment_broll(broll_aktif, m_start, first, stop, cuts)
                 if use_split:
                     get_x_main = buat_video_split_screen(
                         cfg.file_video_asli, s_silent, s_start, s_end,
                         rasio, diarization_data, cfg,
                         label=f"Rank {rank} Seg {idx} SplitScreen",
-                        broll_data=broll_aktif,
+                        broll_data=overlays,
                     )
                 elif use_camera_switch:
                     get_x_main = buat_video_camera_switch(
                         cfg.file_video_asli, s_silent, s_start, s_end,
                         rasio, diarization_data, cfg,
                         label=f"Rank {rank} Seg {idx} CameraSwitch",
-                        broll_data=broll_aktif,
+                        broll_data=overlays,
                     )
                 else:
                     get_x_main = buat_video_hybrid(
                         cfg.file_video_asli, s_silent, s_start, s_end,
-                        rasio, cfg, broll_aktif,
+                        rasio, cfg, overlays,
                         label=f"Rank {rank} Seg {idx} Hybrid",
                     )
 
                 # Subtitle for this segment
                 if not cfg.no_subs:
                     buat_file_ass(
-                        data_segmen, s_start, s_end, s_ass, rasio, cfg,
+                        trim_core.segment_dialogue(data_segmen, s_start, s_end), s_start, s_end, s_ass, rasio, cfg,
                         typography_plan=typography_plan, gunakan_advanced=True,
                         get_x_func=get_x_main, source_dim=source_dim,
                     )
@@ -521,44 +461,39 @@ def proses_klip(
                 esc_ass_seg = escape_ffmpeg_filter_value(os.path.abspath(s_ass)) if not cfg.no_subs else ""
                 esc_fontsdir_seg = escape_ffmpeg_filter_value(os.path.abspath(cfg.font_dir))
 
-                vf_seg_parts = [f"subtitles={esc_ass_seg}:fontsdir={esc_fontsdir_seg}"] if not cfg.no_subs else []
+                vf_seg_parts = [f"fps={trim_core.FPS},tpad=stop_mode=clone:stop=-1,trim=end_frame={stop-first}"]
+                if not cfg.no_subs:
+                    vf_seg_parts.append(f"subtitles={esc_ass_seg}:fontsdir={esc_fontsdir_seg}")
                 if cfg.video_sharpen:
-                    vf_seg_parts.append("unsharp=5:5:0.5:5:5:0.0")
+                    vf_seg_parts.append(video_effects_core.SHARPEN)
 
+                # Encode each cropped picture independently. Joining AAC per
+                # segment would insert a new encoder delay at every splice.
                 cmd_s = [
                     "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-i", s_silent,
-                    "-ss", str(s_start), "-to", str(s_end),
-                    "-i", cfg.file_video_asli,
-                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-i", s_silent, "-an", "-vf", ",".join(vf_seg_parts), *std_p,
                 ]
-                if vf_seg_parts:
-                    cmd_s += ["-vf", ",".join(vf_seg_parts)]
-                cmd_s += std_p
-
-                cmd_s_full = build_ffmpeg_progress_cmd(cmd_s, s_ts)
-                run_ffmpeg_with_progress(
-                    cmd_s_full, s_end - s_start,
+                rc_s, err_s = run_ffmpeg_with_progress(
+                    build_ffmpeg_progress_cmd(cmd_s, s_ts), (stop - first) / trim_core.FPS,
                     label=f"Rank {rank} Seg FFmpeg {idx}",
                 )
+                if rc_s != 0:
+                    raise RuntimeError(f"FFmpeg segment {idx + 1} gagal:\n" + "\n".join(err_s))
                 seg_ts_parts.append(s_ts)
 
-            # Concat all segments into m_ts
-            concat_str_seg = "concat:" + "|".join(seg_ts_parts)
-            subprocess.run(
-                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                 "-i", concat_str_seg, "-c", "copy", m_ts],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-
-            # Cleanup segment temps
-            for tf in seg_ts_parts:
-                if os.path.exists(tf):
-                    os.remove(tf)
-            for idx in range(len(keep_segments)):
-                for ext_f in [f"m_seg_silent_{rank}_{idx}.mp4", f"m_seg_ass_{rank}_{idx}.ass"]:
-                    if os.path.exists(ext_f):
-                        os.remove(ext_f)
+            # Audio is cut on the same frame grid as Starwish, then encoded once.
+            # Only the main clip enters this graph. The hook stays intact.
+            _, audio = trim_core.trim_filters(cuts)
+            samples = kept_frames * trim_core.AUDIO_RATE // trim_core.FPS
+            cmd_join = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", "concat:" + "|".join(seg_ts_parts),
+                "-ss", str(m_start), "-t", str(m_end - m_start), "-i", cfg.file_video_asli,
+                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                "-af", f"{audio},apad,atrim=end_sample={samples}", "-c:a", "aac", "-ac", "2",
+                "-f", "mpegts", m_ts,
+            ]
+            subprocess.run(cmd_join, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
             # Skip the standard MAIN render + subtitle/BGM encoding loop
             # and go directly to BGM application on the concatenated result
@@ -583,7 +518,6 @@ def proses_klip(
             if aktif_bgm and file_bgm:
                 print("   🎵 Applying BGM to segmented clip...")
                 m_ts_bgm = f"m_bgm_{rank}.ts"
-                seg_total_dur = sum(float(s["end_time"]) - float(s["start_time"]) for s in keep_segments)
                 bgm_mode = getattr(cfg, "bgm_mode", "ducking")
                 filter_complex_seg = build_bgm_filter(
                     bgm_mode, cfg.bgm_base_volume,
@@ -605,6 +539,7 @@ def proses_klip(
 
         else:
             # Standard MAIN render (full start_time → end_time)
+            cover_sources.append((m_silent, trim_core.frame_count(m_end - m_start)))
             if use_split:
                 print("   📸 [Main] Split-screen render (Visual)...")
                 get_x_main = buat_video_split_screen(
@@ -645,8 +580,6 @@ def proses_klip(
                     label=f"Rank {rank} Main",
                 )
 
-            vo_data = clip.get("voiceover")
-            
             if not cfg.no_subs:
                 buat_file_ass(
                     data_segmen,
@@ -693,7 +626,7 @@ def proses_klip(
                 
                 v_filter_parts = [f"subtitles={esc_ass_main}:fontsdir={esc_fontsdir}"] if not cfg.no_subs else []
                 if cfg.video_sharpen:
-                    v_filter_parts.append("unsharp=5:5:0.5:5:5:0.0")
+                    v_filter_parts.append(video_effects_core.SHARPEN)
                 
                 v_filter = ",".join(v_filter_parts) if v_filter_parts else "null"
 
@@ -756,7 +689,7 @@ def proses_klip(
             try:
                 subprocess.run([
                     "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-ss", str(m_start), "-i", cfg.file_video_asli,
+                    "-ss", str(segments[0]["start_time"] if spans else m_start), "-i", cfg.file_video_asli,
                     "-vframes", "1", "-q:v", "2", frame_path
                 ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             except subprocess.CalledProcessError as e:
@@ -768,10 +701,11 @@ def proses_klip(
                     "ffprobe", "-v", "error", "-show_entries", "format=duration",
                     "-of", "default=noprint_wrappers=1:nokey=1", vo_data["audio_path"]
                 ], stdout=subprocess.PIPE, text=True, check=True)
-                vo_duration = float(res.stdout.strip()) + 0.5
-            except Exception as e:
+                vo_frames = voiceover_core.studio_frames(float(res.stdout.strip()), ())
+            except (OSError, subprocess.SubprocessError, ValueError) as e:
                 _trace_render_failure(e, "voiceover_duration", rank, fallback=True)
-                vo_duration = float(vo_data["segments"][-1]["end"]) + 0.5 if vo_data.get("segments") else 5.0
+                vo_frames = voiceover_core.studio_frames(None, vo_data.get("segments"))
+            vo_duration = vo_frames / voiceover_core.FPS
             
             # Generate for both normal and dev dual if needed
             out_targets_vo = [vo_ts] if not dev_dual else [vo_ts, vo_ts_dev]
@@ -813,29 +747,8 @@ def proses_klip(
                 glow_mode = getattr(cfg, "edge_glow_mode", "smooth")
                 print(f"   ✨ [VO] Generating ambient edge glow (mode={glow_mode})...")
 
-                if glow_mode == "full":
-                    # Render full duration — no loop needed, zero stutter
-                    glow_dur = vo_duration
-                    glow_seamless = False
-                    glow_needs_loop = False
-                elif glow_mode == "smooth":
-                    # 10s loop with seamless speed adjustment
-                    glow_dur = min(10.0, vo_duration)
-                    glow_seamless = True
-                    glow_needs_loop = glow_dur < vo_duration
-                else:  # "default" — original behavior
-                    glow_dur = min(10.0, vo_duration)
-                    glow_seamless = False
-                    glow_needs_loop = glow_dur < vo_duration
-
-                generate_edge_glow_video(
-                    glow_path, vo_w, vo_h,
-                    duration=glow_dur,
-                    fps=30,
-                    glow_speed=0.15,
-                    opacity=0.45,
-                    seamless_loop=glow_seamless,
-                )
+                vo_glow = video_effects_core.glow_plan(vo_duration, glow_mode)
+                vo_glow.generate(generate_edge_glow_video, glow_path, vo_w, vo_h)
 
                 # Build filter: bg_frame → overlay glow → overlay spectrum → [subtitles]
                 
@@ -852,7 +765,7 @@ def proses_klip(
                 # Smoothness visual
                 # Pakai 30 kalau render final 30fps
                 # Pakai 60 kalau render final 60fps
-                wave_rate = 30
+                wave_rate = voiceover_core.FPS
                 
                 # Biar tidak terlalu ramai
                 wave_lowpass = 300      # 250-400 cocok untuk VO
@@ -914,13 +827,13 @@ def proses_klip(
                 
                     f"[2:v]scale={vo_w}:{vo_h}[glow_scaled]; "
                 
-                    f"[v_bg][glow_scaled]blend=all_mode=screen:shortest=1[v_glowed]; "
+                    f"[v_bg][glow_scaled]{video_effects_core.SCREEN_BLEND}[v_glowed]; "
                 
-                    f"[1:a]asplit=2[vo_a][vo_wave_in]; "
+                    f"[1:a]{voiceover_core.narration_filter(vo_frames)},asplit=2[vo_a][vo_wave_in]; "
                 
                     f"{wave_filter}"
                 
-                    f"[v_glowed][wave_v]overlay={wave_x}:{wave_y}:shortest=1{overlay_out}"
+                    f"[v_glowed][wave_v]overlay={wave_x}:{wave_y},trim=end_frame={vo_frames}{overlay_out}"
                     f"{ass_vo_filter}"
                 )
                 
@@ -929,7 +842,7 @@ def proses_klip(
                     "-loop", "1", "-framerate", "30", "-i", frame_path,
                     "-i", vo_data["audio_path"],
                 ]
-                if glow_needs_loop:
+                if vo_glow.loop:
                     cmd_vo_base.extend(["-stream_loop", "-1", "-i", glow_path])
                 else:
                     cmd_vo_base.extend(["-i", glow_path])
@@ -943,7 +856,7 @@ def proses_klip(
                     audio_filter_vo = (
                         f"[3:a]volume={bgm_vol}[bgm_vol]; "
                         f"[vo_a]volume={vo_vol}[vo_loud]; "
-                        f"[bgm_vol][vo_loud]amix=inputs=2:duration=first:dropout_transition=2[a_out]"
+                        f"[bgm_vol][vo_loud]amix=inputs=2:duration=shortest:dropout_transition=2[a_out]"
                     )
                     v_filter_vo += f"; {audio_filter_vo}"
                 else:
@@ -1049,43 +962,25 @@ def proses_klip(
                 glow_full_path = os.path.join(cfg.outputs_dir, f"glow_full_{rank}.mp4")
                 glow_mode_fc = getattr(cfg, "edge_glow_mode", "smooth")
 
-                if glow_mode_fc == "full":
-                    glow_fc_dur = clip_dur
-                    glow_fc_seamless = False
-                    glow_fc_needs_loop = False
-                elif glow_mode_fc == "smooth":
-                    glow_fc_dur = min(10.0, clip_dur)
-                    glow_fc_seamless = True
-                    glow_fc_needs_loop = glow_fc_dur < clip_dur
-                else:  # "default"
-                    glow_fc_dur = min(10.0, clip_dur)
-                    glow_fc_seamless = False
-                    glow_fc_needs_loop = glow_fc_dur < clip_dur
-
-                generate_edge_glow_video(
-                    glow_full_path, gw, gh,
-                    duration=glow_fc_dur,
-                    fps=30,
-                    glow_speed=0.15,
-                    opacity=0.45,
-                    seamless_loop=glow_fc_seamless,
-                )
+                full_glow = video_effects_core.glow_plan(clip_dur, glow_mode_fc)
+                full_glow.generate(generate_edge_glow_video, glow_full_path, gw, gh)
 
                 # Overlay via FFmpeg blend=screen
                 tmp_glowed = final_path + ".glowed.mp4"
                 cmd_glow = [
                     "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                     "-i", final_path,
-                ] + (["-stream_loop", "-1"] if glow_fc_needs_loop else []) + [
+                ] + (["-stream_loop", "-1"] if full_glow.loop else []) + [
                     "-i", glow_full_path,
-                    "-filter_complex",
-                    f"[1:v]scale={gw}:{gh}[glow]; [0:v][glow]blend=all_mode=screen:shortest=1[v_out]",
+                    "-filter_complex", video_effects_core.studio_glow_filter(gw, gh),
                     "-map", "[v_out]", "-map", "0:a?",
+                    # Keep the existing timestamps and AAC. The segment preset would
+                    # force a new 30 fps clock, re-encode audio and write MPEG-TS.
+                    *video_encoder["args"], "-pix_fmt", "yuv420p",
+                    "-fps_mode", "passthrough", "-enc_time_base", video_effects_core.STUDIO_TIME_BASE,
                     "-c:a", "copy",
-                    "-t", str(clip_dur),
+                    "-t", str(clip_dur), "-movflags", "+faststart", tmp_glowed,
                 ]
-                cmd_glow += std_p
-                cmd_glow.append(tmp_glowed)
 
                 try:
                     subprocess.run(cmd_glow, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -1102,7 +997,8 @@ def proses_klip(
 
         render_stage = "thumbnail"
         judul_thumbnail = judul_en or judul or f"Highlight {rank}"
-        buat_thumbnail(out_vid, out_thm, judul_thumbnail, cfg)
+        part, frame = thumbnail_core.pick_frame([count for _, count in cover_sources])
+        buat_thumbnail(cover_sources[part][0], out_thm, judul_thumbnail, cfg, frame / thumbnail_core.FPS)
 
         manifest_item["status"] = "success"
         manifest_item["video_exists"] = os.path.exists(out_vid)
@@ -1130,7 +1026,7 @@ def proses_klip(
         return manifest_item
 
     finally:
-        files_to_remove = [h_ts, m_ts, a_hook, a_main, h_silent, m_silent]
+        files_to_remove = [h_ts, m_ts, a_hook, a_main, h_silent, m_silent, *segment_temps]
         if dev_dual:
             files_to_remove.extend([h_ts_dev, m_ts_dev, m_silent.replace(".ts", "_dev.ts")])
             

@@ -1,12 +1,11 @@
 """Podcast framing on the 30 fps render clock, optionally guided by speaker turns."""
 
 from itertools import chain
-from math import ceil, copysign
 from operator import attrgetter
 from typing import NamedTuple
 
 from framing import DEFAULT_TRACK_DEADZONE, MODEL_PATH, SAMPLE_RATE, detector_frames, face_candidates, validate_track_deadzone
-from visual_layout import choose_face_layout, surrounding_samples
+from studio_core import framing_module, speaker_module, studio_module
 from video_quality import VideoQuality
 
 
@@ -20,6 +19,7 @@ class Layout(NamedTuple):
 
 
 CENTER = (0.5, 0.5)
+_layout = studio_module("visual_layout")
 
 
 def distinct_faces(candidates):
@@ -44,12 +44,9 @@ def distinct_faces(candidates):
 
 
 def _follow(old, face, snap, deadzone):
-    target = (face.center, face.y)
-    if snap:
-        return target
-    # As in Studio, follow only the distance outside the safe zone.
-    return tuple(a + 0.45 * copysign(max(0, abs(b - a) - radius), b - a)
-                 for a, b, radius in zip(old, target, deadzone))
+    return framing_module().follow_center(
+        old, (face.center, face.y), deadzone=deadzone, smoothing=0.45, reset=snap,
+    )
 
 
 def plan_layout(observations, *, track_deadzone=DEFAULT_TRACK_DEADZONE, aspect=16/9):
@@ -77,7 +74,7 @@ def plan_layout(observations, *, track_deadzone=DEFAULT_TRACK_DEADZONE, aspect=1
         history.append(count)
         history = history[-3:]
         stable = max(history, key=history.count)
-        layout, reset = choose_face_layout(current, count, stable, cut, cut or t - last_switch >= 0.5)
+        layout, reset = _layout.choose_face_layout(current, count, stable, cut, cut or t - last_switch >= 0.5)
         if faces:
             last_seen = t
         elif cut or t - last_seen >= 1:
@@ -124,7 +121,7 @@ def sample_layout(source, seek, length, video_index, ffmpeg, input_options, mode
 
 
 def _motion_span(points, time):
-    left, right = surrounding_samples(points, time, attrgetter("time"))
+    left, right = _layout.surrounding_samples(points, time, attrgetter("time"))
     return (left, left) if right.cut or right.split != left.split else (left, right)
 
 
@@ -134,33 +131,28 @@ def layout_at(points, time):
         return left
     fraction = (time - left.time) / (right.time - left.time)
 
-    def between(a, b):
-        return tuple(x + fraction * (y - x) for x, y in zip(a, b))
-
-    return Layout(time, left.split, between(left.top, right.top), between(left.bottom, right.bottom), dim=left.dim)
+    between = framing_module().interpolate
+    return Layout(time, left.split, between(left.top, right.top, fraction),
+                  between(left.bottom, right.bottom, fraction), dim=left.dim)
 
 
 def focus_layout(points, start, end, focus):
     """Apply supplied speech turns to the two visible faces before timeline edits."""
-    def frame_time(t):
-        return ceil((t - start) * 30 - 1e-7) / 30
-
-    turns = [(frame_time(max(start, t["start"])), frame_time(min(end, t["end"])), t["speaker"], t["side"])
-             for t in focus["turns"] if t["start"] < end and t["end"] > start]
-    if not turns:
+    speech = speaker_module().clip_timeline(focus["turns"], start, end, with_side=True)
+    boundaries = speech.boundaries
+    if not boundaries:
         return points
     # Insert speech boundaries between detector samples. The same points drive
     # full clips, hook excerpts, thumbnails and any subsequent silence trims.
     samples = {p.time: p for p in points}
-    for a, b, _, _ in turns:
-        for t in (a, b):
-            if 0 < t < end - start and t not in samples:
-                samples[t] = layout_at(points, t)._replace(time=t, cut=False)
+    for t in boundaries:
+        if 0 < t < end - start and t not in samples:
+            samples[t] = layout_at(points, t)._replace(time=t, cut=False)
     result = []
     previous = None
     for t, p in sorted(samples.items()):
-        active = {(speaker, side) for a, b, speaker, side in turns if a <= t < b}
-        side = next(iter(active))[1] if p.split and len(active) == 1 else None
+        active = speech.solo_at(t) if p.split else None
+        side = active[1] if active else None
         if side not in ("left", "right"):
             side = None
         if focus["mode"] == "switch":

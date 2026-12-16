@@ -1,16 +1,15 @@
 """Watermark settings shared by the harness and FFmpeg renderer."""
 
-from pathlib import Path
 import re
-import runpy
-from types import SimpleNamespace
 import warnings
 
-POSITIONS = ("top-left", "top-center", "top-right", "center-left", "center",
-             "center-right", "bottom-left", "bottom-center", "bottom-right")
+from studio_core import watermark_module
+
+_core = watermark_module()
+POSITIONS = _core.POSITIONS
 DEFAULT_POSITION = "top-right"
-DEFAULT_OPACITY = 70
-DEFAULT_SCALE = 15
+DEFAULT_OPACITY = _core.DEFAULT_OPACITY
+DEFAULT_SCALE = _core.DEFAULT_SCALE
 
 
 def normalize_watermark(value, *, short_edge=None):
@@ -92,27 +91,11 @@ def take_logo(files, root, name):
 
 def image_overlay(settings, rgba, stage, width, height, input_index):
     """Prepare the Studio logo once, then let FFmpeg repeat it on the video clock."""
-    from PIL import Image
-
-    agent = Path(__file__).resolve().parent
-    root = agent if (agent / "clipping").is_dir() else agent.parents[1]
-    studio = runpy.run_path(str(root / "clipping" / "studio" / "watermark.py"))
     padding = _padding(settings, width, height)
-    # The attachment was decoded above. Reuse Studio's sizing and anchor math.
-    renderer = studio["ImageWatermarkRenderer"](SimpleNamespace(
-        watermark_scale=settings["scale"], watermark_opacity=settings["opacity"],
-        watermark_position=settings["position"], watermark_padding=padding))
-    max_w, max_h = width - 2 * padding, height - 2 * padding
-    target_h = max(8, int(height * settings["scale"] / 100))
-    if target_h > max_h or target_h * rgba.width > max_w * rgba.height:
-        # Limit oversized logos before resizing to avoid clipping wide wordmarks.
-        factor = min(max_w / rgba.width, max_h / rgba.height)
-        size = (max(1, int(rgba.width * factor)), max(1, int(rgba.height * factor)))
-        scaled = rgba.resize(size, Image.Resampling.LANCZOS)
-    else:
-        scaled = renderer._scale_image(rgba, height)
-    x, y = renderer._calculate_position(width, height, *scaled.size)
-    scaled.putalpha(scaled.getchannel("A").point(lambda alpha: int(alpha * renderer.opacity)))
+    bounds = width - 2 * padding, height - 2 * padding
+    scaled = _core.scale_logo(rgba, height, settings["scale"], bounds=bounds)
+    x, y = _core.coordinates(settings["position"], padding, (width, height), scaled.size)
+    _core.apply_opacity(scaled, settings["opacity"] / 100)
     scaled.info.clear()
     path = stage / "watermark.png"
     scaled.save(path)
@@ -126,12 +109,11 @@ def image_overlay(settings, rgba, stage, width, height, input_index):
 def drawtext_filter(settings, stage, width, height):
     # FFmpeg reads literal UTF-8 text, including %, quotes and filter punctuation.
     (stage / "watermark.txt").write_text(settings["text"], encoding="utf-8")
-    position = settings["position"]
-    vertical, _, horizontal = position.partition("-")
     padding = _padding(settings, width, height)
-    x = {"left": str(padding), "right": f"w-tw-{padding}"}.get(horizontal, "(w-tw)/2")
-    y = {"top": str(padding), "bottom": f"h-th-{padding}"}.get(vertical, "(h-th)/2")
-    requested = settings.get("font_size") or round(height * 0.03)
+    x, y = _core.anchor_values(
+        settings["position"], (padding, "(w-tw)/2", f"w-tw-{padding}"), (padding, "(h-th)/2", f"h-th-{padding}"),
+    )
+    requested = settings.get("font_size") or round(height * _core.AUTO_FONT_RATIO)
     size = min(requested, height - 2 * padding, int((width - 2 * padding) / (1.25 * len(settings["text"]))))
     if size < 1:
         raise ValueError("Reduce watermark.padding or use shorter watermark.text to fit the output.")

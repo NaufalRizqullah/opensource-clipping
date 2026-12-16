@@ -1,6 +1,6 @@
-"""Run a single local CUDA llama.cpp server for all windows in one automatic job."""
+"""Share structured editing tasks across local llama.cpp and harness-backed models."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.client import HTTPConnection
 import json
 import os
@@ -106,9 +106,14 @@ def start_qwen():
                     proc.wait()
 
 
-if __name__ == "__main__":
+def main():
     transcript = sys.stdin.read()
-    with start_qwen() as model:
+    if directory := os.environ.get("OSC_AI_RELAY"):
+        from ai_relay import RemoteModel
+        session = nullcontext(RemoteModel(directory))
+    else:
+        session = start_qwen()
+    with session as model:
         if sys.argv[2] == "voiceover":
             from voiceover import write_script
             selected = write_script(json.loads(transcript), model)
@@ -123,8 +128,9 @@ if __name__ == "__main__":
             request = json.loads(transcript)
             selected = [generate_social(text, model, request["video_id"]) for text in request["excerpts"]]
         elif sys.argv[2] == "hook_v2":
-            from hook_v2 import select_items
-            selected = select_items(json.loads(transcript), model)
+            from hook_v2 import DEFAULT_HOOK_V2_ITEMS, select_items
+            count = int(sys.argv[3]) if len(sys.argv) > 3 else DEFAULT_HOOK_V2_ITEMS
+            selected = select_items(json.loads(transcript), model, count)
         elif sys.argv[2] == "broll":
             from broll_placement import choose_placement
             selected = choose_placement(json.loads(transcript), model)
@@ -133,6 +139,15 @@ if __name__ == "__main__":
             request = json.loads(transcript)
             selected = choose_cuts(request["candidates"], request["frames"], model)
         else:
-            source = sys.argv[3] if len(sys.argv) == 4 else None
-            selected = select_highlights(transcript, model, int(sys.argv[2]), social_video_id=source)
+            limits = {}
+            if "OSC_SELECTION_DEADLINE" in os.environ:
+                limits = {"selection_deadline": float(os.environ["OSC_SELECTION_DEADLINE"]),
+                          "calls_per_clip": int(os.environ["OSC_CALLS_PER_CLIP"])}
+            selected = select_highlights(transcript, model, int(sys.argv[2]),
+                                         social_metadata=sys.argv[3:4] == ["--social"],
+                                         video_id=sys.argv[4] if len(sys.argv) == 5 else None, **limits)
     Path(sys.argv[1]).write_text(json.dumps(selected, ensure_ascii=False), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

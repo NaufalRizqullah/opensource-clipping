@@ -87,7 +87,7 @@ def generate_social(excerpt, model, video_id=None):
                 messages[0]["content"] += "\nKeep every field short, complete and use unique tags."
         except (OSError, RuntimeError):
             break
-    return {"social_metadata_warnings": ["Qwen could not produce a valid draft for this clip."]}
+    return {"social_metadata_warnings": ["The model could not produce a valid draft for this clip."]}
 
 
 def preview_records(records):
@@ -95,5 +95,6 @@ def preview_records(records):
     if not any("youtube_title_final" in r or "social_metadata_warnings" in r for r in records):
         return []
     return [{"rank": index, "video": r["video"], "start_time": r["start_seconds"], "end_time": r["end_seconds"],
+             **({"archive": r["archive"]} if "archive" in r else {}),
              **{key: r[key] for key in (*SOCIAL_FIELDS, "viral_score") if key in r}}
             for index, r in enumerate(records, 1)]

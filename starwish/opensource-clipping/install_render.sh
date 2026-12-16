@@ -1,4 +1,16 @@
 set -eu
+sha256sum --check subtitle_core.sha256
+sha256sum --check hook_core.sha256
+sha256sum --check trim_core.sha256
+sha256sum --check broll_core.sha256
+sha256sum --check voiceover_core.sha256
+sha256sum --check thumbnail_core.sha256
+sha256sum --check framing_core.sha256
+sha256sum --check watermark_core.sha256
+sha256sum --check render_layout_core.sha256
+sha256sum --check video_effects_core.sha256
+sha256sum --check typography_core.sha256
+sha256sum --check speaker_core.sha256
 apt-get update
 apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core ca-certificates curl
 # MediaPipe's Python vision API imports OpenCV on Linux.
@@ -42,8 +54,7 @@ check_face 'Lora:style=Bold' Lora-Bold
 check_face Anton Anton-Regular
 check_face Roboto Roboto-Regular
 check_face 'Bebas Neue' BebasNeue-Regular
-python3 -m pip install --no-cache-dir --only-binary=:all: 'faster-whisper==1.2.1' 'ctranslate2==4.6.3' 'huggingface-hub>=0.21,<1'
-python3 -m pip install --no-cache-dir --only-binary=:all: 'mediapipe==0.10.32' 'opencv-contrib-python==4.11.0.86' 'pillow>=10,<14'
+python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-workspace.txt
 install -d /opt/osc-framing
 face_model=/opt/osc-framing/blaze_face_short_range_v1.tflite
 curl -fsSL --retry 3 --max-time 90 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite' -o "$face_model"
@@ -93,21 +104,29 @@ fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab  /opt/whisper-m
 SHA256
 lib=/usr/local/lib/opensource-clipping
 install -d "$lib/clipping"
-install -m 644 voiceover.py "$lib/"
-install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py kinetic.py render.py framing.py dynamic_split.py speaker_focus.py visual_layout.py watermark.py bgm.py video_effects.py video_quality.py silence_trim.py hook_v2.py broll_placement.py reuse.py social_metadata.py workspace_job.py "$lib/"
+install -m 644 voiceover.py video_sources.py ai_settings.py clip_batch.py "$lib/"
+install -m 644 subtitle_core.py hook_core.py trim_core.py broll_core.py voiceover_core.py "$lib/"
+install -m 644 thumbnail_core.py framing_core.py watermark_core.py render_layout_core.py video_effects_core.py "$lib/"
+install -m 644 typography_core.py speaker_core.py "$lib/"
+install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py kinetic.py render.py framing.py dynamic_split.py speaker_focus.py studio_core.py watermark.py bgm.py video_effects.py video_quality.py silence_trim.py hook_v2.py broll_placement.py reuse.py social_metadata.py workspace_job.py "$lib/"
 touch "$lib/clipping/__init__.py"
-project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
-curl -fsSL --retry 3 --max-time 60 "$project_url/config.py" -o "$lib/clipping/config.py"
-echo "719185f932c61d7c1fa07ea7f155cc5ae1a934babad958f297a023537dbbc330  $lib/clipping/config.py" | sha256sum --check -
+project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/ef8567dc4a0e03f31e940dc8159d097f9064e188/clipping
 install -d "$lib/clipping/studio" "$lib/assets/bgm"
-curl -fsSL --retry 3 --max-time 60 "$project_url/studio/watermark.py" -o "$lib/clipping/studio/watermark.py"
-echo "12a3deb2d98aed25aa0692198a75b337571fe3597bcf226b63ce734bbf7bb9ec  $lib/clipping/studio/watermark.py" | sha256sum --check -
-curl -fsSL --retry 3 --max-time 60 "$project_url/studio/ffmpeg_utils.py" -o "$lib/clipping/studio/ffmpeg_utils.py"
-echo "87b726ae7db5bf9240e9f3339e56a991eb9bcf6c8bc54890fd9b66af49256476  $lib/clipping/studio/ffmpeg_utils.py" | sha256sum --check -
-curl -fsSL --retry 3 --max-time 60 "$project_url/studio/edge_glow.py" -o "$lib/clipping/studio/edge_glow.py"
-echo "a72fc21035b5e52ecc1b3346c0ff608bb42ebbfca173e43e42eece0b83fae34f  $lib/clipping/studio/edge_glow.py" | sha256sum --check -
-curl -fsSL --retry 3 --max-time 60 "$project_url/studio/audio_bgm.py" -o "$lib/clipping/studio/audio_bgm.py"
-echo "b7245893fcc640323d3ecfa45d383360128177a590d90b9c72f771b6c93794a4  $lib/clipping/studio/audio_bgm.py" | sha256sum --check -
+# The two workspace builds share one immutable revision and checksum list.
+if [ "${1:-manual}" = full ]; then
+  install -d "$lib/clipping/providers"
+  touch "$lib/clipping/providers/__init__.py"
+fi
+tr -d '\r' < clipping_core.sha256 > "$lib/clipping_core.sha256"
+while read -r digest module; do
+  case "$module" in
+    config.py|studio/*.py) ;;
+    metadata.py|providers/*.py) [ "${1:-manual}" = full ] || continue ;;
+    *) echo "Unexpected clipping module: $module" >&2; exit 1 ;;
+  esac
+  curl -fsSL --retry 3 --max-time 60 "$project_url/$module" -o "$lib/clipping/$module"
+  echo "$digest  $lib/clipping/$module" | sha256sum --check -
+done < "$lib/clipping_core.sha256"
 # Both the installer and the renderer use this pinned Studio track list.
 tr -d '\r' < bgm_tracks.sha256 > "$lib/bgm_tracks.sha256"
 while read -r digest track; do
@@ -116,7 +135,5 @@ while read -r digest track; do
   echo "$digest  $lib/assets/bgm/$track" | sha256sum --check -
 done < "$lib/bgm_tracks.sha256"
 
-python3 -m pip install --no-cache-dir --only-binary=:all: --no-deps --target /opt/osc-render-cuda \
-  'nvidia-cublas-cu12==12.8.4.1' 'nvidia-cudnn-cu12==9.10.2.21' \
-  'nvidia-cuda-runtime-cu12==12.8.90' 'nvidia-cuda-nvrtc-cu12==12.8.93'
+python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes --target /opt/osc-render-cuda -r requirements-cuda.txt
 ln -s /opt/osc-render-cuda/nvidia /opt/osc-nvidia

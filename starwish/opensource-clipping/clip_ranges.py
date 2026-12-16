@@ -2,14 +2,17 @@
 
 import math
 import re
-from typing import NamedTuple
 
 from caption_timing import validate_font_style
 from kinetic import TEXT_SETTINGS
+from studio_core import broll_module, hook_module
 from video_effects import EFFECT_SETTINGS
 from video_quality import QUALITY_SETTINGS
 
 
+MIN_HIGHLIGHT_SECONDS = 20
+MAX_AUTO_CLIPS = 30
+MAX_MANUAL_RANGES = 3
 _CLOCK = re.compile(r"(?:(?P<hours>[0-9]+):)?(?P<minutes>[0-9]+):(?P<seconds>[0-5][0-9](?:\.[0-9]+)?)")
 
 
@@ -35,13 +38,13 @@ def _seconds(value):
 
 
 def validate_clip_count(value):
-    if type(value) is not int or not 1 <= value <= 3:
-        raise ValueError("clips must be an integer from 1 to 3.")
+    if type(value) is not int or not 1 <= value <= MAX_AUTO_CLIPS:
+        raise ValueError(f"clips must be an integer from 1 to {MAX_AUTO_CLIPS}.")
     return value
 
 
 # These settings can change without changing the saved dialogue timeline.
-REUSE_SETTINGS = {"font_style", "subtitle_mode", "ratio", "render_height", "watermark",
+REUSE_SETTINGS = {"font_style", "subtitle_mode", "words_per_sub", "ratio", "render_height", "watermark",
                   "bgm_mode", "bgm_track", "bgm_volume_percent", "bgm_normalize",
                   "dynamic_split", "face_tracking", "track_deadzone", "speaker_focus", "voiceover",
                   *TEXT_SETTINGS, *EFFECT_SETTINGS, *QUALITY_SETTINGS}
@@ -79,9 +82,8 @@ def normalize_broll(value):
     name = value["file"]
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9 _.\-]*\.[mM][pP]4", name):
         raise ValueError("broll.file must be an MP4 attachment basename.")
-    seconds = value.get("duration", 4)
-    if type(seconds) is not int or not 3 <= seconds <= 5:
-        raise ValueError("broll.duration must be 3, 4 or 5 seconds.")
+    core = broll_module()
+    seconds = core.validate_duration(value.get("duration", core.DEFAULT_DURATION))
     result = {"file": name, "duration": seconds}
     placement = value.get("placement", "center")
     if placement not in ("center", "qwen"):
@@ -96,37 +98,17 @@ def normalize_broll(value):
     return result
 
 
-# Studio's default 0.12 s transition occupies four whole frames at 30 fps.
-WHITE_FLASH_FRAMES = 4
+# Keep the original import path for existing render and replay callers.
+_hooks = hook_module()
+WHITE_FLASH_FRAMES = _hooks.WHITE_FLASH_FRAMES
+PlaybackSpan = _hooks.PlaybackSpan
+hook_timeline = _hooks.hook_timeline
 
 
-class PlaybackSpan(NamedTuple):
-    offset: float
-    start: float
-    end: float
-    duration: float
-    flash_frames: int = 0
-
-
-def hook_timeline(parts, main_length, *, flash_frames=0):
-    """Map each intro onto 30 fps output time, followed by the entire main clip."""
-    spans = []
-    frames = 0
-    for part in parts:
-        start, end = part["start"], part["end"]
-        if not 0 <= start < end <= main_length + 1e-9:
-            raise ValueError("Hook is outside the selected clip.")
-        count = math.floor((end - start) * 30 + 0.5)
-        if count < 1:
-            raise ValueError("The hook must last at least one frame.")
-        spans.append(PlaybackSpan(frames / 30, start, end, count / 30, flash_frames))
-        frames += count + flash_frames
-    spans.append(PlaybackSpan(frames / 30, 0.0, main_length, main_length))
-    return spans
-
-
-def normalize_ranges(value):
-    if not isinstance(value, list) or not 1 <= len(value) <= 3:
+def normalize_ranges(value, *, automatic=False):
+    if automatic:
+        validate_clip_count(len(value) if isinstance(value, list) else 0)
+    elif not isinstance(value, list) or not 1 <= len(value) <= MAX_MANUAL_RANGES:
         raise ValueError("Provide between one and three ranges.")
     result = []
     for index, item in enumerate(value, start=1):

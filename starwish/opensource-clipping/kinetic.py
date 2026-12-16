@@ -1,10 +1,11 @@
 """Studio typography plans for timed captions. The harness needs only the validators."""
 
-from functools import lru_cache
 import json
 import os
 from pathlib import Path
 import re
+
+from studio_core import render_layout_module, subtitle_module, thumbnail_module, typography_module
 
 
 MAX_WORDS = 6
@@ -115,19 +116,18 @@ _FONTS = {"Montserrat Black": "montserrat-black.ttf", "Montserrat Medium": "mont
           "DejaVu Sans": "DejaVuSans-Bold.ttf"}
 
 
-@lru_cache(maxsize=12)
-def _font(name):
-    from PIL import ImageFont
-
+def workspace_font(name, *, bold=True):
+    """Only CLASSIC has separate regular and bold files for the same family."""
     folder = Path(os.environ.get("OSC_FONT_DIR", "/usr/local/share/fonts/opensource-clipping"))
-    path = folder / _FONTS[name]
+    filename = "DejaVuSans.ttf" if name == "DejaVu Sans" and not bold else _FONTS[name]
+    path = folder / filename
     if name == "DejaVu Sans" and not path.is_file():
-        path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
-    return ImageFont.truetype(str(path), 256)
+        path = Path("/usr/share/fonts/truetype/dejavu") / filename
+    return thumbnail_module().load_face(path)
 
 
 def _width(name, text, size):
-    face = _font(name)
+    face = workspace_font(name)
     # libass sizes a face by its ascender + descender rather than its em square.
     return face.getlength(text) * size / sum(face.getmetrics())
 
@@ -140,70 +140,54 @@ def _layout(cue, plan, style, ratio, layout):
         faces = {"utama": {"nama": "DejaVu Sans", "bold": 1}, "khusus": config.DAFTAR_FONT["HORMOZI"]["khusus"]}
     else:
         faces = config.DAFTAR_FONT[style]
-    largest = config.SCALE_KATA_KHUSUS_169 if ratio == "16:9" else config.SCALE_KATA_KHUSUS_916
-    scales = (100, 110, (largest + 100) // 2, largest)
+    geometry = render_layout_module()
+    largest = config.SCALE_KATA_KHUSUS_916 if geometry.is_vertical(ratio) else config.SCALE_KATA_KHUSUS_169
+    scales = geometry.emphasis_scales(largest)
     size = layout["size"]
     limit = layout["width"] - 2 * layout["margin_lr"]
-    rows = []
-    for index, word in enumerate(cue.words):
-        raw = _clean(word.text)
-        if not raw or word.end <= word.start:
-            continue
-        text = _ass_text(raw)
-        item = plan.get(word_key(raw), {})
-        face = faces[item.get("style", "utama")]
-        animation = item.get("animasi")
-        scale = scales[item.get("scale_level", 0)]
-        # Reserve the peak width of a bounce up front. Later words must not
-        # shift a line that has already appeared, even for an oversized token.
-        peak = 1.15 if animation == "bounce_pop" else 1
-        advance = max(1, _width(face["nama"], text, size)) * peak
-        scale = max(1, min(scale, int(100 * limit / advance)))
-        width = advance * scale / 100
-        height = size * peak * scale / 100
-        gap = size * 0.23 if word.text[:1].isspace() else 0
-        if not rows or rows[-1]["width"] + gap + width > limit:
-            rows.append({"width": 0, "height": 0, "words": []})
-            gap = 0
-        row = rows[-1]
-        center = row["width"] + gap + width / 2
-        row["words"].append((index, text, face, animation, scale, center))
-        row["width"] += gap + width
-        row["height"] = max(row["height"], height)
+    core = typography_module()
+
+    def measure_words():
+        for index, word in enumerate(cue.words):
+            raw = _clean(word.text)
+            if not raw or word.end <= word.start:
+                continue
+            text = _ass_text(raw)
+            emphasis = core.emphasis(plan.get(word_key(raw)), faces, scales)
+            # Reserve the peak width so later reveals cannot move or clip a word.
+            peak = core.BOUNCE_PEAK if emphasis.animation == "bounce_pop" else 1
+            advance = max(1, _width(emphasis.face["nama"], text, size)) * peak
+            scale = max(1, min(emphasis.scale, int(100 * limit / advance)))
+            gap = size * 0.23 if word.text[:1].isspace() else 0
+            yield core.WordBox(index, text, emphasis._replace(scale=scale),
+                               advance * scale / 100, size * peak * scale / 100, gap)
 
     bottom = layout["height"] - layout["margin_v"]
+    rows = list(core.wrap_words(measure_words(), limit))
     for row in reversed(rows):
-        x = (layout["width"] - row["width"]) / 2
-        for index, text, face, animation, scale, center in row["words"]:
-            yield index, text, face, animation, scale, round(x + center), round(bottom)
-        bottom -= row["height"] + size * 0.15
+        x = (layout["width"] - row.width) / 2
+        for box, offset in row.words:
+            yield box, round(x + (offset + box.width / 2)), round(bottom)
+        bottom -= row.height + size * 0.15
 
 
 def word_events(cue, plan, style, ratio, layout, karaoke):
     """Position words once, then reveal or highlight at their real speech times."""
-    for index, text, face, animation, scale, x, y in _layout(cue, plan, style, ratio, layout):
-        word = cue.words[index]
+    core = typography_module()
+    if karaoke:
+        times = [(w.start, w.end) for w in cue.words]
+        windows = list(subtitle_module().karaoke_windows(times, cue.start, cue.end))
+    for box, x, y in _layout(cue, plan, style, ratio, layout):
+        word = cue.words[box.index]
         start, end = max(word.start, cue.start), min(word.end, cue.end)
         if end <= start:
             continue
-        pos = rf"\pos({x},{y})"
-        font = rf"\an2\fn{face['nama']}\b{int(face['bold'])}"
-        target = rf"\fscx{scale}\fscy{scale}"
+        font = rf"\an2{box.emphasis.font_tag()}"
         if karaoke:
-            # Studio keeps the word visible and changes only its active colour.
-            if index + 1 < len(cue.words):
-                end = max(start, min(end, cue.words[index + 1].start))
-            for left, right, color in ((cue.start, start, "FFFFFF"), (start, end, "00FFFF"),
-                                       (end, cue.end, "FFFFFF")):
-                if right > left:
-                    yield left, right, rf"{{{font}{pos}{target}\1c&H{color}&}}{text}"
+            fixed = font + core.position(x, y) + core.scale_tag(box.emphasis.scale)
+            for left, right, color in core.karaoke_spans(cue.start, cue.end, windows[box.index]):
+                yield left, right, rf"{{{fixed}\1c&H{color}&}}{box.text}"
             continue
-        settle = min(150, round((cue.end - start) * 1000))
-        if animation == "stagger_up" and settle > 0:
-            pos = rf"\move({x},{y + layout['size'] // 2},{x},{y},0,{settle})"
-        elif animation == "bounce_pop" and settle >= 2:
-            small, large = round(scale * 0.70), round(scale * 1.15)
-            peak = round(settle * 8 / 15)
-            target = (rf"\fscx{small}\fscy{small}\t(0,{peak},\fscx{large}\fscy{large})"
-                      rf"\t({peak},{settle},{target})")
-        yield start, cue.end, rf"{{{font}{pos}{target}}}{text}"
+        pos, tags = core.plain_tags(box.emphasis, x, y, rise=layout["size"] // 2,
+                                    available_ms=round((cue.end - start) * 1000))
+        yield start, cue.end, rf"{{{font}{pos}{tags}}}{box.text}"

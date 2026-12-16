@@ -1,25 +1,21 @@
 """Clip subtitle cues to a source interval and write subtitles on its local timeline."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from html import escape
 from math import isfinite
 from pathlib import Path
-import textwrap
+
+from caption_sources import Cue, Word
+from studio_core import render_layout_module, subtitle_module, thumbnail_module
 
 
-@dataclass(frozen=True)
-class Word:
-    start: float
-    end: float
-    text: str
+DEFAULT_WORDS_PER_SUB = 5
 
 
-@dataclass(frozen=True)
-class Cue:
-    start: float
-    end: float
-    text: str
-    words: tuple[Word, ...] = ()
+def validate_words_per_sub(value):
+    if type(value) is not int or not 1 <= value <= 15:
+        raise ValueError("words_per_sub must be an integer from 1 to 15.")
+    return value
 
 
 def saved_cues(track):
@@ -29,7 +25,7 @@ def saved_cues(track):
 
 
 def _clean(text):
-    return " ".join("".join(c for c in text if c.isprintable() or c.isspace() or c in "\u200c\u200d").split())
+    return subtitle_module().clean_text(text)
 
 
 def shift_cue(cue, offset):
@@ -37,10 +33,10 @@ def shift_cue(cue, offset):
     return replace(cue, start=cue.start + offset, end=cue.end + offset, words=words)
 
 
-def prepend_hook_cues(cues, timeline):
+def prepend_hook_cues(cues, timeline, words_per_sub=DEFAULT_WORDS_PER_SUB):
     intro = []
     for span in timeline[:-1]:
-        local = clip_cues(cues, span.start, min(span.end, span.start + span.duration))
+        local = clip_cues(cues, span.start, span.content_end, words_per_sub)
         intro.extend(shift_cue(cue, span.offset) for cue in local)
     return [*intro, *(shift_cue(cue, timeline[-1].offset) for cue in cues)]
 
@@ -70,8 +66,9 @@ def _local_words(cue, start, end, seen):
     return words
 
 
-def clip_cues(cues, start, end):
+def clip_cues(cues, start, end, words_per_sub=DEFAULT_WORDS_PER_SUB):
     """Return intersecting captions and real word timings, rebased to clip zero."""
+    validate_words_per_sub(words_per_sub)
     if not isfinite(start) or not isfinite(end) or not 0 <= start < end:
         raise ValueError("Invalid caption interval.")
     result = []
@@ -84,9 +81,9 @@ def clip_cues(cues, start, end):
             continue
         if cue.words:
             words = _local_words(cue, start, end, seen_words)
-            for i in range(0, len(words), 5):
-                first = words[i]
-                group = (Word(first.start, first.end, first.text.lstrip()), *words[i + 1:i + 5])
+            for chunk in subtitle_module().word_groups(words, words_per_sub):
+                first = chunk[0]
+                group = (replace(first, text=first.text.lstrip()), *chunk[1:])
                 result.append(Cue(group[0].start, max(w.end for w in group),
                                   "".join(w.text for w in group).strip(), group))
         else:
@@ -108,9 +105,10 @@ def clip_cues(cues, start, end):
     return sorted(result, key=lambda c: c.start)
 
 
-ASPECT_RATIOS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1), "4:5": (4, 5), "3:4": (3, 4)}
+_layout = render_layout_module()
+ASPECT_RATIOS = _layout.ASPECT_RATIOS
 RENDER_HEIGHTS = (360, 480, 720, 1080, 1440, 2160, "source")
-DEFAULT_RENDER_HEIGHT = 1080
+DEFAULT_RENDER_HEIGHT = _layout.DEFAULT_RENDER_HEIGHT
 # libass scales this reference canvas, including line wrapping, margins and outlines, to the video.
 ASS_REFERENCE_HEIGHT = 720
 
@@ -129,10 +127,7 @@ def render_dimensions(ratio, render_height=DEFAULT_RENDER_HEIGHT, *, source_size
             raise ValueError("Source dimensions are required for render_height=source.")
         # Never round an odd source edge up beyond its native size.
         render_height = 2 * (min(source_size) // 2)
-    width, height = ASPECT_RATIOS[ratio]
-    # Round to even dimensions for H.264/yuv420p, e.g. 854 x 480 for 16:9.
-    scale = render_height / min(width, height)
-    return 2 * round(width * scale / 2), 2 * round(height * scale / 2)
+    return _layout.dimensions(ratio, render_height)
 
 
 # Validation also runs in the harness, where clipping.config is not installed.
@@ -175,19 +170,16 @@ def _caption_layout(font_style, ratio):
         return dict(width=width, height=height, font="DejaVu Sans", size=45, bold=-1,
                     margin_v=round(104 * height / 1280), margin_lr=42)
 
-    # The harness and the YouTube tool also import this module, but only the
-    # render workspace needs the same config that Web Studio imports.
+    # Only the render workspace needs the same config that Web Studio imports.
     from clipping import config
 
-    if ratio == "16:9":
-        scale = height / 1080
-        size, align, bottom, side = config.ASS_FONT_169, config.ASS_ALIGN_169, config.ASS_MARGIN_169, 40
+    if _layout.is_vertical(ratio):
+        size, align, bottom = config.ASS_FONT_916, config.ASS_ALIGN_916, config.ASS_MARGIN_916
     else:
-        scale = height / 1920
-        size, align, bottom, side = config.ASS_FONT_916, config.ASS_ALIGN_916, config.ASS_MARGIN_916, 60
+        size, align, bottom = config.ASS_FONT_169, config.ASS_ALIGN_169, config.ASS_MARGIN_169
+    metrics = _layout.caption_layout(ratio, height, font_size=size, align=align, margin=bottom)
     return dict(width=width, height=height, font=config.DAFTAR_FONT[font_style]["utama"]["nama"],
-                size=int(size * scale), align=align, margin_v=int(bottom * scale), margin_lr=int(side * scale),
-                wrap=1, outline_color="&H00000000", outline=3, shadow=2.5)
+                wrap=1, outline_color="&H00000000", outline=3, shadow=2.5, **metrics._asdict())
 
 
 def _stamp(ticks, resolution):
@@ -211,20 +203,14 @@ def _ass_events(cue, karaoke):
         return
     words = cue.words
     plain = [_ass_text(w.text) for w in words]
-    cursor = cue.start
-    for i, word in enumerate(words):
-        begin = max(cursor, cue.start, word.start)
-        stop = min(cue.end, word.end, words[i + 1].start if i + 1 < len(words) else cue.end)
-        if stop <= begin:
+    times = [(word.start, word.end) for word in words]
+    for begin, stop, i in subtitle_module().karaoke_events(times, cue.start, cue.end):
+        if i is None:
+            yield begin, stop, "".join(plain).strip()
             continue
-        if cursor < begin:
-            yield cursor, begin, "".join(plain).strip()
         highlighted = plain.copy()
         highlighted[i] = r"{\1c&H00FFFF&}" + plain[i] + r"{\r}"
         yield begin, stop, "".join(highlighted).strip()
-        cursor = stop
-    if cursor < cue.end:
-        yield cursor, cue.end, "".join(plain).strip()
 
 
 def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16", subtitle_mode="karaoke", *,
@@ -267,19 +253,29 @@ def write_captions(cues, srt_path, ass_path, font_style="CLASSIC", ratio="9:16",
     return counts
 
 
-def write_thumbnail_title(path, title, font_style, ratio="9:16"):
-    width, height = render_dimensions(ratio, ASS_REFERENCE_HEIGHT)
-    font = "DejaVu Sans"
-    bold = 0
+def thumbnail_font(font_style):
+    from kinetic import workspace_font
+
+    presets = {}
     if validate_font_style(font_style) != "CLASSIC":
         from clipping.config import DAFTAR_FONT
 
-        face = DAFTAR_FONT[font_style]["khusus"]
-        font = face["nama"]
-        bold = -1 if face["bold"] else 0
+        presets = DAFTAR_FONT
+    font, bold = thumbnail_module().title_face(font_style, presets)
+    try:
+        face = workspace_font(font, bold=bold)
+    except (ImportError, OSError):
+        # Standalone runs without the workspace fonts can still use libass.
+        face = None
+    return font, bold, face
+
+
+def write_thumbnail_title(path, title, font_style, ratio="9:16"):
+    width, height = render_dimensions(ratio, ASS_REFERENCE_HEIGHT)
+    font, bold, face = thumbnail_font(font_style)
     # Escape the title before adding our own ASS line breaks.
-    lines = textwrap.wrap(_ass_text(_clean(title)), width=14 * width // 720)
-    size = min(82, 990 * height // (1280 * max(1, len(lines))))
-    header = _ass_header(width, height, font, size, bold=bold, outline=4, align=5, margin_v=0)
-    text = r"\N".join(lines)
+    plan = thumbnail_module().title_layout(_ass_text(_clean(title)), width, height, face)
+    header = _ass_header(width, height, font, plan.size, bold=-int(bold), outline=plan.outline,
+                         align=5, margin_v=0, margin_lr=plan.margin, wrap=2 if face else 0)
+    text = r"\N".join(plan.lines)
     path.write_text(header + f"Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{text}\n", encoding="utf-8")

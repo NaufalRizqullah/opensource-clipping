@@ -45,7 +45,11 @@ Special thanks to our sponsors for supporting this project.
 - 🎁 **Looking for free API credits? [Free Perks]** Daily updated free tiers, promos, and community relay hubs you can claim anytime.
 - ⭐ **Always Free · Mozhenzhen doesn't sell AI services — rankings are purely data-driven** 👉 Check now: [mozhenzhen.com](https://mozhenzhen.com/go/opensource-clipping)
 
-The experimental Starwish agent accepts a public YouTube URL and selects one to three non-overlapping highlights from the full transcript (one by default) using Qwen via vLLM on a T4. Each portrait clip includes source audio and subtitles when available. Its metadata records its rank, source timestamps, title and reason for selection. You can also specify one to three intervals for a YouTube video or an attached MP4. [Starwish agent guide](starwish/README.md)
+## Starwish
+
+The experimental Starwish agent accepts an attached MP4 or a public video link from YouTube, Google Drive, TikTok or Instagram. Use Studio's `url` and optional `source` fields or the original `youtube_url`. Local Qwen3-4B GGUF via llama.cpp is the default. Operators can [enable Gemini, NVIDIA NIM, vLLM or LiteLLM](starwish/README.md#pilihan-provider-ai). Without manual ranges, the selected model chooses up to 30 non-overlapping highlights from the full transcript (one by default), subject to time and storage. Clips after the third arrive in `clips_extra.zip`. Each clip includes source audio and subtitles when available. Its metadata records rank, source timestamps, title and selection reason. For manual cuts or silent videos, specify one to three intervals.
+
+[Quick start and example requests (Bahasa Indonesia)](starwish/USAGE.md) · [Starwish agent guide](starwish/README.md)
 
 ---
 
@@ -63,14 +67,14 @@ The experimental Starwish agent accepts a public YouTube URL and selects one to 
 | **Multi-Hook Intro (V2)** | Creates high-retention 3-4 micro-hook intros with flash/glitch transitions |
 | **Smart Segment Trimming** | AI dynamically selects the best segments to cut out boring/silent parts |
 | **Auto-BGM & Ducking** | Local BGM asset pool (`assets/bgm/`) with 2 modes: *sidechain ducking* (BGM auto-lowers during speech) or *background* (constant low volume). MP3 files auto-loop if shorter than the video |
-| **Auto-Thumbnail** | Frame extraction with dark overlay and large title text |
+| **Auto-Thumbnail** | Centered title sized to fit the font and frame. Uses the earlier of five seconds and the midpoint of the retained main footage. |
 | **Watermark Engine** | Text & image watermarks with adjustable position (9 anchors), padding, opacity, and auto-scaling |
 | **Cross-Platform Metadata** | YouTube title/description/tags + TikTok caption — all in English |
 | **Auto YouTube Uploader** | Automatically upload highlight clips to YouTube with scheduling support and full metadata (optional) |
 | **Auto Facebook Reels Uploader** | Upload Reels to Facebook Pages via Meta Graph API with smart scheduling — first clip publishes immediately, subsequent clips auto-schedule at configurable intervals (optional) |
 | **Podcast Split-Screen** | Auto speaker diarization via **Pyannote** with top-bottom split-screen layout for podcasts (9:16). Supports **3+ speakers across multiple scenes** with per-speaker frozen frame fallback |
 | **Podcast Camera Switch** | Auto active-speaker detection with scene-aware switching — full 9:16 crop focuses on whoever is talking; blurred pillarbox only when speakers in the same scene talk simultaneously (9:16) |
-| **AI Voice-Over** | Converts auto-clips into original commentary/reaction videos using **Gemini** (script generation) and **edge-tts** (free text-to-speech), complete with audio ducking, text override, and ambient edge glow |
+| **AI Voice-Over** | Adds a narrated introduction with **edge-tts**, a freeze frame, a waveform and ambient edge glow. The selected dialogue follows the introduction. |
 
 ## 📋 Prerequisites
 
@@ -522,16 +526,11 @@ python main.py --url "VIDEO_URL" --hook-v2 --hook-v2-items 4 --hook-v2-style "gl
 
 ## 🗣️ AI Voice-Over Commentary
 
-Prevent YouTube copyright/reused content strikes by turning raw clips into **original commentary/reaction videos** automatically.
+Enable `--voiceover` to play a narrated introduction after the optional hook. Studio uses the retained transcript to write a script, then sends it to **edge-tts** for speech synthesis. When word timestamps are available, words outside the retained intervals are excluded. Studio skips automatic commentary if no dialogue remains.
 
-When you pass the `--voiceover` flag, the pipeline will:
-1. Generate a sharp, opinionated analysis script using **Gemini AI** based on the clip's specific transcript.
-2. Synthesize the script into natural-sounding speech using **edge-tts** (free, no GPU required).
-3. **Duck** the original video's audio down to 15% volume and overlay the AI voice-over at 100% volume.
-4. **Override** the burned-in karaoke subtitles so they display the AI narrator's words instead of the original video transcript.
-5. **Visual Enhancements**: Displays a relaxed audio spectrum visualizer and a premium, slow-moving ambient edge glow around the freeze-frame intro.
+The introduction freezes the first retained image and shows a waveform, ambient edge glow and narration captions when enabled. Studio reserves half a second after speech and rounds up to a whole video frame. The main clip then plays with its own dialogue and subtitles. [Starwish narration](starwish/README.md#narasi-pembuka-dengan-ai) uses the same timing rules with local Supertonic 3 speech and its own pause settings.
 
-**Example Usage:**
+**Examples**
 ```bash
 # Basic voice-over (Uses default en-US-AvaNeural and English language)
 python main.py --url "VIDEO_URL" --voiceover
@@ -546,7 +545,7 @@ python main.py --url "VIDEO_URL" --voiceover --voiceover-lang id --voiceover-voi
 - `--voiceover-style`: `analysis` (default), `reaction`, `lesson`, or `summary`.
 - `--voiceover-length`: Length of the script (`short` [default: 5-15s], `normal` [20-40s], `long` [40-60s]).
 - `--voiceover-volume`: Volume of narrator (default 1.0).
-- `--original-volume`: Volume of ducked video audio (default 0.15).
+- Studio accepts `--original-volume` for compatibility. It has no effect on the separate introduction.
 - `--edge-glow`: Apply the ambient edge glow effect to the **entire** video, instead of just the voice-over intro.
 - `--edge-glow-mode`: Edge glow strategy (`default`, `smooth` [default], or `full`). `smooth` mathematically adjusts speed to remove stuttering in loops.
 

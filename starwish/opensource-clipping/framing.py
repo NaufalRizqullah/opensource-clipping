@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from typing import NamedTuple
 
+from studio_core import framing_module
+
 
 SAMPLE_RATE = 4
 DEFAULT_TRACK_DEADZONE = 0.08
@@ -176,6 +178,7 @@ def sample_positions(source, seek, length, video_index, ffmpeg, input_options, m
 def smooth_positions(centers, crop_fraction):
     if not any(x is not None for x in centers):
         return []
+    motion = framing_module()
     position = centers[0] if centers[0] is not None else 0.5
     half_crop = crop_fraction / 2
     missing = 0
@@ -188,9 +191,8 @@ def smooth_positions(centers, crop_fraction):
             deadzone = 0
         else:
             missing = 0
-            deadzone = 0.15 * crop_fraction
-        delta = target - position
-        position += math.copysign(max(0.0, abs(delta) - deadzone) * 0.30, delta)
+            deadzone = motion.DEFAULT_DEADZONE * crop_fraction
+        position = motion.follow_axis(position, target, deadzone, motion.DEFAULT_SMOOTHING)
         position = max(half_crop, min(1 - half_crop, position))
         path.append(position)
     return path
@@ -199,7 +201,7 @@ def smooth_positions(centers, crop_fraction):
 def position_at(path, seconds):
     sample = min(max(0, seconds * SAMPLE_RATE), len(path) - 1)
     i = int(sample)
-    return path[i] + (path[min(i + 1, len(path) - 1)] - path[i]) * (sample - i)
+    return framing_module().lerp(path[i], path[min(i + 1, len(path) - 1)], sample - i)
 
 
 def write_crop_commands(path, target, timeline):

@@ -2,36 +2,50 @@
 
 import argparse
 from pathlib import Path
-import shutil
 
 import yaml
 
 
-SOURCE = Path(__file__).resolve().parent / "opensource-clipping"
+if __package__:
+    from .prepare_core import SOURCE, check_package, stage_package
+else:
+    from prepare_core import SOURCE, check_package, stage_package
+
+
 PACKAGE_FILES = (
-    "LICENSE", "harness.py", "youtube_download.py", "workspace_job.py", "media_parts.py",
+    "LICENSE", "harness.py", "youtube_download.py", "public_download.py", "video_sources.py",
+    "workspace_job.py", "media_parts.py", "ai_settings.py", "clip_batch.py",
     "caption_sources.py", "caption_timing.py", "clip_ranges.py", "render.py", "framing.py", "watermark.py", "bgm.py",
     "bgm_tracks.sha256", "voiceover.py", "voiceover.sha256",
-    "dynamic_split.py", "speaker_focus.py", "visual_layout.py", "silence_trim.py", "hook_v2.py", "broll_placement.py", "reuse.py",
+    "dynamic_split.py", "speaker_focus.py", "studio_core.py", "clipping_core.sha256",
+    "silence_trim.py", "hook_v2.py", "broll_placement.py", "reuse.py",
     "social_metadata.py", "kinetic.py", "video_effects.py", "video_quality.py", "install_render.sh", "fixtures/color-bars.mp4",
+    "install_check.sh", "requirements-cuda.txt", "requirements-workspace.txt",
+    "requirements-public.txt", "requirements-youtube.txt",
 )
 INSTALL = """\
 set -eu
 sh install_render.sh
+sh install_check.sh /opt/whisper-medium/model.bin
 """
 
 
 def build_manual(destination: Path):
     manifest = yaml.safe_load((SOURCE / "agent.yaml").read_text(encoding="utf-8"))
-    manifest["description"] = "Render one to three supplied intervals with source audio, subtitles and titled thumbnails."
+    manifest["description"] = "Render one to three intervals from MP4, YouTube, Google Drive, TikTok or Instagram."
     manifest["harness"]["run"] = "python3 harness.py --manual"
+    manifest["private"].remove("provider_api.py")
     manifest["workspace"]["install"] = INSTALL
     params = manifest["inputs"]["params"]
+    del params["properties"]["ai_provider"]
     # The harness requires explicit ranges except when replaying saved decisions.
+    params["anyOf"] = [{"required": ["ranges"]},
+                       {"required": ["reuse"], "properties": {"reuse": {"const": True}}}]
     del params["properties"]["clips"]
     del params["properties"]["social_metadata"]
     params["properties"]["silence_trim"] = {"type": "boolean", "enum": [False], "default": False}
     params["properties"]["hook_v2"] = {"type": "boolean", "enum": [False], "default": False}
+    params["properties"].pop("hook_v2_items")
     voice = params["properties"]["voiceover"]
     voice["properties"]["mode"]["enum"] = ["off", "manual"]
     voice["description"] = "Supply a script for local speech after the hook, or replay the saved script."
@@ -44,16 +58,14 @@ def build_manual(destination: Path):
     ranges["items"]["properties"]["title"]["description"] = "Title to print on this clip's thumbnail."
     manifest["outputs"]["description"] = "Each range produces an MP4 and a JPEG in the selected ratio. Speech cues produce a clip-relative SRT."
     manifest["tests"] = [case for case in manifest["tests"] if "ranges" in case.get("params", {})]
-    destination.mkdir(parents=True, exist_ok=False)
-    for name in PACKAGE_FILES:
-        target = destination / name
-        target.parent.mkdir(exist_ok=True)
-        shutil.copyfile(SOURCE / name, target)
+    stage_package(destination, PACKAGE_FILES, generated=("agent.yaml", "prompt.md"))
     (destination / "agent.yaml").write_text(
         yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n",
     )
     (destination / "prompt.md").write_text(
-        "Render the supplied ranges in request order. Apply the supplied titles, subtitle presets and subtitle_mode. "
+        "Use one MP4 or a public YouTube, Google Drive, TikTok or Instagram link. "
+        "Render the supplied ranges in request order. Apply the supplied titles, subtitle presets, subtitle_mode "
+        "and words_per_sub (1–15 timed words per cue, default 5). "
         "Provide an SRT for each clip with captions, including when subtitle_mode is off. "
         "Only use advanced_text for the main clip and advanced_text_hook for intros when enabled. "
         "Use a supplied typography_plan, saved plan or local keyword selection. "
@@ -69,10 +81,13 @@ def build_manual(destination: Path):
         "Keep the visual layout on gaps, overlapping speakers or unknown sides. "
         "Use local speech for a supplied or saved voiceover script only. Leave it off by default. "
         "For reuse, replay metadata.json and transcript.json with the source MP4 and any applied B-roll. "
-        "Otherwise use YouTube captions when available and transcribe with Whisper as needed. "
+        "On new jobs subtitle_source defaults to auto (prefer YouTube, then Whisper). "
+        "Use youtube to require YouTube captions or whisper to transcribe the audio directly. "
+        "Honor whisper_model and whisper_device only for transcription, default medium and auto. "
         "Apply the named B-roll MP4 in the middle of each main clip when requested.\n",
         encoding="utf-8", newline="\n",
     )
+    check_package(destination)
 
 
 if __name__ == "__main__":

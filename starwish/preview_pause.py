@@ -5,7 +5,13 @@ from fractions import Fraction
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+if not __package__:  # Support python starwish/preview_pause.py from any directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from clipping import trim_core
 
 
 def srt_millis(timestamp):
@@ -24,7 +30,7 @@ def srt_stamp(ms):
 def retime_srt(text, start_ms, end_ms):
     """Map both ends of each cue onto the edited timeline, preserving its original text."""
     def mapped(t):
-        return round(t - max(0, min(t, end_ms) - start_ms))
+        return round(trim_core.collapse_time(t, [(start_ms, end_ms)]))
 
     if not text.strip():
         return ""
@@ -46,21 +52,19 @@ def preview_pause(video, srt, output_dir, start, end):
         "-of", "json", str(video),
     ]))["streams"]
     picture = next(s for s in streams if s["codec_type"] == "video")
-    if Fraction(picture["r_frame_rate"]) != 30:
+    fps = trim_core.FPS
+    if Fraction(picture["r_frame_rate"]) != fps:
         raise ValueError("This preview expects a 30 fps Starwish render.")
-    first, resume = round(start * 30), round(end * 30)
+    first, resume = round(start * fps), round(end * fps)
     frames = int(picture["nb_frames"])
     if not 0 < first < resume < frames:
         raise ValueError("Choose a pause of at least one frame inside the clip.")
-    left, right = Fraction(first, 30), Fraction(resume, 30)
+    left, right = Fraction(first, fps), Fraction(resume, fps)
     captions = retime_srt(srt.read_text(encoding="utf-8-sig"), left * 1000, right * 1000)
-    vf = f"select='lt(n,{first})+gte(n,{resume})',settb=1/30,setpts=N"
+    vf, audio = trim_core.trim_filters([(first, resume)])
     args = ["-map", "0:v:0", "-vf", vf]
     if any(s["codec_type"] == "audio" for s in streams):
-        audio = (f"[0:a:0]asplit=2[a][b];[a]atrim=end={float(left):.9f},asetpts=PTS-STARTPTS[before];"
-                 f"[b]atrim=start={float(right):.9f},asetpts=PTS-STARTPTS[after];"
-                 "[before][after]concat=n=2:v=0:a=1[out]")
-        args += ["-filter_complex", audio, "-map", "[out]", "-c:a", "aac", "-b:a", "192k"]
+        args += ["-map", "0:a:0", "-af", audio, "-c:a", "aac", "-b:a", "192k"]
 
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output_dir.parent) as temp:
@@ -68,7 +72,7 @@ def preview_pause(video, srt, output_dir, start, end):
         stage.mkdir()
         subprocess.run([
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-i", str(video),
-            *args, "-r", "30", "-fps_mode", "cfr", "-t", f"{(frames - resume + first) / 30:.9f}",
+            *args, "-r", str(fps), "-fps_mode", "cfr", "-t", f"{(frames - resume + first) / fps:.9f}",
             "-c:v", "libx264", "-preset", "veryfast",
             "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(stage / "clip.mp4"),
         ], check=True)

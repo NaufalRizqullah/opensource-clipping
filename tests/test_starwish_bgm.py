@@ -165,7 +165,8 @@ def test_disabled_music_and_fixed_categories_do_not_start_qwen(tmp_path, monkeyp
     monkeypatch.setattr(job, "prepare_transcript", lambda *a: ([], None, "none"))
     monkeypatch.setattr(job, "plan_music", lambda *a: pytest.fail("unexpected Qwen call"))
     monkeypatch.setattr(job, "render_interval", lambda *a, **kw: {"bgm_track": kw["bgm_track"]})
-    job.process(root, tmp_path / "out", None, bgm_mode=mode, bgm_mood=mood, bgm_volume_percent=percent)
+    job.process(root, tmp_path / "out", None, ranges=[{"start": 0, "end": 10}],
+                bgm_mode=mode, bgm_mood=mood, bgm_volume_percent=percent)
     result = json.loads((tmp_path / "out/metadata.json").read_text())
     if mood == "auto":
         assert "bgm_mood" not in result

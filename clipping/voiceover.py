@@ -10,6 +10,7 @@ import json
 import asyncio
 from google import genai
 from google.genai import types
+from clipping import voiceover_core
 
 try:
     import edge_tts
@@ -169,22 +170,7 @@ def get_commentary_prompt(transcript_snippet: str, style: str, language: str, le
     if language == "en":
         lang_instruction = "Use engaging, conversational English suitable for a YouTube/TikTok narrator."
         
-    style_instructions = {
-        "analysis": "Berikan analisis tajam atau opini insightfull tentang kenapa momen ini penting atau menarik.",
-        "reaction": "Berikan reaksi natural seolah kamu sedang menonton momen ini dan terkesan/terkejut.",
-        "lesson": "Tarik satu pelajaran atau 'moral of the story' yang bisa diaplikasikan penonton dari momen ini.",
-        "summary": "Berikan konteks atau ringkasan singkat tapi memikat tentang apa yang terjadi di momen ini."
-    }
-    
-    if language == "en":
-        style_instructions = {
-            "analysis": "Provide a sharp analysis or insightful opinion on why this moment is important or interesting.",
-            "reaction": "Provide a natural reaction as if you are watching this moment and are impressed/surprised.",
-            "lesson": "Extract one key lesson or takeaway that the audience can apply from this moment.",
-            "summary": "Provide a catchy but brief context or summary of what's happening in this moment."
-        }
-        
-    chosen_style = style_instructions.get(style, style_instructions["analysis"])
+    chosen_style = voiceover_core.style_instruction(style, language)
 
     length_instruction = "berdurasi pendek (3-5 kalimat, sekitar 20-40 detik saat diucapkan)"
     if length == "short":

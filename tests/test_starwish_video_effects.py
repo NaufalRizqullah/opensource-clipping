@@ -3,6 +3,7 @@
 from pathlib import Path
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,11 +45,11 @@ def test_glow_uses_studio_generator_and_caches_by_canvas_mode_and_frames(
         Path(path).touch()
         calls.append(path)
 
-    def studio(path):
-        assert Path(path).name == "edge_glow.py"
-        return {"generate_edge_glow_video": generate}
+    def studio(name):
+        assert name == "edge_glow"
+        return SimpleNamespace(generate_edge_glow_video=generate)
 
-    monkeypatch.setattr(video_effects.runpy, "run_path", studio)
+    monkeypatch.setattr(video_effects, "studio_module", studio)
     for _ in range(2):
         path, count, repeat = video_effects.glow_overlay(tmp_path, 1080, 1920, seconds, mode)
         assert path.is_file() and count == frames and repeat is loop

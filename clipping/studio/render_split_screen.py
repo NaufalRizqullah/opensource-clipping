@@ -1,5 +1,4 @@
 import html
-from bisect import bisect_right
 import importlib.util
 import json
 import math
@@ -13,7 +12,6 @@ import textwrap
 import time
 import urllib.parse
 import urllib.request
-from operator import itemgetter
 
 import cv2
 import mediapipe as mp
@@ -23,6 +21,8 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
+
+from clipping import framing_core, speaker_core
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
@@ -35,9 +35,6 @@ FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101
 
 
 _helpers = _load_studio_internal_module("helpers.py", "clipping_studio_helpers")
-_visual_layout = _load_studio_internal_module("visual_layout.py", "clipping_visual_layout")
-choose_face_layout = _visual_layout.choose_face_layout
-_sample_time = itemgetter("time")
 _ffmpeg_utils = _load_studio_internal_module("ffmpeg_utils.py", "clipping_studio_ffmpeg_utils")
 format_seconds = _helpers.format_seconds
 escape_ffmpeg_filter_value = _helpers.escape_ffmpeg_filter_value
@@ -48,6 +45,7 @@ open_ffmpeg_video_writer = _ffmpeg_utils.open_ffmpeg_video_writer
 build_ffmpeg_progress_cmd = _ffmpeg_utils.build_ffmpeg_progress_cmd
 run_ffmpeg_with_progress = _ffmpeg_utils.run_ffmpeg_with_progress
 utils = _load_studio_internal_module("utils.py", "clipping_studio_utils")
+choose_face_layout = utils._visual_layout.choose_face_layout
 _resize_frame = utils._resize_frame
 _get_render_dims = utils._get_render_dims
 face_detection = _load_studio_internal_module("face_detection.py", "clipping_studio_face_detection")
@@ -127,11 +125,11 @@ def buat_video_split_screen(
     Raises:
         ValueError/Exception if the dimensions calculation or model fails.
     """
-    from clipping.diarization import get_active_speaker, get_active_speakers
+    speech = speaker_core.studio_timeline(diarization_data)
 
     STEP_DETEKSI     = cfg.track_step if cfg.track_step is not None else 0.25
-    DEADZONE_RATIO   = cfg.track_deadzone if cfg.track_deadzone is not None else 0.15
-    SMOOTH_FACTOR    = cfg.track_smooth if cfg.track_smooth is not None else 0.30
+    DEADZONE_RATIO = cfg.track_deadzone if cfg.track_deadzone is not None else framing_core.DEFAULT_DEADZONE
+    SMOOTH_FACTOR = cfg.track_smooth if cfg.track_smooth is not None else framing_core.DEFAULT_SMOOTHING
     JITTER_THRESHOLD = cfg.track_jitter if cfg.track_jitter is not None else 5
     SNAP_THRESHOLD   = cfg.track_snap if cfg.track_snap is not None else 0.25
     DIVIDER_HEIGHT = 4  # px, divider between panels
@@ -139,20 +137,6 @@ def buat_video_split_screen(
     ACTIVE_BORDER = 3  # px, highlight border for active speaker
 
     video_encoder = detect_video_encoder(cfg)
-
-    if broll_data is None:
-        broll_data = []
-
-    broll_caps = []
-    for br in broll_data:
-        if "filepath" in br and os.path.exists(br["filepath"]):
-            broll_caps.append(
-                {
-                    "start": br["start_time"],
-                    "end": br["end_time"],
-                    "cap": cv2.VideoCapture(br["filepath"]),
-                }
-            )
 
     # Setup face detector
     yolo_model = None
@@ -338,8 +322,7 @@ def buat_video_split_screen(
         face_centers.sort(key=lambda fc: fc[0])  # left → right
         
         if diarization_data:
-            from clipping.diarization import get_active_speakers
-            active_now = get_active_speakers(diarization_data, start_clip + current_time)
+            active_now = speech.at(start_clip + current_time)
         else:
             # Visual-only: identify speakers by face position in frame
             if len(face_centers) == 1:
@@ -615,80 +598,28 @@ def buat_video_split_screen(
 
     # ---- FASE 2: SMOOTH CAMERA PER SPEAKER (Centering CX) ----
     def _smooth_positions(raw_list, spk_name):
-        smooth_list = []
         if not raw_list:
-            return smooth_list
-        # Pre-settle: use median of the FIRST few positions so camera starts at its initial scene
-        # instead of the global median (which blends different camera setups).
-        import statistics as _st
-        initial_cxs = [d["cx"] for d in raw_list[:5]]
-        initial_cys = [d["cy"] for d in raw_list[:5]]
-        cam_cx = _st.median(initial_cxs) if initial_cxs else 0
-        cam_cy = _st.median(initial_cys) if initial_cys else 0
-        
-        # Per-speaker zoom — fixed for the entire clip, no movement.
-        cam_zoom = speaker_zoom.get(spk_name, clip_fixed_zoom)
-        
-        # Base the deadzone firmly on the 9:16 narrower crop width, NOT the wider panel
-        # width. Scale the deadzone down by the zoom level, so a zoomed-in shot
-        # triggers tracking with a very small physical movement, keeping faces centered.
-        deadzone_px = (crop_w_full * DEADZONE_RATIO) / cam_zoom
-        
-        # Snap if distance is > 8% of frame width (~150px). Crucial for instantly
-        # Snap if distance is > 4% of frame width (~75px). Crucial for instantly
-        # jumping perfectly to center during angle cuts (wide to tight shot)
-        # without slowly panning towards it.
-        temp_snap = SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.08
-        # temp_snap = SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.04
-        snap_px = width * temp_snap
-
-        previous_shot = None
-        for d in raw_list:
-            face_cx = d["cx"]
-            face_cy = d["cy"]
-            shot = bisect_right(cut_times, d["time"])
-            if visual_dynamic and shot != previous_shot:
-                cam_cx, cam_cy = face_cx, face_cy
-            elif not visual_dynamic and abs(face_cx - cam_cx) > snap_px:
-                cam_cx = face_cx
-            else:
-                if face_cx > cam_cx + deadzone_px:
-                    cam_cx += (face_cx - (cam_cx + deadzone_px)) * SMOOTH_FACTOR
-                elif face_cx < cam_cx - deadzone_px:
-                    cam_cx += (face_cx - (cam_cx - deadzone_px)) * SMOOTH_FACTOR
-
-            # Vertical smoothing
-            cam_cy += (face_cy - cam_cy) * SMOOTH_FACTOR
-            previous_shot = shot
-            
-            smooth_list.append({"time": d["time"], "cx": cam_cx, "cy": cam_cy, "zoom": cam_zoom})
-        return smooth_list
+            return []
+        # Keep the deadzone relative to the full portrait crop, even in a panel.
+        zoom = speaker_zoom.get(spk_name, clip_fixed_zoom)
+        track = framing_core.smooth_track(
+            raw_list, radius=crop_w_full * DEADZONE_RATIO / zoom, smoothing=SMOOTH_FACTOR,
+            snap_distance=width * (SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.08),
+            cuts=cut_times if visual_dynamic else None,
+        )
+        for point in track:
+            point["zoom"] = zoom
+        return track
 
     smooth: dict[str, list] = {
         spk: _smooth_positions(raw_data[spk], spk) for spk in all_speakers_in_clip
     }
 
     def _get_pos_full(speaker: str, t: float) -> tuple[float, float, float]:
-        a, b = _visual_layout.surrounding_samples(smooth.get(speaker, ()), t, _sample_time, cut_times)
-        if a is None:
-            return width / 2, height / 2, 1.0
-        if a is b:
-            return a["cx"], a["cy"], a["zoom"]
-        fraction = (t - a["time"]) / (b["time"] - a["time"])
-        return tuple(a[k] + (b[k] - a[k]) * fraction for k in ("cx", "cy", "zoom"))
+        return utils.track_position(smooth.get(speaker, ()), t, (width / 2, height / 2, 1.0), cut_times)
 
     def _get_all_boxes(t):
-        a, b = _visual_layout.surrounding_samples(all_frame_data, t, _sample_time, cut_times)
-        if a is None:
-            return []
-        boxes, following = a["face_boxes"], b["face_boxes"]
-        if a is b:
-            return boxes
-        fraction = (t - a["time"]) / (b["time"] - a["time"])
-        if len(boxes) != len(following):
-            return boxes if fraction < 0.5 else following
-        return [tuple(x + (y - x) * fraction for x, y in zip(first, second))
-                for first, second in zip(boxes, following)]
+        return utils.face_boxes_at(all_frame_data, t, cut_times)
 
     # ---- FASE 3: RENDER FRAMES ----
     # Determine outputs needed
@@ -760,7 +691,9 @@ def buat_video_split_screen(
     # Scene cut detection state
     prev_small_gray = None
 
+    broll_caps = []
     try:
+        broll_caps.extend(broll.open_overlays(broll_data, start_clip, end_clip))
         cap.set(cv2.CAP_PROP_POS_MSEC, start_clip * 1000)
         frame_count = 0
         last_render_percent = -1
@@ -805,9 +738,8 @@ def buat_video_split_screen(
             prev_small_gray = curr_small
 
             timestamp_abs = start_clip + t
-            from clipping.diarization import get_active_speakers
-            active_speakers = get_active_speakers(diarization_data, timestamp_abs)
-            active_speaker = get_active_speaker(diarization_data, timestamp_abs)
+            active_speakers = speech.at(timestamp_abs)
+            active_speaker = active_speakers[0] if active_speakers else None
 
             # --- Layout decision logic ---
             if is_dynamic:
@@ -962,35 +894,8 @@ def buat_video_split_screen(
                 final_frame = _resize_frame(final_frame, (out_w_final, out_h_final))
 
             # --- B-ROLL OVERLAY ---
-            waktu_absolut = start_clip + t
-            TRANSITION_DUR = 0.3
-            MAX_ZOOM = 1.10
-            for bc in broll_caps:
-                if bc["start"] <= waktu_absolut <= bc["end"]:
-                    elapsed_broll = waktu_absolut - bc["start"]
-                    bc["cap"].set(cv2.CAP_PROP_POS_MSEC, elapsed_broll * 1000)
-                    ret_b, frame_b = bc["cap"].read()
-
-                    if ret_b:
-                        durasi_total_broll = bc["end"] - bc["start"]
-                        progress_broll = elapsed_broll / durasi_total_broll if durasi_total_broll > 0 else 0
-                        zoom_factor = 1.0 + ((MAX_ZOOM - 1.0) * progress_broll)
-
-                        frame_b_crop = crop_center_broll(frame_b, out_w_final, out_h_final)
-                        M = cv2.getRotationMatrix2D((out_w_final / 2, out_h_final / 2), 0, zoom_factor)
-                        frame_b_zoomed = cv2.warpAffine(frame_b_crop, M, (out_w_final, out_h_final))
-
-                        alpha = 1.0
-                        if elapsed_broll < TRANSITION_DUR:
-                            alpha = elapsed_broll / TRANSITION_DUR
-                        elif (bc["end"] - waktu_absolut) < TRANSITION_DUR:
-                            alpha = (bc["end"] - waktu_absolut) / TRANSITION_DUR
-
-                        if alpha >= 1.0:
-                            final_frame = frame_b_zoomed
-                        else:
-                            final_frame = cv2.addWeighted(frame_b_zoomed, alpha, final_frame, 1.0 - alpha, 0)
-                    break
+            if broll_caps:
+                final_frame = broll.composite(final_frame, broll_caps, t)
             
             # --- WATERMARK OVERLAY ---
             if getattr(cfg, "watermark_enabled", False):
@@ -1155,8 +1060,8 @@ def buat_video_split_screen(
 
     finally:
         cap.release()
-        for bc in broll_caps:
-            bc["cap"].release()
+        for _, capture in broll_caps:
+            capture.release()
 
     def get_x_final(t):
         if not tracking_log: return default_x_full

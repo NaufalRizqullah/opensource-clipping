@@ -18,4 +18,4 @@ curl -fLsS --retry 3 --retry-all-errors --connect-timeout 20 --max-time 600 \
 echo "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5  $llama/Qwen3-4B-Q4_K_M.gguf" | sha256sum -c -
 curl -fLsS --retry 3 "$model/LICENSE" -o "$llama/LICENSE-Qwen"
 curl -fLsS --retry 3 https://raw.githubusercontent.com/ggml-org/llama.cpp/b12921/LICENSE -o "$llama/LICENSE-llama.cpp"
-python3 -m pip install --no-cache-dir --only-binary=:all: 'jsonschema>=4.18,<5'
+python3 -c 'from jsonschema import Draft202012Validator'

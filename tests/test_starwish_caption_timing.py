@@ -15,6 +15,28 @@ def timing(monkeypatch):
     return caption_timing
 
 
+@pytest.mark.parametrize("limit,sizes", [(1, [1] * 16), (5, [5, 5, 5, 1]), (15, [15, 1])])
+def test_timed_word_limit_applies_to_hook_main_and_srt(timing, tmp_path, limit, sizes):
+    from clip_ranges import hook_timeline
+
+    words = tuple(timing.Word(i / 4, (i + 1) / 4, f" w{i}") for i in range(16))
+    source = [timing.Cue(0, 4, "".join(w.text for w in words), words), timing.Cue(4, 5, "keep this phrase")]
+    local = timing.clip_cues(source, 0, 5, limit)
+    if limit == 5:
+        assert local == timing.clip_cues(source, 0, 5)
+    timeline = hook_timeline([{"start": 0, "end": 4}], 5, flash_frames=4)
+    result = timing.prepend_hook_cues(local, timeline, limit)
+    assert [len(c.words) for c in result] == [*sizes, *sizes, 0]
+    assert result[len(sizes)].start == pytest.approx(4 + 4 / 30)
+    assert result[-1].text == "keep this phrase"
+    assert [w.text.strip() for c in result for w in c.words] == [f"w{i}" for i in range(16)] * 2
+    for mode in ("karaoke", "plain", "off"):
+        srt = tmp_path / f"{mode}.srt"
+        counts = timing.write_captions(result, srt, tmp_path / f"{mode}.ass", subtitle_mode=mode)
+        assert counts == (len(result), len(result) - 1)
+        assert [b.splitlines()[2] for b in srt.read_text().strip().split("\n\n")] == [c.text for c in result]
+
+
 def test_hook_rebases_intersecting_words_and_shifts_the_full_original(timing):
     from clip_ranges import hook_timeline
     cue = timing.Cue(1, 4, "a b c", (timing.Word(1, 2, "a"), timing.Word(2, 3, " b"),

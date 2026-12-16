@@ -420,7 +420,7 @@ def fetch(video_id, language, output, source_height=1080, formats_only=False, ve
     from youtube_cookies import for_download
     from yt_dlp import YoutubeDL
 
-    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) or not re.fullmatch(r"auto|[a-z]{2}", language):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) or not re.fullmatch(r"auto|skip|[a-z]{2}", language):
         raise ValueError("Invalid video ID or subtitle language.")
     if type(source_height) is not int or source_height not in (1080, 1440, 2160):
         raise ValueError("Unsupported source resolution cap.")
@@ -496,11 +496,12 @@ def fetch(video_id, language, output, source_height=1080, formats_only=False, ve
                 finally:
                     moved.unlink(missing_ok=True)
                 return [format_summary(t) for t in info.get("requested_formats") or [info]]
-            cues, lang, source = read_youtube_track(ydl, info, None if language == "auto" else language)
-            if cues:
-                # Only sanitized caption fields leave the tool with the media.
-                track = {"source": source, "language": lang, "cues": [asdict(cue) for cue in cues]}
-                (output / "captions.json").write_text(json.dumps(track), encoding="utf-8")
+            if language != "skip":
+                cues, lang, source = read_youtube_track(ydl, info, None if language == "auto" else language)
+                if cues:
+                    # Only sanitized caption fields leave the tool with the media.
+                    track = {"source": source, "language": lang, "cues": [asdict(cue) for cue in cues]}
+                    (output / "captions.json").write_text(json.dumps(track), encoding="utf-8")
             with tempfile.TemporaryDirectory(dir=output) as staging:
                 folder = Path(staging)
                 manifest = (stream_mux_parts(ydl, info["requested_formats"], folder, video_id) if streaming

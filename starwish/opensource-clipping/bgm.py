@@ -1,7 +1,8 @@
 """Music settings for Starwish and the shared Studio FFmpeg mix."""
 
 from pathlib import Path
-import runpy
+
+from studio_core import ROOT, studio_module
 
 
 BGM_MODES = ("off", "background", "ducking")
@@ -13,10 +14,7 @@ BGM_TRACKS = {
     for _, relative in (line.split() for line in CATALOG.read_text("ascii").splitlines())
 }
 BGM_MOODS = tuple(sorted({relative.split("/")[0] for relative in BGM_TRACKS.values()}))
-_AGENT = Path(__file__).resolve().parent
-_ROOT = _AGENT if (_AGENT / "clipping").is_dir() else _AGENT.parents[1]
-_STUDIO = _ROOT / "clipping" / "studio" / "audio_bgm.py"
-_MUSIC = _ROOT / "assets" / "bgm"
+_MUSIC = ROOT / "assets" / "bgm"
 
 
 def validate_bgm_mode(mode):
@@ -74,8 +72,7 @@ def pick_track(mood, source):
     """Use Studio's random picker, constrained to the verified catalog."""
     if mood not in BGM_MOODS:
         raise ValueError("Invalid Studio bgm_mood.")
-    studio = runpy.run_path(str(_STUDIO))
-    path = studio["get_local_bgm_file"](mood, str(_MUSIC))
+    path = studio_module("audio_bgm").get_local_bgm_file(mood, str(_MUSIC))
     if path:
         name = Path(path).name
         if BGM_TRACKS.get(name) == f"{mood}/{name}" and Path(path) == _MUSIC / mood / name:
@@ -87,10 +84,9 @@ def pick_track(mood, source):
 
 def studio_mix(mode, seconds, volume):
     """Keep the same dialogue path for measurement and for the final mix."""
-    studio = runpy.run_path(str(_STUDIO))
     # Pad a short or delayed audio track so the music follows the video timeline.
     dialogue = f"[0:a:0]aresample=async=1:first_pts=0,apad=whole_dur={seconds:.6f}[dialogue];"
-    return dialogue + studio["build_bgm_filter"](mode, volume, "[dialogue]", "[1:a:0]")
+    return dialogue + studio_module("audio_bgm").build_bgm_filter(mode, volume, "[dialogue]", "[1:a:0]")
 
 
 def music_input_and_filter(mode, has_audio, seconds, track=BGM_TRACK, volume_percent=BGM_VOLUME_PERCENT,

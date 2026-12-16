@@ -1,9 +1,9 @@
 """Studio quality controls for MP4 exports."""
 
 from dataclasses import dataclass, fields
-from pathlib import Path
 import re
-import runpy
+
+from studio_core import studio_module
 
 
 ENCODERS = ("cpu", "nvenc")
@@ -45,10 +45,7 @@ class VideoQuality:
         if self.video_bitrate != "auto":
             return self.video_bitrate
         # Use Studio's resolution table without probing or switching to a GPU encoder.
-        agent = Path(__file__).resolve().parent
-        root = agent if (agent / "clipping").is_dir() else agent.parents[1]
-        studio = runpy.run_path(str(root / "clipping" / "studio" / "ffmpeg_utils.py"))
-        return studio["_get_auto_bitrate"](render_height)
+        return studio_module("ffmpeg_utils")._get_auto_bitrate(render_height)
 
     @property
     def preset(self):

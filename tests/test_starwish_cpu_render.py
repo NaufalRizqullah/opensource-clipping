@@ -18,8 +18,10 @@ FIXTURE = AGENT / "fixtures" / "color-bars.mp4"
 def test_workspace_has_one_quantized_model_and_enforces_disk_budget():
     yaml = pytest.importorskip("yaml")
     install = yaml.safe_load((AGENT / "agent.yaml").read_text(encoding="utf-8"))["workspace"]["install"]
-    assert "sh install_qwen.sh" in install and 'test "$used" -le 14000000000' in install
-    assert "du -sb --total /opt /usr" in install and 'test "$used" -gt "$model_bytes"' in install
+    assert "sh install_qwen.sh" in install and install.rstrip().endswith("sh install_check.sh /opt/osc-llama/Qwen3-4B-Q4_K_M.gguf")
+    check = (AGENT / "install_check.sh").read_text(encoding="utf-8")
+    assert 'test "$used" -le 14000000000' in check
+    assert "du -sb --total /opt /usr" in check and 'test "$used" -gt "$model_bytes"' in check
     setup = (AGENT / "install_qwen.sh").read_text(encoding="utf-8")
     assert "Qwen3-4B-Q4_K_M.gguf" in setup and "sha256sum -c" in setup
     assert not any(dep in (install + setup).lower() for dep in ("vllm", "torch", "model.safetensors"))
@@ -173,7 +175,7 @@ def test_rejects_attachment_and_youtube_together(tmp_path, monkeypatch):
         workspace_job.process(tmp_path / "input", tmp_path / "output", "kR8bhkVAgBY")
 
 
-def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
+def test_explicit_range_preserves_legacy_silent_mp4_clip(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(AGENT))
     import workspace_job
 
@@ -194,7 +196,7 @@ def test_omitting_ranges_preserves_first_clip(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace_job, "probe", lambda path: {"streams": [{"codec_type": "video"}]})
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
     monkeypatch.setattr(workspace_job, "finish_render", lambda *args: None)
-    workspace_job.process(tmp_path / "input", tmp_path / "output", None)
+    workspace_job.process(tmp_path / "input", tmp_path / "output", None, ranges=[{"start": 0.2, "end": 59.6}])
     assert calls == [(source, 0.2, 59.6, 0, 1)]
 
 
@@ -295,6 +297,15 @@ def test_broll_covers_exact_frames_after_trim_without_importing_audio(tmp_path, 
                                      {"video_crf": 0},
                                      {"video_encoder": "nvenc"},
                                      {"silence_trim": True}, {"silence_trim": False}, {"hook_v2": True}, {"hook_v2": False},
+                                     pytest.param({"subtitle_source": "whisper", "whisper_model": "small",
+                                                   "whisper_device": "cpu"}, id="transcription-whisper"),
+                                     pytest.param({"subtitle_source": "youtube"}, id="transcription-youtube"),
+                                     pytest.param({"use_dlp_subs": False}, id="transcription-studio-whisper"),
+                                     pytest.param({"use_dlp_subs": True}, id="transcription-studio-auto"),
+                                     pytest.param({"hook_v2": True, "hook_v2_items": 6, "words_per_sub": 15},
+                                                  id="manual-caption-hook-limits"),
+                                     pytest.param({"clips": 2, "hook_v2": True, "hook_v2_items": 2, "words_per_sub": 1},
+                                                  id="auto-caption-hook-limits"),
                                      {"hook": {"start": "00:01.5", "end": 3}},
                                      {"face_tracking": True}, {"face_tracking": False},
                                      {"dynamic_split": True, "track_deadzone": 0.12}, {"dynamic_split": False},
@@ -332,8 +343,9 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     monkeypatch.setattr(harness, "Workspace", lambda: workspace)
     harness.main()
     assert [method for method, _ in calls] == [*responses, "tools/call"]
+    skip = quality.get("subtitle_source") == "whisper" or quality.get("use_dlp_subs") is False
     assert calls[-2][1] == {"name": "youtube-source", "arguments": {
-        "action": "download", "params": {"video_id": "kR8bhkVAgBY", "language": "en",
+        "action": "download", "params": {"video_id": "kR8bhkVAgBY", "language": "skip" if skip else "en",
                                          "source_height": str(quality.get("source_height", 1080)),
                                          "height_mode": "exact" if quality.get("exact_source_height") else "up-to"}}}
     assert calls[0][1]["clientInfo"]["name"] == "opensource-clipping"
@@ -345,8 +357,11 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
         selection["broll"] = {"file": "detail.mp4", "duration": 4}
     if "subtitle_mode" in quality:
         selection["subtitle_mode"] = quality["subtitle_mode"]
+    if "use_dlp_subs" in quality:
+        selection["subtitle_source"] = "auto" if quality["use_dlp_subs"] else "whisper"
     for key in ("voiceover", "speaker_focus", "bgm_mode", "bgm_track", "bgm_mood", "bgm_volume_percent", "bgm_normalize",
-                "advanced_text", "advanced_text_hook", "typography_plan",
+                "subtitle_source", "whisper_device", "whisper_model",
+                "advanced_text", "advanced_text_hook", "typography_plan", "words_per_sub", "hook_v2_items",
                 "video_sharpen", "edge_glow", "edge_glow_mode",
                 "video_encoder", "video_crf", "video_preset", "video_bitrate", "video_scale_algo"):
         if key in quality:
@@ -679,7 +694,7 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
     focus = {"mode": "dim", "turns": [{"speaker": "A", "start": starts[0], "end": starts[0]+4, "side": "left"}]}
     workspace_job.process(tmp_path / "input", output, "kR8bhkVAgBY", ranges,
                           subtitle_language="en", font_style="HORMOZI", dynamic_split=True, track_deadzone=0.12,
-                          subtitle_mode="off", speaker_focus=focus)
+                          subtitle_mode="off", speaker_focus=focus, hook_v2_items=6)
     assert transcribed == ([] if caption_source == "youtube_manual" else [(media.name, "en")])
     assert rendered == [(s, s + 45, 0, i) for i, s in enumerate(starts, 1)]
     metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
@@ -687,6 +702,7 @@ def test_youtube_job_transcribes_once_and_rebases_each_clip(tmp_path, monkeypatc
     assert transcript["source"] == caption_source and transcript["coverage"] == "full_source"
     assert [cue["start"] for cue in transcript["cues"]] == [s + 1 for s in starts]
     for clip in metadata["clips"]:
+        assert "hook_v2" not in clip
         assert (clip["caption_source"], clip["caption_language"], clip["word_timed_cues"]) == (caption_source, "en", 1)
         assert "00:00:01,000 --> 00:00:02,000" in (output / clip["subtitle"]).read_text()
 
@@ -708,8 +724,10 @@ def test_caption_gap_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeyp
 
     def transcribe(model, path, stage, language, *, local_start, length):
         assert path.is_file()
+        assert (model.model_name, model.device) == ("small", "cpu")
         assert (local_start, length) == (360, 45)
-        model.source = "whisper_cuda"
+        model.source = "whisper_cpu"
+        model.runtime = {"whisper_model": "small", "whisper_device": "cpu", "whisper_compute_type": "int8"}
         return [cue], "en"
 
     def fake_render(path, stage, start, end, *, captions, **settings):
@@ -720,12 +738,14 @@ def test_caption_gap_uses_clip_whisper_and_absolute_transcript(tmp_path, monkeyp
     monkeypatch.setattr(workspace_job, "transcribe_audio", transcribe)
     monkeypatch.setattr(workspace_job, "render_interval", fake_render)
     monkeypatch.setattr(workspace_job, "finish_render", lambda stage, output, clips, transcript, requested: saved.append((clips, transcript)))
-    workspace_job.process(tmp_path / "input", tmp_path / "output", "kR8bhkVAgBY", [{"start": 360, "end": 405}])
+    workspace_job.process(tmp_path / "input", tmp_path / "output", "kR8bhkVAgBY", [{"start": 360, "end": 405}],
+                          whisper_model="small", whisper_device="cpu")
     (clip,), transcript = saved[0]
-    assert clip["caption_source"] == "whisper_cuda"
+    assert clip["caption_source"] == "whisper_cpu" and clip["whisper_device"] == "cpu"
     assert transcript["coverage"] == "full_source"
+    assert "whisper_model" not in transcript
     supplement, = transcript["supplements"]
-    assert supplement["source"] == "whisper_cuda"
+    assert supplement["source"] == "whisper_cpu" and supplement["whisper_model"] == "small"
     word = supplement["cues"][0]["words"][0]
     assert (word["start"], word["end"]) == (364, 365)
 

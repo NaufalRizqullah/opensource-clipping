@@ -37,6 +37,30 @@ def replay(tmp_path, monkeypatch):
     return root, metadata, transcript, run
 
 
+def test_replay_large_automatic_selection_rebuilds_archive(replay, monkeypatch):
+    import clip_batch
+    import reuse
+    import zipfile
+
+    root, metadata, transcript, run = replay
+    metadata.update(requested_clips=30, returned_clips=5, shortfall_reason=clip_batch.TIME_LIMIT)
+    metadata["clips"] = [dict(metadata["clips"][0], rank=i, selection_mode="automatic",
+                              start_seconds=10 + 40 * i, end_seconds=50 + 40 * i,
+                              caption_count=0) for i in range(1, 6)]
+
+    def render(source, stage, start, end, *, index, **kwargs):
+        name = f"clip_{index}.mp4" if index > 1 else "clip.mp4"
+        (stage / name).write_bytes(b"replayed")
+        return {"video": name, "caption_count": 0}
+
+    monkeypatch.setattr(reuse, "render_interval", render)
+    result = run()
+    assert result["returned_clips"] == 5 and result["shortfall_reason"] == clip_batch.TIME_LIMIT
+    with zipfile.ZipFile(root.parent / "out" / result["clips_archive"]) as archive:
+        assert archive.namelist() == ["clip_4.mp4", "clip_5.mp4"]
+        assert archive.read("clip_5.mp4") == b"replayed"
+
+
 @pytest.mark.parametrize("style", ["CINEMATIC", "DEFAULT", "STORYTELLER"])
 def test_replay_restores_hooks_cuts_and_insert_without_inference(replay, monkeypatch, style):
     import reuse
@@ -49,7 +73,9 @@ def test_replay_restores_hooks_cuts_and_insert_without_inference(replay, monkeyp
                        "placement": "qwen", "applied": True, "dialogue": "IGD"},
                 silence_trim=True, keep_segments=[{"start_time": 10, "end_time": 14},
                                                   {"start_time": 15, "end_time": 50}],
-                caption_count=2, video="ignored.mp4", caption_source="whisper_cpu")
+                caption_count=2, video="ignored.mp4", source_platform="tiktok",
+                caption_source="whisper_cpu", subtitle_source="auto",
+                whisper_model="small", whisper_device="cpu", whisper_compute_type="int8")
 
     def render(source, stage, start, end, **kwargs):
         assert source == root / "source.mp4" and (start, end) == (10, 50)
@@ -65,9 +91,36 @@ def test_replay_restores_hooks_cuts_and_insert_without_inference(replay, monkeyp
     monkeypatch.setattr(reuse, "render_interval", render)
     result = run(font_style=style)
     assert result["analysis_reused"] and result["caption_source"] == "whisper_cpu"
+    assert result["source_platform"] == "tiktok"
+    assert (result["subtitle_source"], result["whisper_model"], result["whisper_device"],
+            result["whisper_compute_type"]) == ("auto", "small", "cpu", "int8")
     assert result["video"] == "clip.mp4" and result["font_style"] == style
     assert result["hook_v2"] == clip["hook_v2"] and result["broll"] == clip["broll"]
     assert json.loads((root.parent / "out/transcript.json").read_text()) == transcript
+
+
+@pytest.mark.parametrize("overrides,size", [({}, 6), ({"words_per_sub": 1}, 1)])
+def test_replay_regroups_captions_without_reselecting_six_hooks(replay, monkeypatch, overrides, size):
+    import reuse
+
+    _, metadata, transcript, run = replay
+    items = [{"start": i * 5, "end": i * 5 + 3} for i in range(6)]
+    clip = metadata["clips"][0]
+    clip.update(words_per_sub=6, caption_count=2, hook_v2={"requested_items": 6, "returned_items": 6, "items": items})
+    words = [{"start": 11 + i / 4, "end": 11 + (i + 1) / 4, "text": str(i)} for i in range(6)]
+    transcript["cues"] = [{"start": 11, "end": 12.5, "text": "0 1 2 3 4 5", "words": words}]
+
+    def render(source, stage, start, end, **settings):
+        assert settings["words_per_sub"] == size
+        assert [len(c.words) for c in settings["captions"]] == [size] * (6 // size)
+        assert settings["micro_hooks"] == items
+        (stage / "clip.mp4").touch()
+        return {"video": "clip.mp4", "caption_count": 2 * len(settings["captions"]), "words_per_sub": size}
+
+    monkeypatch.setattr(reuse, "render_interval", render)
+    result = run(**overrides)
+    assert result["caption_count"] == 12 // size
+    assert result["words_per_sub"] == size and result["hook_v2"] == clip["hook_v2"]
 
 
 def test_replay_validates_saved_speaker_turns_and_can_disable_them(replay, monkeypatch):
@@ -371,7 +424,9 @@ def test_replay_rejects_mismatched_inputs_without_fallback(replay, monkeypatch, 
     assert not (root.parent / "out").exists()
 
 
-@pytest.mark.parametrize("conflict", [{"reuse": 1}, {"clips": 1}, {"ranges": []}, {"hook_v2": True},
+@pytest.mark.parametrize("conflict", [{"reuse": 1}, {"clips": 1}, {"ranges": []}, {"hook_v2": True}, {"hook_v2_items": 4},
+                                      {"subtitle_source": "auto"}, {"whisper_model": "medium"},
+                                      {"whisper_device": "cpu"}, {"use_dlp_subs": True},
                                       {"youtube_url": "https://youtu.be/D5MnF6tq8ao"}])
 def test_reuse_parameter_conflicts_before_rpc(monkeypatch, conflict):
     monkeypatch.syspath_prepend(str(AGENT))

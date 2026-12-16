@@ -1,16 +1,20 @@
 """Replay completed clip decisions against the original media, without inference."""
 
 import json
-import math
 from pathlib import Path
 import tempfile
+import time
 
 from bgm import BGM_TRACKS, validate_bgm_settings
-from caption_timing import DEFAULT_RENDER_HEIGHT, clip_cues, saved_cues, validate_font_style
+from clip_batch import CALL_LIMIT, ClipBatch, DIRECT_CLIPS, DISK_LIMIT, FILE_LIMIT, TIME_LIMIT
+from caption_timing import (DEFAULT_RENDER_HEIGHT, DEFAULT_WORDS_PER_SUB, clip_cues, saved_cues,
+                            validate_font_style, validate_words_per_sub)
 from clip_ranges import (REUSE_SETTINGS, WHITE_FLASH_FRAMES, hook_timeline, normalize_broll,
                          normalize_hook, normalize_ranges, validate_clip_count)
 from render import RenderError, finish_render, render_interval
 from framing import validate_speaker_focus
+from studio_core import broll_module, trim_module
+from hook_v2 import MAX_HOOK_V2_ITEMS, validate_hook_v2_items
 from voiceover import validate_voiceover
 from kinetic import validate_text_settings
 from video_effects import validate_effects
@@ -20,8 +24,9 @@ from social_metadata import SOCIAL_FIELDS
 
 
 # Export fresh render details and filenames. Only carry forward editorial decisions.
-ANALYSIS_FIELDS = ("selection_mode", "rank", "model", "provider", "quantization", "title",
-                   "reason", "viral_score", "windows_evaluated", "caption_source",
+ANALYSIS_FIELDS = ("selection_mode", "rank", "model", "provider", "quantization", "title", "source_platform",
+                   "reason", "viral_score", "windows_evaluated", "subtitle_source", "caption_source",
+                   "whisper_model", "whisper_device", "whisper_compute_type",
                    "caption_language", "caption_timebase", "hook_v2", "silence_trim",
                    "keep_segments", "pause_candidates", "trim_model", *SOCIAL_FIELDS)
 
@@ -68,38 +73,39 @@ def _inputs(root, overrides):
 def _cuts(clip, start, end):
     if not clip.get("silence_trim"):
         return []
-    segments = [(s["start_time"], s["end_time"]) for s in clip["keep_segments"]]
-    if (not segments or abs(segments[0][0] - start) > 1e-6 or abs(segments[-1][1] - end) > 1e-6
-            or not all(start - 1e-6 <= a < b <= end + 1e-6 for a, b in segments)):
-        raise RenderError("Invalid saved keep_segments.")
-    cuts = [(round((a[1] - start) * 30), round((b[0] - start) * 30))
-            for a, b in zip(segments, segments[1:])]
-    if any(not 0 < a < b < math.ceil((end - start) * 30) for a, b in cuts):
-        raise RenderError("Invalid saved pause boundaries.")
-    return cuts
+    core = trim_module()
+    try:
+        spans = core.segment_frames(clip["keep_segments"], start, end, internal_only=True)
+        return core.removed_spans(spans, core.frame_count(end - start))
+    except (KeyError, ValueError) as exc:
+        raise RenderError("Invalid saved keep_segments.") from exc
 
 
 def _edits(clip, start, end, files):
     hook = clip.get("hook")
     if hook is not None:
         hook = normalize_hook({"start": hook["start"], "end": hook["end"]})
-    parts = clip.get("hook_v2", {}).get("items", [])
-    if not isinstance(parts, list) or len(parts) > 3 or (parts and hook):
+    intro = clip.get("hook_v2", {})
+    parts = intro.get("items", [])
+    limit = validate_hook_v2_items(intro.get("requested_items", MAX_HOOK_V2_ITEMS))
+    if (not isinstance(parts, list) or len(parts) > limit or (parts and hook)
+            or intro.get("returned_items", len(parts)) != len(parts)):
         raise RenderError("Invalid saved intro.")
     timeline = hook_timeline([hook] if hook else parts, end - start,
                              flash_frames=WHITE_FLASH_FRAMES if parts else 0)
     edits = dict(hook=hook, micro_hooks=parts, cuts=_cuts(clip, start, end))
     broll = clip.get("broll")
     if broll and broll.get("applied", True):
-        # Output metadata includes the intro. The renderer expects a frame on the
-        # trimmed main timeline, excluding all hook footage and flash frames.
-        length = broll["end_seconds"] - broll["start_seconds"]
-        asset = normalize_broll({"file": broll["file"], "duration": round(length)})
-        if abs(length - asset["duration"]) > 1e-6:
-            raise RenderError("Invalid saved B-roll duration.")
+        core = broll_module()
+        body_seconds = end - start - trim_module().removed_seconds(edits["cuts"])
+        try:
+            span = core.restore(broll, body_seconds, timeline[-1].offset_frames,
+                                clip.get("voiceover_intro", {}).get("duration_frames", 0))
+            asset = normalize_broll({"file": broll["file"], "duration": span.frames // core.FPS})
+        except ValueError as exc:
+            raise RenderError(str(exc)) from exc
         edits.update(broll_file=files[asset["file"]], broll_duration=asset["duration"],
-                     broll_start_frame=round((broll["start_seconds"] - timeline[-1].offset) * 30)
-                     - clip.get("voiceover_intro", {}).get("duration_frames", 0))
+                     broll_start_frame=span.first)
     return edits
 
 
@@ -107,19 +113,22 @@ def _prepare(input_dir, overrides):
     """Validate every saved interval before starting the first encode."""
     source, files, metadata, transcript, logo = _inputs(input_dir, overrides)
     clips = metadata["clips"]
-    ranges = normalize_ranges([{"start": c["start_seconds"], "end": c["end_seconds"]} for c in clips])
     requested = metadata.get("requested_clips")
     if requested is not None and validate_clip_count(requested) < len(clips):
         raise RenderError("Invalid saved clip count.")
+    ranges = normalize_ranges([{"start": c["start_seconds"], "end": c["end_seconds"]} for c in clips],
+                              automatic=requested is not None)
     cues = saved_cues(transcript)
     plans = []
     for index, (clip, interval) in enumerate(zip(clips, ranges), 1):
         start, end = interval["start"], interval["end"]
-        local = clip_cues(cues, start, end)
+        saved_limit = validate_words_per_sub(clip.get("words_per_sub", DEFAULT_WORDS_PER_SUB))
+        words_per_sub = overrides.get("words_per_sub", saved_limit)
+        local = clip_cues(cues, start, end, words_per_sub)
         if not local:
             for extra in transcript.get("supplements", []):
                 if (extra["start_seconds"], extra["end_seconds"]) == (start, end):
-                    local = clip_cues(saved_cues(extra), start, end)
+                    local = clip_cues(saved_cues(extra), start, end, words_per_sub)
                     break
         if type(clip["caption_count"]) is not int or clip["caption_count"] < 0:
             raise RenderError("Invalid saved caption count.")
@@ -146,19 +155,33 @@ def _prepare(input_dir, overrides):
         settings.update(index=index, captions=local, thumbnail_title=clip.get("thumbnail_title"))
         settings.update(_edits(clip, start, end, files))
         plans.append((clip, start, end, settings))
-    return source, plans, transcript, requested
+    reason = metadata.get("shortfall_reason")
+    return source, plans, transcript, requested, reason if reason in (TIME_LIMIT, DISK_LIMIT, FILE_LIMIT, CALL_LIMIT) else None
 
 
 def render_saved(input_dir, output_dir, overrides):
+    started = time.monotonic()
     try:
-        source, plans, transcript, requested = _prepare(input_dir, overrides)
+        source, plans, transcript, requested, shortfall = _prepare(input_dir, overrides)
     except (KeyError, TypeError, AttributeError, OverflowError) as exc:
         raise RenderError("Invalid saved metadata.json or transcript.json.") from exc
-    with tempfile.TemporaryDirectory(prefix="osc-reuse-") as temp:
+    large = len(plans) > DIRECT_CLIPS
+    with tempfile.TemporaryDirectory(prefix="osc-reuse-", dir=output_dir.parent if large else None) as temp:
         stage = Path(temp)
+        batch = ClipBatch(started, stage, output_dir) if large else None
         records = []
         for clip, start, end, settings in plans:
-            record = render_interval(source, stage, start, end, **settings)
+            if batch:
+                batch.reason = batch.check(settings["index"], end - start)
+                if batch.reason:
+                    break
+                clip_started = time.monotonic()
+                with batch.rendering(settings["index"]):
+                    record = render_interval(source, stage, start, end, **settings)
+                if batch.reason or not batch.accept(settings["index"], record, clip_started):
+                    break
+            else:
+                record = render_interval(source, stage, start, end, **settings)
             if ("speaker_focus" not in overrides and clip.get("speaker_turns_source") == "auto"
                     and "diarization" in clip and not settings.get("speaker_focus", {}).get("auto")):
                 record.update(speaker_turns_source="auto", diarization=clip["diarization"])
@@ -167,7 +190,11 @@ def render_saved(input_dir, output_dir, overrides):
             if "voiceover_intro" in record and "voiceover" not in overrides:
                 record["voiceover_intro"]["script_source"] = "saved"
             saved_count = clip["caption_count"] - clip.get("voiceover_intro", {}).get("caption_count", 0)
-            if record["caption_count"] - record.get("voiceover_intro", {}).get("caption_count", 0) != saved_count:
+            rendered_count = record["caption_count"] - record.get("voiceover_intro", {}).get("caption_count", 0)
+            saved_limit = clip.get("words_per_sub", DEFAULT_WORDS_PER_SUB)
+            regrouped = (overrides.get("words_per_sub", saved_limit) != saved_limit
+                         and any(c.words for c in settings["captions"]))
+            if not regrouped and rendered_count != saved_count:
                 raise RenderError("Caption count differs from metadata.json. Check the transcript.")
             record.update({k: clip[k] for k in ANALYSIS_FIELDS if k in clip}, analysis_reused=True)
             if ("bgm_track" not in overrides and record.get("bgm_track") in BGM_TRACKS
@@ -178,4 +205,7 @@ def render_saved(input_dir, output_dir, overrides):
             if "broll" in clip:
                 record["broll"] = {**clip["broll"], **record.get("broll", {})}
             records.append(record)
-        finish_render(stage, output_dir, records, transcript, requested)
+        if batch and batch.reason:
+            shortfall = batch.reason
+        finish_render(stage, output_dir, records, transcript, requested,
+                      **({"shortfall": shortfall} if shortfall else {}))

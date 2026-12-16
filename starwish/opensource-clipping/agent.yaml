@@ -1,9 +1,9 @@
 name: opensource-clipping
 display_name: opensource-clipping
-version: 0.37.0
-description: Select one to three YouTube highlights with Qwen on a T4 or render up to three manual intervals with audio and subtitles.
-price: TODO
-max_response_time: TODO
+version: 0.57.1
+description: Turn one video into up to 30 AI-selected highlights or choose 1–3 cuts by timestamp. Get MP4 clips, thumbnails and SRT files when captions are available.
+price: 500
+max_response_time: 15m
 harness:
   run: python3 harness.py
 tools:
@@ -14,13 +14,14 @@ tools:
       OSC_YOUTUBE_COOKIES: {kind: file}
     actions:
       - name: download
-        description: Download one public video by ID with a preferred subtitle language.
+        description: Download one public video by ID. Use a language code, auto for preferred captions, or skip for Whisper.
         args: ["{video_id}", "{language}", "{source_height}", "{height_mode}"]
     install: |
       set -eu
+      sha256sum --check subtitle_core.sha256
       chmod 755 youtube_download.py
       apt-get install -y --no-install-recommends ffmpeg ca-certificates curl
-      python3 -m pip install --no-cache-dir --target .ytdeps 'yt-dlp[default]==2026.11.23'
+      python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes --target .ytdeps -r requirements-youtube.txt
       # Same verified Linux x86_64 release as scripts/kaggle_studio.py.
       deno_zip=$(mktemp)
       trap 'rm -f "$deno_zip"' EXIT
@@ -30,42 +31,60 @@ tools:
       python3 -m zipfile -e "$deno_zip" .ytdeps/bin
       chmod 755 .ytdeps/bin/deno
       .ytdeps/bin/deno --version | grep -E '^deno 2\.9\.8( |$)'
-      cp caption_sources.py caption_timing.py media_parts.py .ytdeps/
+      cp caption_sources.py studio_core.py subtitle_core.py media_parts.py .ytdeps/
       curl -fsSL --retry 3 'https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/web/api/youtube_cookies.py' -o .ytdeps/youtube_cookies.py
       echo '31e7b52079fe1efceaff7da7d5365c8349d29aa028256976602f0c982062e22e  .ytdeps/youtube_cookies.py' | sha256sum --check -
+  - name: public-source
+    run: ./public_download.py
+    description: Fetch one public video from Google Drive, TikTok or Instagram without account credentials.
+    actions:
+      - name: download
+        description: Download a single public MP4 or video post from a supported platform.
+        args: ["{platform}", "{url}"]
+    install: |
+      set -eu
+      chmod 755 public_download.py
+      apt-get install -y --no-install-recommends ffmpeg ca-certificates
+      python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes --target .publicdeps -r requirements-public.txt
+      cp video_sources.py media_parts.py youtube_download.py .publicdeps/
 workspace:
   gpu: t4
   install: |
     set -eu
-    sh install_render.sh
+    sh install_render.sh full
     sh install_qwen.sh
-    install -m 644 highlight.py qwen_worker.py /usr/local/lib/opensource-clipping/
-    core=/usr/local/lib/opensource-clipping/clipping
-    providers=$core/providers
-    install -d "$providers"
-    touch "$providers/__init__.py"
-    project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/clipping
-    curl -fsSL --retry 3 --max-time 60 "$project_url/metadata.py" -o "$core/metadata.py"
-    echo "4be978e6b0226ee61d2b41777d62ff6ec275cbe4045fcfc7f20d4f90fcad27da  $core/metadata.py" | sha256sum --check -
-    for module in base chunking parsing shortlist validation; do
-      curl -fsSL --retry 3 --max-time 60 "$project_url/providers/$module.py" -o "$providers/$module.py"
-    done
-    # Starwish mounts installed files separately from /. Count logical file sizes across mounts.
-    sizes=$(du -sb --total /opt /usr /etc /var /home)
-    used=$(printf '%s\n' "$sizes" | awk '$2=="total" {print $1}')
-    model_bytes=$(stat -c %s /opt/osc-llama/Qwen3-4B-Q4_K_M.gguf)
-    test "$used" -gt "$model_bytes"
-    printf '%s\n' "$sizes"
-    echo "WORKSPACE_INSTALL_BYTES=$used TARGET_BYTES=14000000000"
-    test "$used" -le 14000000000
-private: [harness.py, prompt.md, youtube_download.py]
+    install -m 644 highlight.py qwen_worker.py ai_relay.py /usr/local/lib/opensource-clipping/
+    sh install_check.sh /opt/osc-llama/Qwen3-4B-Q4_K_M.gguf
+private: [harness.py, prompt.md, youtube_download.py, provider_api.py]
 inputs:
-  description: Attach a source MP4 or provide a public YouTube URL. Optional attachments are one B-roll MP4 named in params.broll.file and one static PNG named in params.watermark.image.
+  description: Attach one MP4 or supply a public YouTube, Google Drive, TikTok or Instagram video link. Optional attachments are one B-roll MP4 named in params.broll.file and one static PNG named in params.watermark.image.
   params:
     type: object
     additionalProperties: false
-    not: {required: [bgm_track, bgm_mood]}
+    allOf:
+      - not: {required: [bgm_track, bgm_mood]}
+      - not: {required: [ranges, clips]}
+      - not: {required: [subtitle_source, use_dlp_subs]}
+      - not: {required: [url, youtube_url]}
+      - if: {required: [source]}
+        then: {required: [url]}
+      - if: {required: [hook_v2], properties: {hook_v2: {const: true}}}
+        then: {not: {required: [hook]}}
+      - if: {required: [reuse], properties: {reuse: {const: true}}}
+        then:
+          propertyNames:
+            enum: [reuse, font_style, subtitle_mode, words_per_sub, ratio, render_height,
+                   watermark, bgm_mode, bgm_track, bgm_volume_percent, bgm_normalize,
+                   dynamic_split, face_tracking, track_deadzone, speaker_focus, voiceover,
+                   advanced_text, advanced_text_hook, typography_plan, video_sharpen,
+                   edge_glow, edge_glow_mode, video_encoder, video_crf, video_preset,
+                   video_bitrate, video_scale_algo]
     properties:
+      ai_provider:
+        type: string
+        enum: [qwen]
+        default: qwen
+        description: Use local Qwen. Omit analysis settings on reuse.
       social_metadata:
         type: boolean
         description: Draft YouTube and TikTok metadata for review. Enabled for automatic highlights and disabled for manual intervals by default. Omit on reuse to preserve saved drafts. Never publishes.
@@ -73,16 +92,25 @@ inputs:
         type: boolean
         default: false
         description: Replay metadata.json and transcript.json with the original MP4, any applied B-roll and the selected watermark PNG. Omit URL, ranges and analysis settings. Only supplied render settings override the saved ones.
+      url:
+        type: string
+        format: uri
+        maxLength: 4096
+        description: HTTPS link to one public video you may process. Use a Google Drive file link, TikTok video, Instagram Reel or single video post, or YouTube video. Omit on reuse or when attaching the source MP4.
+      source:
+        type: string
+        enum: [youtube, gdrive, tiktok, instagram]
+        description: Optional Studio platform for url. If omitted the link determines the platform.
       youtube_url:
         type: string
         format: uri
-        description: A public YouTube video you may process. Omit when attaching an MP4.
+        description: Original YouTube input. Omit when using url, source or an MP4 attachment.
       clips:
         type: integer
         minimum: 1
-        maximum: 3
+        maximum: 30
         default: 1
-        description: Number of automatic highlights to request for a YouTube URL. Omit ranges when using clips.
+        description: Target number of automatic highlights, subject to distinct material, time and storage. Defaults to one. Omit ranges. Clips after the third are delivered in clips_extra.zip.
       source_height:
         type: integer
         enum: [1080, 1440, 2160]
@@ -96,6 +124,24 @@ inputs:
         type: string
         pattern: '^[a-z]{2}$'
         description: Optional preferred two-letter source language, such as en or id. Subtitles are in the spoken language.
+      subtitle_source:
+        type: string
+        enum: [auto, youtube, whisper]
+        default: auto
+        description: Prefer YouTube captions and fall back to Whisper (auto), require YouTube captions (youtube), or transcribe the audio directly (whisper). Applies to analysis and SRT, even when subtitle_mode is off.
+      use_dlp_subs:
+        type: boolean
+        description: Studio compatibility switch. True selects auto and false selects whisper. Omit when using subtitle_source.
+      whisper_model:
+        type: string
+        enum: [base, small, medium, large-v3]
+        default: medium
+        description: Use the installed medium model or fetch a pinned alternative in the workspace only when transcription is needed.
+      whisper_device:
+        type: string
+        enum: [auto, cpu, cuda]
+        default: auto
+        description: Auto prefers CUDA FP16 and uses CPU INT8 on CPU workspaces. Explicit cuda requires a visible GPU. This setting only controls Whisper.
       ratio:
         type: string
         enum: ["9:16", "16:9", "1:1", "4:5", "3:4"]
@@ -200,12 +246,12 @@ inputs:
         type: object
         required: [mode]
         additionalProperties: false
-        description: Optional spoken introduction after the hook. Auto uses Qwen on the edited transcript. Manual reads your script. The main dialogue stays intact. Off by default.
+        description: Optional spoken introduction after the hook. Auto uses the selected model on the edited transcript. Manual reads your script. The main dialogue stays intact. Off by default.
         properties:
           mode: {type: string, enum: ["off", auto, manual]}
           language: {type: string, enum: [id, en], description: "Defaults to Indonesian."}
           voice: {type: string, enum: [F1, F3, M1, M3], description: "Local Supertonic 3 voice. Defaults to F1."}
-          style: {type: string, enum: [summary, analysis, reaction, lesson], description: "Qwen script style. Defaults to summary."}
+          style: {type: string, enum: [summary, analysis, reaction, lesson], description: "AI script style. Defaults to summary."}
           script: {type: string, minLength: 1, maxLength: 280, description: "Plain text. Required only in manual mode."}
       speaker_focus:
         type: object
@@ -257,12 +303,18 @@ inputs:
       hook_v2:
         type: boolean
         default: false
-        description: Let Qwen jointly choose up to three distinct 3–6 second caption-aligned moments with different ideas before each clip. A full-screen white flash with a short rising sound follows each excerpt. Omit a manual hook when enabled.
+        description: Let the model jointly choose distinct 3–6 second caption-aligned moments before each clip. A full-screen white flash with a short rising sound follows each excerpt. Omit a manual hook when enabled.
+      hook_v2_items:
+        type: integer
+        minimum: 2
+        maximum: 6
+        default: 3
+        description: Maximum excerpts per teaser when hook_v2 is enabled. The model may select fewer if there are too few distinct moments.
       broll:
         type: object
         additionalProperties: false
         required: [file]
-        description: Optional visual cutaway in the edited main section. Omit to disable. For qwen placement supply a footage description.
+        description: Optional visual cutaway in the edited main section. Omit to disable. For automatic placement with the selected provider use qwen and supply a footage description.
         properties:
           placement:
             type: string
@@ -289,7 +341,7 @@ inputs:
       bgm_mood:
         type: string
         enum: [auto, chill, epic, sad, suspense, upbeat]
-        description: On new jobs, select a Studio category or let Qwen choose one per clip with auto. Omit bgm_track. Requires active music to take effect.
+        description: On new jobs, select a Studio category or let the model choose one per clip with auto. Omit bgm_track. Requires active music to take effect.
       bgm_track:
         type: string
         description: Studio track for all clips. Defaults to Alex Morgan Background Music. Selecting a track alone does not enable music.
@@ -320,12 +372,18 @@ inputs:
       silence_trim:
         type: boolean
         default: false
-        description: Let Qwen choose which internal pauses to shorten in the main clip. The hook stays intact. Metadata records the kept source intervals.
+        description: Let the model choose which internal pauses to shorten in the main clip. The hook stays intact. Metadata records the kept source intervals.
       subtitle_mode:
         type: string
         enum: [karaoke, plain, "off"]
         default: karaoke
         description: Display timed word highlights, static caption text, or no burned-in captions on all clips. Each clip with captions still gets an SRT.
+      words_per_sub:
+        type: integer
+        minimum: 1
+        maximum: 15
+        default: 5
+        description: Maximum timed words per subtitle cue in the main clip, hook and SRT. Captions without word timings keep their original grouping.
       advanced_text:
         type: boolean
         default: false
@@ -356,7 +414,7 @@ inputs:
         type: array
         minItems: 1
         maxItems: 3
-        description: Manual intervals in request order. Omit for automatic YouTube highlights or the default 0.2–59.6 second MP4 interval.
+        description: Manual intervals in request order. Omit for automatic highlight selection. Use explicit ranges for silent videos.
         items:
           type: object
           additionalProperties: false
@@ -366,7 +424,7 @@ inputs:
               type: string
               minLength: 1
               maxLength: 160
-              description: Title to print on the thumbnail, such as the Qwen title from a previous job.
+              description: Title to print on the thumbnail, such as the AI title from a previous job.
             font_style:
               type: string
               enum: [CLASSIC, DEFAULT, STORYTELLER, HORMOZI, CINEMATIC]
@@ -395,7 +453,7 @@ inputs:
       min_count: 0
       max_count: 2
 outputs:
-  description: Each interval produces an MP4 and JPEG in the selected ratio, and an SRT when captions are present. Metadata records the output dimensions, typography, cover title and source times. Automatic clips also include a selection reason.
+  description: Each clip has an MP4, JPEG and optional SRT. Ranks 1–3 are individual files. Higher ranks are in clips_extra.zip. Metadata records the requested and returned counts, shortfall reason if applicable and file locations.
   files:
     - {name: clip.mp4, type: video/mp4, required: true}
     - {name: thumbnail.jpg, type: image/jpeg, required: true}
@@ -409,10 +467,14 @@ outputs:
     - {name: clip_3.mp4, type: video/mp4, required: false}
     - {name: thumbnail_3.jpg, type: image/jpeg, required: false}
     - {name: clip_3.srt, type: application/x-subrip, required: false}
+    - {name: clips_extra.zip, type: application/zip, required: false}
 tests:
   - name: render-attached-sample
-    request: Render the default interval of this synthetic video as a portrait clip.
+    request: Render the specified interval of this silent synthetic video as a portrait clip.
     input: ./fixtures/color-bars.mp4
+    params:
+      ranges:
+        - {start: 0.2, end: 59.6}
     must: The silent synthetic input yields a playable 1080x1920 clip around 59.4 seconds, a JPEG, metadata for source times 0.2 and 59.6, and a transcript with zero speech cues.
   - name: render-three-intervals
     request: Render the three intervals in the supplied order.

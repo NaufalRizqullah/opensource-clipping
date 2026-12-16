@@ -10,22 +10,30 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
+from ai_settings import model_name, provenance, provider_name
+from clip_batch import BatchLimit, ClipBatch, DIRECT_CLIPS, TIME_LIMIT, job_budget, media_timeout, run_worker
 from bgm import BGM_MOODS, BGM_TRACK, BGM_VOLUME_PERCENT, pick_track, validate_bgm_settings
 from broll_placement import dialogue_windows
 from framing import DEFAULT_TRACK_DEADZONE, validate_face_tracking, validate_speaker_focus, validate_track_deadzone
 from voiceover import validate_voiceover
 from media_parts import join_parts
 from silence_trim import kept_spans, pause_candidates, retime_cues, validate_silence_trim
-from clip_ranges import WHITE_FLASH_FRAMES, hook_timeline, normalize_broll, normalize_ranges, validate_clip_count, validate_hook_v2, validate_reuse
-from hook_v2 import candidates as hook_candidates
+from clip_ranges import (MIN_HIGHLIGHT_SECONDS, WHITE_FLASH_FRAMES, hook_timeline, normalize_broll,
+                         normalize_ranges, validate_clip_count, validate_hook_v2, validate_reuse)
+from hook_v2 import DEFAULT_HOOK_V2_ITEMS, candidates as hook_candidates, validate_hook_v2_items
+from studio_core import hook_module, trim_module
 from social_metadata import SOCIAL_FIELDS
 from kinetic import candidates as typography_candidates, render_settings, validate_text_settings
 from video_effects import effect_settings
 from video_quality import VideoQuality
+from video_sources import PUBLIC_PLATFORMS
 from watermark import normalize_watermark, take_logo
-from caption_sources import WhisperTranscriber
-from caption_timing import DEFAULT_RENDER_HEIGHT, clip_cues, saved_cues, shift_cue, validate_font_style, validate_render_size, validate_subtitle_mode
+from caption_sources import (DEFAULT_WHISPER_DEVICE, DEFAULT_WHISPER_MODEL, WhisperTranscriber,
+                             validate_subtitle_source)
+from caption_timing import (DEFAULT_RENDER_HEIGHT, DEFAULT_WORDS_PER_SUB, clip_cues, saved_cues, shift_cue,
+                            validate_font_style, validate_render_size, validate_subtitle_mode, validate_words_per_sub)
 from render import FFMPEG, MP4_INPUT, RenderError, duration, finish_render, probe, render_interval, run_media, video_stream
 
 
@@ -40,10 +48,12 @@ def report_stage(stage):
 
 
 def tool_media(video_id, stage):
-    candidates = list(TOOL_OUTPUT.glob(f"*/{video_id}.mp4"))
-    candidates.extend(TOOL_OUTPUT.glob(f"*/{video_id}.parts.json"))
+    public = video_id in PUBLIC_PLATFORMS
+    candidates = list(TOOL_OUTPUT.glob(f"*/{video_id}.parts.json"))
+    if not public:  # Older versions of the YouTube tool handed over one MP4.
+        candidates.extend(TOOL_OUTPUT.glob(f"*/{video_id}.mp4"))
     if len(candidates) != 1:
-        raise RenderError("The private YouTube download did not deliver the requested MP4.")
+        raise RenderError("The download tool did not deliver exactly one requested MP4.")
     source, = candidates
     if not source.is_file() or source.is_symlink() or source.parent.is_symlink():
         raise RenderError("Invalid private downloader output.")
@@ -51,28 +61,48 @@ def tool_media(video_id, stage):
         assembled = stage / (video_id + ".mp4")
         join_parts(source, video_id, assembled)
         captions = source.with_name("captions.json")
-        if captions.is_file() and not captions.is_symlink():
+        if not public and captions.is_file() and not captions.is_symlink():
             shutil.copyfile(captions, stage / "captions.json")
         return assembled
     return source
 
 
-def choose_highlights(cues, stage, count, *, social_video_id=None):
+def choose_highlights(cues, stage, count, *, social_metadata=False, video_id=None, batch=None, calls_per_clip=0):
     if not cues:
-        raise RenderError("Automatic selection needs speech or captions across the full video.")
+        raise RenderError("Automatic selection needs speech or captions. Supply manual ranges for silent video.")
+    if max(c.end for c in cues) - cues[0].start < MIN_HIGHLIGHT_SECONDS:
+        raise RenderError(f"Automatic selection needs a transcript spanning at least {MIN_HIGHLIGHT_SECONDS} "
+                          "seconds. Supply manual ranges for a shorter clip.")
     transcript = "\n".join(f"[{cue.start:.3f} - {cue.end:.3f}] {' '.join(cue.text.split())}" for cue in cues)
     output = stage / "selection.json"
     command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), str(count)]
-    if social_video_id is not None:
-        command.append(social_video_id)
-    result = subprocess.run(command, input=transcript, text=True, encoding="utf-8")
+    if social_metadata:
+        command.append("--social")
+        if video_id is not None:
+            command.append(video_id)
+    options = {}
+    if batch:
+        remaining = batch.remaining()
+        if remaining <= 0:
+            raise RenderError(TIME_LIMIT)
+        # Keep at least half of the remaining time for rendering when adding
+        # descriptions and drafts. The worker shares our monotonic clock.
+        options["env"] = dict(os.environ, OSC_SELECTION_DEADLINE=str(time.monotonic() + remaining / 2),
+                              OSC_CALLS_PER_CLIP=str(calls_per_clip))
+        options["timeout"] = remaining
+    elif (remaining := media_timeout()) is not None:
+        options["timeout"] = remaining
+    try:
+        result = subprocess.run(command, input=transcript, text=True, encoding="utf-8", **options)
+    except subprocess.TimeoutExpired:
+        raise RenderError("Highlight analysis exceeded the available batch time.") from None
     if result.returncode or not output.is_file():
-        raise RenderError("Qwen could not select a highlight. See the workspace log.")
+        raise RenderError("The selected model could not select a highlight. See the workspace log.")
     return json.loads(output.read_text(encoding="utf-8"))
 
 
 def plan_music(excerpts, stage):
-    """Use one Qwen process for all requested intervals, preserving clip order."""
+    """Use one worker for all requested intervals, preserving clip order."""
     choices = [None] * len(excerpts)
     if any(text.strip() for text in excerpts):
         output = stage / "bgm-moods.json"
@@ -80,7 +110,7 @@ def plan_music(excerpts, stage):
         # Bound the prompt even for very long or malformed captions.
         samples = [text if len(text) <= 4000 else text[:2000] + " … " + text[-2000:] for text in excerpts]
         try:
-            result = subprocess.run(command, input=json.dumps(samples, ensure_ascii=False), text=True, encoding="utf-8")
+            result = run_worker(command, input=json.dumps(samples, ensure_ascii=False), text=True, encoding="utf-8")
             selected = json.loads(output.read_text(encoding="utf-8")) if not result.returncode else None
             if isinstance(selected, list) and len(selected) == len(excerpts):
                 choices = selected
@@ -89,10 +119,10 @@ def plan_music(excerpts, stage):
     tracks = []
     for text, mood in zip(excerpts, choices):
         if text.strip() and mood in BGM_MOODS:
-            tracks.append(pick_track(mood, "qwen"))
+            tracks.append(pick_track(mood, provider_name()))
         else:
             name, detail = pick_track("chill", "fallback")
-            detail["bgm_mood_warning"] = "Qwen mood unavailable." if text.strip() else "No dialogue in this clip."
+            detail["bgm_mood_warning"] = "AI mood unavailable." if text.strip() else "No dialogue in this clip."
             tracks.append((name, detail))
     return tracks
 
@@ -106,8 +136,8 @@ def add_social_drafts(records, excerpts, stage, video_id=None):
         return
     command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "social_metadata"]
     try:
-        result = subprocess.run(command, input=json.dumps({"excerpts": excerpts, "video_id": video_id}),
-                                text=True, encoding="utf-8")
+        result = run_worker(command, input=json.dumps({"excerpts": excerpts, "video_id": video_id}),
+                            text=True, encoding="utf-8")
         drafts = json.loads(output.read_text(encoding="utf-8")) if not result.returncode else None
     except (OSError, ValueError):
         drafts = None
@@ -115,7 +145,7 @@ def add_social_drafts(records, excerpts, stage, video_id=None):
     if (not isinstance(drafts, list) or len(drafts) != len(records)
             or not all(isinstance(d, dict) for d in drafts)):
         for record in records:
-            record["social_metadata_warnings"] = ["Qwen metadata generation was unavailable."]
+            record["social_metadata_warnings"] = ["Metadata generation was unavailable."]
         return
     for record, draft in zip(records, drafts):
         record.update({k: draft[k] for k in SOCIAL_FIELDS if k in draft})
@@ -138,7 +168,8 @@ def transcribe_audio(model, media_path, stage, language, *, local_start=0, lengt
 
 def plan_trim(source, start, end, cues, stage):
     length = end - start
-    frames = math.ceil(length * 30)
+    trim = trim_module()
+    frames = trim.frame_count(length)
     candidates = []
     if cues and any(s["codec_type"] == "audio" for s in probe(source)["streams"]):
         candidates = pause_candidates(source, start, length, cues, MP4_INPUT)
@@ -146,17 +177,19 @@ def plan_trim(source, start, end, cues, stage):
     if candidates:
         with tempfile.TemporaryDirectory(dir=stage) as temp:
             output = Path(temp) / "cuts.json"
-            run = subprocess.run([sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "silence_trim"],
-                                 input=json.dumps({"candidates": candidates, "frames": frames}), text=True, encoding="utf-8")
+            run = run_worker([sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "silence_trim"],
+                             input=json.dumps({"candidates": candidates, "frames": frames}), text=True, encoding="utf-8")
             if run.returncode or not output.is_file():
-                raise RenderError("Qwen could not select keep_segments. See the workspace log.")
+                raise RenderError("The model could not select keep_segments. See the workspace log.")
             cuts = json.loads(output.read_text(encoding="utf-8"))
-        if cuts != [c["gap"] for c in candidates if c["gap"] in cuts]:
-            raise RenderError("Qwen selected an interval outside the verified pauses.")
-    segments = [{"start_time": round(start + a / 30, 6), "end_time": round(min(end, start + b / 30), 6)}
-                for a, b in kept_spans(0, frames, cuts)]
+        if not isinstance(cuts, list) or cuts != [c["gap"] for c in candidates if c["gap"] in cuts]:
+            raise RenderError("The model selected an interval outside the verified pauses.")
+    try:
+        segments = trim.source_segments(start, end, kept_spans(0, frames, cuts))
+    except (ValueError, TypeError) as exc:
+        raise RenderError("Invalid keep_segments selection.") from exc
     return cuts, {"silence_trim": True, "keep_segments": segments, "pause_candidates": len(candidates),
-                  "trim_model": "Qwen/Qwen3-4B-GGUF" if candidates else None}
+                  "trim_model": model_name() if candidates else None}
 
 
 def plan_typography(cues, stage):
@@ -168,8 +201,8 @@ def plan_typography(cues, stage):
     with tempfile.TemporaryDirectory(dir=stage) as temp:
         output = Path(temp) / "plan.json"
         try:
-            subprocess.run([sys.executable, str(worker), str(output), "typography"],
-                           input=json.dumps(request), text=True, encoding="utf-8", check=True)
+            run_worker([sys.executable, str(worker), str(output), "typography"],
+                       input=json.dumps(request), text=True, encoding="utf-8", check=True)
             plan = json.loads(output.read_text(encoding="utf-8"))
             validate_text_settings({"typography_plan": plan})
         except (subprocess.CalledProcessError, OSError, ValueError):
@@ -180,57 +213,67 @@ def plan_typography(cues, stage):
         return plan or None
 
 
-def plan_micro_hooks(cues, length, stage):
+def plan_micro_hooks(cues, length, stage, hook_v2_items=DEFAULT_HOOK_V2_ITEMS):
+    validate_hook_v2_items(hook_v2_items)
     options = hook_candidates(cues, length)
     if not options:
-        return {"items": [], "duration_seconds": 0, "reason": "No caption-aligned excerpt of 3–6 seconds."}
+        return {"items": [], "requested_items": hook_v2_items, "returned_items": 0,
+                "duration_seconds": 0, "reason": "No caption-aligned excerpt of 3–6 seconds."}
     with tempfile.TemporaryDirectory(dir=stage) as temp:
         output = Path(temp) / "micro-hooks.json"
-        command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "hook_v2"]
-        run = subprocess.run(command, input=json.dumps(options, ensure_ascii=False), text=True, encoding="utf-8")
+        command = [sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output),
+                   "hook_v2", str(hook_v2_items)]
+        run = run_worker(command, input=json.dumps(options, ensure_ascii=False), text=True, encoding="utf-8")
         if run.returncode or not output.is_file():
-            raise RenderError("Qwen could not complete Hook V2 selection. See the workspace log.")
+            raise RenderError("The model could not complete Hook V2 selection. See the workspace log.")
         ids = json.loads(output.read_text(encoding="utf-8"))
-    if (not isinstance(ids, list) or len(ids) > 3
-            or any(type(i) is not int or not 0 <= i < len(options) for i in ids) or len(set(ids)) != len(ids)):
-        raise RenderError("Qwen returned invalid Hook V2 selections.")
+    try:
+        checked = hook_module().selected_ids(options, ids, hook_v2_items)
+    except ValueError as exc:
+        raise RenderError("The model returned invalid Hook V2 selections.") from exc
+    if ids != checked:
+        raise RenderError("The model returned invalid Hook V2 selections.")
     items = [{key: options[i][key] for key in ("start", "end", "text")} for i in ids]
     timeline = hook_timeline(items, length, flash_frames=WHITE_FLASH_FRAMES)
-    return {"items": items, "timebase": "clip_seconds", "model": "Qwen/Qwen3-4B-GGUF",
+    return {"items": items, "timebase": "clip_seconds", "model": model_name(),
+            "requested_items": hook_v2_items, "returned_items": len(items),
             "duration_seconds": timeline[-1].offset, "transition": "white_flash",
             "transition_frames": WHITE_FLASH_FRAMES, "transition_sound": "rising_sweep",
-            **({"reason": "Fewer than three distinct, eligible moments were selected."} if len(ids) < 3 else {})}
+            **({"reason": f"Fewer than {hook_v2_items} distinct, eligible moments were selected."}
+               if len(items) < hook_v2_items else {})}
 
 
 def plan_broll(cues, length, cuts, broll, stage):
     edited = retime_cues(cues, cuts) if cuts else cues
-    length -= sum(end - start for start, end in cuts) / 30
+    length -= trim_module().removed_seconds(cuts)
     windows = dialogue_windows(edited, length, broll["duration"])
     if not windows:
         return None, {"reason": "No eligible dialogue window."}
     with tempfile.TemporaryDirectory(dir=stage) as temp:
         output = Path(temp) / "placement.json"
         request = {"description": broll["description"], "windows": [w["dialogue"] for w in windows]}
-        proc = subprocess.run([sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "broll"],
-                              input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8")
+        proc = run_worker([sys.executable, str(Path(__file__).with_name("qwen_worker.py")), str(output), "broll"],
+                          input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8")
         if proc.returncode or not output.is_file():
-            raise RenderError("Qwen could not choose the B-roll position.")
+            raise RenderError("The model could not choose the B-roll position.")
         choice = json.loads(output.read_text(encoding="utf-8"))
     if type(choice) is not int or not -1 <= choice < len(windows):
-        raise RenderError("Qwen returned an invalid B-roll position.")
+        raise RenderError("The model returned an invalid B-roll position.")
     if choice == -1:
-        return None, {"reason": "Qwen found no matching dialogue."}
+        return None, {"reason": "No matching dialogue was found."}
     return windows[choice]["frame"], {"dialogue": windows[choice]["dialogue"]}
 
 
-def prepare_transcript(video_id, source, stage, model, language):
-    if video_id is not None:
+def prepare_transcript(video_id, source, stage, model, language, subtitle_source="auto"):
+    if video_id is not None and subtitle_source != "whisper":
         track_path = source.with_name("captions.json")
         if track_path.is_file() and not track_path.is_symlink():
             track = json.loads(track_path.read_text(encoding="utf-8"))
             cues = saved_cues(track)
             if cues:
                 return cues, track["language"], track["source"]
+        if subtitle_source == "youtube":
+            raise RenderError("No usable YouTube captions. Choose subtitle_source=auto or whisper.")
     if not any(s.get("codec_type") == "audio" for s in probe(source).get("streams", [])):
         return [], None, "none"
     cues, detected = transcribe_audio(model, source, stage, language)
@@ -244,12 +287,22 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             advanced_text=False, advanced_text_hook=False, typography_plan=None,
             video_sharpen=False, edge_glow=False, edge_glow_mode="smooth",
             bgm_track=None, bgm_volume_percent=BGM_VOLUME_PERCENT, bgm_mood=None, bgm_normalize=True,
-            speaker_focus=None, voiceover=None, **quality_options):
+            speaker_focus=None, voiceover=None, words_per_sub=DEFAULT_WORDS_PER_SUB,
+            hook_v2_items=DEFAULT_HOOK_V2_ITEMS, subtitle_source="auto",
+            whisper_model=DEFAULT_WHISPER_MODEL, whisper_device=DEFAULT_WHISPER_DEVICE,
+            source_platform=None, **quality_options):
     # Validate before any download, transcription or model work.
+    started = time.monotonic()
+    if source_platform is not None and (source_platform not in PUBLIC_PLATFORMS or video_id is not None):
+        raise ValueError("Use exactly one supported video source.")
+    validate_subtitle_source(subtitle_source, video_id is not None)
+    model = WhisperTranscriber(whisper_model, whisper_device)
     VideoQuality(**quality_options)
     effects = effect_settings(video_sharpen, edge_glow, edge_glow_mode)
     text_settings = render_settings(advanced_text, advanced_text_hook, typography_plan)
     validate_hook_v2(hook_v2, hook)
+    validate_hook_v2_items(hook_v2_items)
+    validate_words_per_sub(words_per_sub)
     validate_silence_trim(silence_trim)
     validate_subtitle_mode(subtitle_mode)
     music = {"bgm_mode": bgm_mode, "bgm_volume_percent": bgm_volume_percent, "bgm_normalize": bgm_normalize}
@@ -268,15 +321,15 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
     validate_track_deadzone(track_deadzone)
     validate_render_size(ratio, render_height)
     validate_font_style(font_style)
-    automatic = video_id is not None and ranges is None
+    automatic = ranges is None
     if social_metadata is None:
         social_metadata = automatic
     if type(social_metadata) is not bool:
         raise ValueError("social_metadata must be a boolean.")
     if not automatic and clips is not None:
-        raise ValueError("Use clips with a YouTube URL and omit manual ranges.")
+        raise ValueError("Use clips for automatic highlights or ranges for manual cuts, not both.")
     requested = validate_clip_count(1 if clips is None else clips) if automatic else None
-    intervals = normalize_ranges(ranges) if ranges is not None else [{"start": 0.2, "end": 59.6}]
+    intervals = normalize_ranges(ranges) if not automatic else []
     files = [p for p in input_dir.rglob("*") if p.is_file() or p.is_symlink()]
     logo = None
     if watermark is not None:
@@ -292,19 +345,23 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             raise RenderError("Attach exactly one MP4 matching broll.file.")
         insert = {"broll_file": matches[0], "broll_duration": broll["duration"]}
         files.remove(matches[0])
-    if video_id is None:
+    remote = source_platform or video_id
+    if remote is None:
         if (len(files) != 1 or files[0].is_symlink() or files[0].suffix.lower() != ".mp4"
                 or not files[0].resolve().is_relative_to(input_dir.resolve())):
-            raise RenderError("Attach one MP4 or provide the youtube_url parameter.")
-    elif files or not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-        raise RenderError("Choose exactly one source: an MP4 or a supported public YouTube video.")
-    with tempfile.TemporaryDirectory(prefix="cpu-video-job-", dir=output_dir.parent if video_id else None) as temp:
+            raise RenderError("Attach one MP4 or provide one supported video URL.")
+    elif files or (video_id is not None and (not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id))):
+        raise RenderError("Choose exactly one source: an MP4 or a supported public video URL.")
+    platform = source_platform or ("youtube" if video_id is not None else "mp4")
+    large = requested is not None and requested > DIRECT_CLIPS
+    with tempfile.TemporaryDirectory(prefix="cpu-video-job-", dir=output_dir.parent if remote or large else None) as temp:
         stage = Path(temp)
+        batch = ClipBatch(started, stage, output_dir) if large else None
+        shortfall = None
         report_stage("source")
-        source = files[0] if files else tool_media(video_id, stage)
-        model = WhisperTranscriber()
+        source = files[0] if files else tool_media(remote, stage)
         report_stage("captions")
-        cues, language, origin = prepare_transcript(video_id, source, stage, model, subtitle_language)
+        cues, language, origin = prepare_transcript(video_id, source, stage, model, subtitle_language, subtitle_source)
         selections = []
         if automatic:
             # Release Whisper's GPU weights before starting the llama.cpp process.
@@ -315,28 +372,50 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             limit = math.floor(duration(media, video_stream(media)) * 1000) / 1000
             selection_cues = [replace(c, end=min(c.end, limit)) for c in cues if c.start < limit]
             report_stage("selecting")
+            limits = {}
+            if batch:
+                reason = batch.check(1, MIN_HIGHLIGHT_SECONDS)
+                if reason:
+                    raise RenderError(reason)
+                limits["batch"] = batch
+                if provider_name() != "qwen":
+                    # Reserve a title, both possible social attempts and enabled editing tasks.
+                    limits["calls_per_clip"] = 1 + 2 * int(social_metadata) + sum((
+                        bool(hook_v2), bool(silence_trim), mood == "auto",
+                        (voiceover or {}).get("mode") == "auto", (broll or {}).get("placement") == "qwen",
+                        bool(text_settings and typography_plan is None and subtitle_mode != "off")))
             selections = choose_highlights(selection_cues, stage, requested,
-                                           social_video_id=video_id if social_metadata else None)
-            intervals = normalize_ranges([{"start": pick["start"], "end": pick["end"]} for pick in selections])
+                                           social_metadata=social_metadata, video_id=video_id, **limits)
+            if not selections or len(selections) > requested:
+                raise RenderError("Unexpected number of selected highlights.")
+            shortfall = selections[-1].get("_shortfall")
+            intervals = normalize_ranges([{"start": pick["start"], "end": pick["end"]} for pick in selections],
+                                         automatic=True)
         transcript = {"timebase": "absolute_source_seconds", "coverage": "full_source", "source": origin,
+                      "source_platform": platform, "subtitle_source": subtitle_source, **model.runtime,
                       "language": language, "cues": [asdict(c) for c in cues], "supplements": []}
         records = []
         excerpts = []
         plans = []
-        for index, interval in enumerate(intervals, start=1):
+
+        def plan_clip(index, interval):
             start, end = interval["start"], interval["end"]
-            local = clip_cues(cues, start, end)
+            # Keep editorial choices independent of the display word limit.
+            caption_track = cues
+            local = clip_cues(caption_track, start, end)
             clip_origin, clip_language = origin, language
             if not local and origin.startswith("youtube_"):
+                if subtitle_source == "youtube":
+                    raise RenderError(f"No YouTube captions for clip {index}. Choose subtitle_source=auto or whisper.")
                 has_audio = any(s.get("codec_type") == "audio" for s in probe(source).get("streams", []))
                 if has_audio:
                     extra, clip_language = transcribe_audio(model, source, stage, subtitle_language or language,
                                                            local_start=start, length=end - start)
-                    absolute = [shift_cue(c, start) for c in extra]
-                    local = clip_cues(absolute, start, end)
+                    caption_track = [shift_cue(c, start) for c in extra]
+                    local = clip_cues(caption_track, start, end)
                     clip_origin = model.source
-                    transcript["supplements"].append({"source": clip_origin, "language": clip_language,
-                        "start_seconds": start, "end_seconds": end, "cues": [asdict(c) for c in absolute]})
+                    transcript["supplements"].append({"source": clip_origin, "language": clip_language, **model.runtime,
+                        "start_seconds": start, "end_seconds": end, "cues": [asdict(c) for c in caption_track]})
             style = interval.get("font_style", font_style)
             title = selections[index - 1]["title"] if automatic else interval.get("title")
             trim_meta = {}
@@ -350,7 +429,7 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             if hook_v2 or silence_trim or qwen_broll:
                 model.model = None
             if hook_v2:
-                intro = plan_micro_hooks(local, end - start, stage)
+                intro = plan_micro_hooks(local, end - start, stage, hook_v2_items)
                 edits["micro_hooks"] = intro["items"]
             if silence_trim:
                 cuts, trim_meta = plan_trim(source, start, end, local, stage)
@@ -363,31 +442,33 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             if qwen_broll:
                 frame, decision = plan_broll(local, end - start, edits.get("cuts", []), broll, stage)
                 clip_insert = {} if frame is None else {**insert, "broll_start_frame": frame}
-            settings = dict(index=index, captions=local, font_style=style, thumbnail_title=title,
-                            **edits, **clip_insert)
-            details = dict(caption_source=clip_origin, caption_language=clip_language,
+            captions = local
+            if words_per_sub != DEFAULT_WORDS_PER_SUB:
+                captions = clip_cues(caption_track, start, end, words_per_sub)
+            settings = dict(index=index, captions=captions, words_per_sub=words_per_sub,
+                            font_style=style, thumbnail_title=title, **edits, **clip_insert)
+            details = dict(source_platform=platform, subtitle_source=subtitle_source,
+                           caption_source=clip_origin, caption_language=clip_language,
                            caption_timebase="clip_seconds", **trim_meta)
+            if clip_origin.startswith("whisper_"):
+                details.update(model.runtime)
             if qwen_broll:
                 details["broll"] = {**broll, "applied": frame is not None, **decision}
             if hook_v2:
                 details["hook_v2"] = intro
             if automatic:
                 selection = selections[index - 1]
-                details.update(rank=index, selection_mode="automatic", model="Qwen/Qwen3-4B-GGUF",
-                               quantization="Q4_K_M", provider="llama.cpp",
+                details.update(rank=index, selection_mode="automatic", **provenance(),
                                title=selection["title"], reason=selection["reason"], viral_score=selection["viral_score"],
                                windows_evaluated=selection["windows_evaluated"])
                 details.update({key: selection[key] for key in SOCIAL_FIELDS if key in selection})
-            plans.append((start, end, settings, details))
-        model.model = None
-        if mood == "auto":
-            report_stage("bgm-mood")
-            tracks = plan_music(excerpts, stage)
-        elif mood:
-            tracks = [pick_track(mood, "manual") for _ in plans]
-        else:
-            tracks = [(bgm_track or BGM_TRACK, {}) for _ in plans]
-        for (start, end, settings, details), (track, selection_info) in zip(plans, tracks, strict=True):
+            elif provider_name() != "qwen":
+                details.update(provenance())
+            return start, end, settings, details
+
+        def render_plan(plan, music):
+            start, end, settings, details = plan
+            track, selection_info = music
             report_stage(f"render-{settings['index']}")
             record = render_interval(source, stage, start, end, source_offset=0, ratio=ratio,
                                      watermark=watermark, render_height=render_height, bgm_mode=bgm_mode, hook=hook,
@@ -397,13 +478,49 @@ def process(input_dir, output_dir, video_id, ranges=None, subtitle_language=None
             if "broll" in details:
                 details["broll"].update(record.get("broll", {}))
             record.update(details, **selection_info)
-            records.append(record)
+            return record
+
+        def music_for(count):
+            if mood == "auto":
+                report_stage("bgm-mood")
+                return plan_music(excerpts, stage)
+            if mood:
+                return [pick_track(mood, "manual") for _ in range(count)]
+            return [(bgm_track or BGM_TRACK, {}) for _ in range(count)]
+
+        for index, interval in enumerate(intervals, start=1):
+            if not batch:
+                plans.append(plan_clip(index, interval))
+                continue
+            # Finish one rank at a time so a planned stop never leaves a
+            # partial clip, and expensive optional edits count against the budget.
+            batch.reason = batch.check(index, interval["end"] - interval["start"])
+            if batch.reason:
+                break
+            clip_started = time.monotonic()
+            with batch.rendering(index):
+                plan = plan_clip(index, interval)
+                model.model = None
+                record = render_plan(plan, music_for(1)[0])
+                excerpts.clear()
+                if batch.accept(index, record, clip_started):
+                    records.append(record)
+            if batch.reason:
+                break
+        if batch:
+            shortfall = batch.reason or shortfall
+        else:
+            model.model = None
+            for plan, music_choice in zip(plans, music_for(len(plans)), strict=True):
+                records.append(render_plan(plan, music_choice))
         if social_metadata and not automatic and excerpts:
             report_stage("social-metadata")
             add_social_drafts(records, excerpts, stage, video_id)
-        finish_render(stage, output_dir, records, transcript, requested)
+        finish_render(stage, output_dir, records, transcript, requested,
+                      **({"shortfall": shortfall} if shortfall else {}))
 
 
+@job_budget()
 def run_job(input_dir, output_dir, job):
     params = dict(job)
     video_id = params.pop("video_id")
@@ -421,6 +538,6 @@ def run_job(input_dir, output_dir, job):
 if __name__ == "__main__":
     try:
         run_job(Path("/job/input"), Path("/job/output"), json.load(sys.stdin))
-    except (RenderError, ValueError, OSError) as exc:
+    except (RenderError, ValueError, OSError, BatchLimit) as exc:
         sys.exit(f"Render failed: {exc}")
     print("STARWISH_CPU_CLIP_COMPLETE")

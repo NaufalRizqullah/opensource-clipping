@@ -1,25 +1,13 @@
 """Choose a B-roll placement against dialogue on the edited main timeline."""
 
 import json
-import math
 
 from caption_timing import clip_cues
+from studio_core import broll_module
 
 
 def dialogue_windows(cues, length, duration):
-    last = math.floor((length - duration) * 30 + 1e-8)
-    if last < 0:
-        return []
-    starts = sorted({min(last, max(0, round(cue.start * 30))) for cue in cues if cue.text.strip()})
-    if len(starts) > 48:
-        starts = [starts[round(i * (len(starts) - 1) / 47)] for i in range(48)]
-    options = []
-    for frame in starts:
-        window = clip_cues(cues, frame / 30, frame / 30 + duration)
-        quote = " ".join(c.text for c in window).strip()
-        if quote:
-            options.append({"frame": frame, "dialogue": quote[:240]})
-    return options
+    return broll_module().dialogue_windows(cues, length, duration, clip_cues)
 
 
 def choose_placement(request, model):

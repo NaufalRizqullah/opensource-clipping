@@ -2,6 +2,8 @@
 
 OpenSource Clipping provides two intelligent rendering modes specifically designed for podcast-style videos with multiple speakers. Both modes support **3+ speakers across multiple scenes**.
 
+Studio builds a single index of speaker turns for face detection and rendering. It includes both endpoints of each turn, so a query exactly at the handoff can return both speakers. Starwish uses the same index with an exclusive end frame. This lets the next speaker take over on the first frame of their turn. In both systems, overlapping turns from one speaker count as one active voice.
+
 ---
 
 ## Overview

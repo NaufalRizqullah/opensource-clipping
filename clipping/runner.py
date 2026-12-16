@@ -11,7 +11,7 @@ import os
 import tempfile
 
 from . import diarization as diarization_mod
-from . import engine, metadata, studio, hook_manager, voiceover
+from . import engine, metadata, studio, hook_manager, trim_core, voiceover, voiceover_core
 
 
 def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
@@ -209,15 +209,12 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
                 # 1. Generate commentary script from snippet
                 start = float(klip["start_time"])
                 end = float(klip["end_time"])
-                # Extract transcript snippet for this time range
-                snippet_lines = []
-                for seg in data_segmen:
-                    if float(seg["end"]) > start and float(seg["start"]) < end:
-                        # Support both Whisper format (has 'text') and YouTube JSON3 (only 'words')
-                        seg_text = seg.get("text") or " ".join(w["word"] for w in seg.get("words", []))
-                        if seg_text:
-                            snippet_lines.append(seg_text)
-                snippet_text = " ".join(snippet_lines)
+                spans = trim_core.studio_spans(klip, cfg, start, end)
+                intervals = [(s["start_time"], s["end_time"]) for s in trim_core.source_segments(start, end, spans)]
+                snippet_text = voiceover_core.studio_dialogue(data_segmen, intervals or [(start, end)])
+                if not snippet_text:
+                    print(f"   ⚠️ Voice-over Rank {klip['rank']} dilewati karena tidak ada dialog.")
+                    continue
 
                 script = voiceover.generate_commentary_script(
                     snippet_text,
