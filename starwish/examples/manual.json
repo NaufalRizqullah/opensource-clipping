@@ -1,0 +1,13 @@
+{
+  "ranges": [
+    {
+      "start": "03:12",
+      "end": "03:52",
+      "title": "Cerita dari ruang IGD"
+    }
+  ],
+  "ratio": "9:16",
+  "dynamic_split": true,
+  "font_style": "HORMOZI",
+  "subtitle_mode": "plain"
+}

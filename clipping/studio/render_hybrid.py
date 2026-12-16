@@ -22,6 +22,8 @@ from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
+from clipping import framing_core
+
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
     spec = importlib.util.spec_from_file_location(module_alias, module_path)
@@ -88,9 +90,6 @@ def buat_video_hybrid(
     Raises:
         Exceptions are typically handled and may cause a hard exit if critical video rendering fails.
     """
-    if broll_data is None:
-        broll_data = []
-
     # =======================================================
     # 🎛️ PARAMETER TUNING KAMERA
     # =======================================================
@@ -98,13 +97,8 @@ def buat_video_hybrid(
     # STEP_DETEKSI     = 0.5   # AI mengecek wajah tiap 0.5 detik
     # STEP_DETEKSI     = max(0.5, (end_clip - start_clip) / 60.0)   # [OLD] AI mengecek wajah tiap max 0.5 atau sepanjang durasi (end_clip - start_clip) detik per menit
 
-    DEADZONE_RATIO   = cfg.track_deadzone if cfg.track_deadzone is not None else 0.15  # 15% area tengah adalah zona aman (kamera tidak ikut gerak)
-    # DEADZONE_RATIO   = 0.25  # 25% area tengah adalah zona aman (kamera tidak ikut gerak)
-    # DEADZONE_RATIO   = 0.20  # [OLD] 20% area tengah adalah zona aman (kamera tidak ikut gerak)
-
-    SMOOTH_FACTOR    = cfg.track_smooth if cfg.track_smooth is not None else 0.30  # Kecepatan kamera menyusul (30% jarak). Bikin pergerakan sangat mulus.
-    # SMOOTH_FACTOR    = 0.15  # Kecepatan kamera menyusul (15% jarak). Bikin pergerakan sangat mulus.
-    # SMOOTH_FACTOR    = 0.10  # [NEW; NOT USED]Kecepatan kamera menyusul (10% jarak). Bikin pergerakan sangat mulus.
+    DEADZONE_RATIO = cfg.track_deadzone if cfg.track_deadzone is not None else framing_core.DEFAULT_DEADZONE
+    SMOOTH_FACTOR = cfg.track_smooth if cfg.track_smooth is not None else framing_core.DEFAULT_SMOOTHING
 
     JITTER_THRESHOLD = cfg.track_jitter if cfg.track_jitter is not None else 5     # Abaikan pergeseran di bawah 5 pixel (Anti-getar/Micro-jitter)
     # JITTER_THRESHOLD = 4     # [OLD] Abaikan pergeseran di bawah 4 pixel (Anti-getar/Micro-jitter)
@@ -148,17 +142,6 @@ def buat_video_hybrid(
     default_cx = width // 2
     default_cy = height // 2
     duration = end_clip - start_clip
-
-    broll_caps = []
-    for br in broll_data:
-        if "filepath" in br and os.path.exists(br["filepath"]):
-            broll_caps.append(
-                {
-                    "start": br["start_time"],
-                    "end": br["end_time"],
-                    "cap": cv2.VideoCapture(br["filepath"]),
-                }
-            )
 
     # FASE 1: DETEKSI WAJAH
     raw_data = []
@@ -232,51 +215,13 @@ def buat_video_hybrid(
         current_time += STEP_DETEKSI
 
     # FASE 2: SMOOTH CAMERA
-    smooth_data = []
-    if raw_data:
-        import statistics as _st
-        initial_cxs = [d["cx"] for d in raw_data[:5]]
-        initial_cys = [d["cy"] for d in raw_data[:5]]
-        cam_cx = _st.median(initial_cxs) if initial_cxs else raw_data[0]["cx"]
-        cam_cy = _st.median(initial_cys) if initial_cys else raw_data[0]["cy"]
-        
-        deadzone_px = crop_w * DEADZONE_RATIO
-        
-        # Consistent aggressive snapping for wide-to-tight camera cuts in standard clips
-        temp_snap = SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.08
-        snap_px = width * temp_snap
-
-        for d in raw_data:
-            face_cx = d["cx"]
-            face_cy = d["cy"]
-
-            if abs(face_cx - cam_cx) > snap_px:
-                cam_cx = face_cx
-            else:
-                if face_cx > cam_cx + deadzone_px:
-                    cam_cx += (face_cx - (cam_cx + deadzone_px)) * SMOOTH_FACTOR
-                elif face_cx < cam_cx - deadzone_px:
-                    cam_cx += (face_cx - (cam_cx - deadzone_px)) * SMOOTH_FACTOR
-
-            # Vertical smoothing
-            cam_cy += (face_cy - cam_cy) * SMOOTH_FACTOR
-
-            smooth_data.append({"time": d["time"], "cx": cam_cx, "cy": cam_cy})
+    smooth_data = framing_core.smooth_track(
+        raw_data, radius=crop_w * DEADZONE_RATIO, smoothing=SMOOTH_FACTOR,
+        snap_distance=width * (SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.08),
+    )
 
     def get_x(t):
-        if not smooth_data:
-            return default_cx
-        if t <= smooth_data[0]["time"]:
-            return smooth_data[0]["cx"]
-        if t >= smooth_data[-1]["time"]:
-            return smooth_data[-1]["cx"]
-        for i in range(len(smooth_data) - 1):
-            if smooth_data[i]["time"] <= t <= smooth_data[i + 1]["time"]:
-                t1, t2 = smooth_data[i]["time"], smooth_data[i + 1]["time"]
-                cx1, cx2 = smooth_data[i]["cx"], smooth_data[i + 1]["cx"]
-                if t1 == t2: return cx1
-                return cx1 + (cx2 - cx1) * (t - t1) / (t2 - t1)
-        return default_cx
+        return _get_pos(t)[0]
 
     def get_box(t):
         if not raw_data:
@@ -291,26 +236,7 @@ def buat_video_hybrid(
         return None
 
     def _get_pos(t):
-        if not smooth_data:
-            return default_cx, default_cy
-        if t <= smooth_data[0]["time"]:
-            return smooth_data[0]["cx"], smooth_data[0]["cy"]
-        if t >= smooth_data[-1]["time"]:
-            return smooth_data[-1]["cx"], smooth_data[-1]["cy"]
-
-        for i in range(len(smooth_data) - 1):
-            if smooth_data[i]["time"] <= t <= smooth_data[i + 1]["time"]:
-                t1, t2 = smooth_data[i]["time"], smooth_data[i + 1]["time"]
-                cx1, cx2 = smooth_data[i]["cx"], smooth_data[i + 1]["cx"]
-                cy1, cy2 = smooth_data[i]["cy"], smooth_data[i + 1]["cy"]
-                if t1 == t2:
-                    return cx1, cy1
-                frac = (t - t1) / (t2 - t1)
-                return (
-                    cx1 + (cx2 - cx1) * frac,
-                    cy1 + (cy2 - cy1) * frac
-                )
-        return default_cx, default_cy
+        return utils.track_position(smooth_data, t, (default_cx, default_cy))
 
     def format_seconds(s):
         mins = int(s) // 60
@@ -335,10 +261,9 @@ def buat_video_hybrid(
         output_video, writer_w, writer_h, orig_fps, video_encoder
     )
 
-    TRANSITION_DUR = 0.3
-    MAX_ZOOM = 1.10
-
+    broll_caps = []
     try:
+        broll_caps.extend(broll.open_overlays(broll_data, start_clip, end_clip))
         cap.set(cv2.CAP_PROP_POS_MSEC, start_clip * 1000)
         frame_count = 0
         last_render_percent = -1
@@ -353,8 +278,6 @@ def buat_video_hybrid(
             t = frame_count / orig_fps
             if t > duration:
                 break
-
-            waktu_absolut = start_clip + t
 
             # --- 1. ALWAYS CREATE CROPPED OUTPUT ---
             if _is_vertical_ratio(rasio):
@@ -450,32 +373,8 @@ def buat_video_hybrid(
                     cv2.putText(frame_dev, line, (40, 60 + i*35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
 
             # --- 3. B-ROLL OVERLAY OVER NORMAL FRAME ---
-            for bc in broll_caps:
-                if bc["start"] <= waktu_absolut <= bc["end"]:
-                    elapsed_broll = waktu_absolut - bc["start"]
-                    bc["cap"].set(cv2.CAP_PROP_POS_MSEC, elapsed_broll * 1000)
-                    ret_b, frame_b = bc["cap"].read()
-
-                    if ret_b:
-                        durasi_total_broll = bc["end"] - bc["start"]
-                        progress_broll = elapsed_broll / durasi_total_broll if durasi_total_broll > 0 else 0
-                        zoom_factor = 1.0 + ((MAX_ZOOM - 1.0) * progress_broll)
-
-                        frame_b_crop = crop_center_broll(frame_b, base_out_w, base_out_h)
-                        M = cv2.getRotationMatrix2D((base_out_w / 2, base_out_h / 2), 0, zoom_factor)
-                        frame_b_zoomed = cv2.warpAffine(frame_b_crop, M, (base_out_w, base_out_h))
-
-                        alpha = 1.0
-                        if elapsed_broll < TRANSITION_DUR:
-                            alpha = elapsed_broll / TRANSITION_DUR
-                        elif (bc["end"] - waktu_absolut) < TRANSITION_DUR:
-                            alpha = (bc["end"] - waktu_absolut) / TRANSITION_DUR
-
-                        if alpha >= 1.0:
-                            frame_terpilih = frame_b_zoomed
-                        else:
-                            frame_terpilih = cv2.addWeighted(frame_b_zoomed, alpha, frame_terpilih, 1.0 - alpha, 0)
-                    break
+            if broll_caps:
+                frame_terpilih = broll.composite(frame_terpilih, broll_caps, t)
 
             # --- 4. WATERMARK OVERLAY ---
             if getattr(cfg, "watermark_enabled", False):
@@ -525,8 +424,8 @@ def buat_video_hybrid(
 
     finally:
         cap.release()
-        for bc in broll_caps:
-            bc["cap"].release()
+        for _, capture in broll_caps:
+            capture.release()
             
     return get_x
 

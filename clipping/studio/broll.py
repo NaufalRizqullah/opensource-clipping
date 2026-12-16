@@ -21,6 +21,7 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
+from clipping import broll_core, trim_core
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
@@ -186,5 +187,52 @@ def crop_center_broll(img, target_w, target_h):
         img = img[y : y + new_h, :]
 
     return _resize_frame(img, (target_w, target_h))
+
+
+def segment_broll(items, origin, first, stop, cuts):
+    """Keep source anchors but advance the footage only during retained frames."""
+    result = []
+    cursor = trim_core.collapse_time(first, cuts)
+    for item in items:
+        span = broll_core.Placement.from_seconds(item["start_time"], item["end_time"], origin)
+        if span.stop <= first or span.first >= stop:
+            continue
+        edited = broll_core.Placement(trim_core.collapse_time(span.first, cuts),
+                                      trim_core.collapse_time(span.stop, cuts))
+        # Negative local starts resume a previous segment's fade, zoom and seek.
+        result.append({**item, "_placement": edited.shifted(-cursor)})
+    return result
+
+
+def open_overlays(items, start, end):
+    """Open only the files used by this render pass, in the requested order."""
+    for item in items or ():
+        if not item.get("filepath") or not os.path.isfile(item["filepath"]):
+            continue
+        span = item.get("_placement") or broll_core.Placement.from_seconds(
+            item["start_time"], item["end_time"], start)
+        if span.frames > 0 and span.stop > 0 and span.first < (end - start) * broll_core.FPS:
+            yield span, cv2.VideoCapture(item["filepath"])
+
+
+def composite(frame, overlays, seconds):
+    """Studio's existing zoom and crossfade, on the segment-local playback clock."""
+    for span, capture in overlays:
+        elapsed = span.elapsed(seconds)
+        if elapsed is None:
+            continue
+        capture.set(cv2.CAP_PROP_POS_MSEC, elapsed * 1000)
+        ok, footage = capture.read()
+        if not ok:
+            return frame
+        height, width = frame.shape[:2]
+        duration = span.frames / broll_core.FPS
+        zoom = 1.0 + 0.10 * elapsed / duration
+        cropped = crop_center_broll(footage, width, height)
+        transform = cv2.getRotationMatrix2D((width / 2, height / 2), 0, zoom)
+        image = cv2.warpAffine(cropped, transform, (width, height))
+        alpha = min(1.0, elapsed / 0.3, (duration - elapsed) / 0.3)
+        return image if alpha >= 1 else cv2.addWeighted(image, alpha, frame, 1.0 - alpha, 0)
+    return frame
 
 

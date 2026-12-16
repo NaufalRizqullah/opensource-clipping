@@ -31,7 +31,7 @@ Welcome to the **OpenSource Clipping** wiki! This is the central hub for all doc
 
 ## ✨ Key Features at a Glance
 
-- 🤖 **AI Transcriber** — Word-level transcription using Faster-Whisper (large-v3)
+- 🤖 **AI Transcriber** — Word-level transcription using multilingual Faster-Whisper medium
 - 🧠 **AI Content Curator** — Google Gemini analyzes context and picks the most viral moments
 - 🎯 **Smart Auto-Framing** — Face-tracking via MediaPipe / YOLOv8 with smooth pan and anti-jitter
 - 🎬 **Cinematic Teaser Hook** — 3-second hook with dark overlay and TV Glitch transition

@@ -17,18 +17,15 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from clipping import watermark_core
+
 
 # ==============================================================================
 # CONSTANTS & VALIDATION
 # ==============================================================================
 
-VALID_POSITIONS = [
-    "top-left", "top-center", "top-right",
-    "center-left", "center", "center-right",
-    "bottom-left", "bottom-center", "bottom-right",
-]
-
-DEFAULT_OPACITY = 70
+VALID_POSITIONS = list(watermark_core.POSITIONS)
+DEFAULT_OPACITY = watermark_core.DEFAULT_OPACITY
 DEFAULT_POSITION = "center-right"
 DEFAULT_PADDING = 0
 DEFAULT_FONT_SIZE = 0  # 0 = auto (3% of frame height)
@@ -88,7 +85,7 @@ def validate_watermark_config(cfg):
                 f"Format yang didukung: {', '.join(valid_exts)}"
             )
 
-    scale = getattr(cfg, "watermark_scale", 15)
+    scale = getattr(cfg, "watermark_scale", watermark_core.DEFAULT_SCALE)
     if not (1 <= scale <= 100):
         raise ValueError(
             f"❌ --watermark-scale harus antara 1-100, diberikan: {scale}"
@@ -107,39 +104,29 @@ class WatermarkRenderer(ABC):
         self.opacity = getattr(cfg, "watermark_opacity", DEFAULT_OPACITY) / 100.0
         self.position = getattr(cfg, "watermark_position", DEFAULT_POSITION)
         self.padding = getattr(cfg, "watermark_padding", DEFAULT_PADDING)
+        self._overlay_cache = {}
 
     def _calculate_position(self, frame_w, frame_h, wm_w, wm_h):
-        """
-        Hitung koordinat (x, y) untuk watermark berdasarkan posisi dan padding.
+        return watermark_core.coordinates(self.position, self.padding, (frame_w, frame_h), (wm_w, wm_h))
 
-        Padding diterapkan dari sisi terdekat sesuai posisi:
-        - top-left     → padding dari atas dan kiri
-        - center-right → padding dari kanan, vertikal di tengah
-        - center       → padding diabaikan, tepat di tengah
-        - dst.
+    def _cache_overlay(self, frame_size, overlay):
+        watermark_core.apply_opacity(overlay, self.opacity)
+        x, y = self._calculate_position(*frame_size, *overlay.size)
+        self._overlay_cache[frame_size] = overlay, x, y
 
-        Returns:
-            tuple[int, int]: Koordinat (x, y) untuk top-left corner watermark.
-        """
-        pad = self.padding
-
-        # Horizontal position
-        if "left" in self.position:
-            x = pad
-        elif "right" in self.position:
-            x = frame_w - wm_w - pad
-        else:  # center horizontally
-            x = (frame_w - wm_w) // 2
-
-        # Vertical position
-        if self.position.startswith("top"):
-            y = pad
-        elif self.position.startswith("bottom"):
-            y = frame_h - wm_h - pad
-        else:  # center vertically
-            y = (frame_h - wm_h) // 2
-
-        return max(0, x), max(0, y)
+    def _composite(self, frame, frame_size):
+        overlay, x, y = self._overlay_cache[frame_size]
+        frame_w, frame_h = frame_size
+        w, h = min(overlay.width, frame_w - x), min(overlay.height, frame_h - y)
+        if w <= 0 or h <= 0:
+            return frame
+        if (w, h) != overlay.size:
+            overlay = overlay.crop((0, 0, w, h))
+        region = frame[y:y + h, x:x + w]
+        background = Image.fromarray(cv2.cvtColor(region, cv2.COLOR_BGR2RGBA))
+        result = Image.alpha_composite(background, overlay)
+        region[:] = cv2.cvtColor(np.asarray(result), cv2.COLOR_RGBA2BGR)
+        return frame
 
     @abstractmethod
     def render(self, frame):
@@ -171,7 +158,6 @@ class TextWatermarkRenderer(WatermarkRenderer):
         self.text = getattr(cfg, "watermark_text", "")
         self.font_size_setting = getattr(cfg, "watermark_font_size", DEFAULT_FONT_SIZE)
         self._font_cache = {}  # Cache font per size
-        self._overlay_cache = {}  # Cache rendered overlay per (frame_w, frame_h)
 
         # Cari font Montserrat dari project (sudah digunakan oleh subtitle system)
         base_dir = getattr(cfg, "base_dir", os.getcwd())
@@ -202,7 +188,7 @@ class TextWatermarkRenderer(WatermarkRenderer):
         """Hitung font size: gunakan setting jika > 0, atau auto (3% tinggi frame, min 16px)."""
         if self.font_size_setting > 0:
             return self.font_size_setting
-        return max(16, int(frame_h * 0.03))
+        return max(16, int(frame_h * watermark_core.AUTO_FONT_RATIO))
 
     def render(self, frame):
         """Apply text watermark ke frame BGR."""
@@ -212,10 +198,7 @@ class TextWatermarkRenderer(WatermarkRenderer):
         frame_h, frame_w = frame.shape[:2]
         cache_key = (frame_w, frame_h)
 
-        # Gunakan cached overlay jika ukuran frame sama (sangat umum dalam 1 clip)
-        if cache_key in self._overlay_cache:
-            overlay_rgba, x, y = self._overlay_cache[cache_key]
-        else:
+        if cache_key not in self._overlay_cache:
             font_size = self._compute_font_size(frame_h)
             font = self._get_font(font_size)
 
@@ -230,9 +213,6 @@ class TextWatermarkRenderer(WatermarkRenderer):
             margin = max(4, font_size // 8)
             wm_w = text_w + margin * 2
             wm_h = text_h + margin * 2
-
-            # Hitung posisi
-            x, y = self._calculate_position(frame_w, frame_h, wm_w, wm_h)
 
             # Render teks ke RGBA overlay
             overlay_rgba = Image.new("RGBA", (wm_w, wm_h), (0, 0, 0, 0))
@@ -255,42 +235,9 @@ class TextWatermarkRenderer(WatermarkRenderer):
                 fill=(255, 255, 255, 255),
             )
 
-            self._overlay_cache[cache_key] = (overlay_rgba, x, y)
+            self._cache_overlay(cache_key, overlay_rgba)
 
-        # Alpha blend overlay ke frame
-        wm_w, wm_h = overlay_rgba.size
-
-        # Clamp agar tidak keluar batas frame
-        x2 = min(x + wm_w, frame_w)
-        y2 = min(y + wm_h, frame_h)
-        actual_w = x2 - x
-        actual_h = y2 - y
-
-        if actual_w <= 0 or actual_h <= 0:
-            return frame
-
-        # Convert region frame ke PIL RGBA
-        region = frame[y:y2, x:x2]
-        region_pil = Image.fromarray(cv2.cvtColor(region, cv2.COLOR_BGR2RGBA))
-
-        # Crop overlay jika perlu (edge clipping)
-        overlay_crop = overlay_rgba.crop((0, 0, actual_w, actual_h))
-
-        # Apply opacity
-        if self.opacity < 1.0:
-            # Skala alpha channel sesuai opacity
-            r, g, b, a = overlay_crop.split()
-            a = a.point(lambda p: int(p * self.opacity))
-            overlay_crop = Image.merge("RGBA", (r, g, b, a))
-
-        # Composite
-        region_pil = Image.alpha_composite(region_pil, overlay_crop)
-
-        # Convert balik ke BGR dan tulis ke frame
-        result_bgr = cv2.cvtColor(np.array(region_pil), cv2.COLOR_RGBA2BGR)
-        frame[y:y2, x:x2] = result_bgr
-
-        return frame
+        return self._composite(frame, cache_key)
 
 
 # ==============================================================================
@@ -309,104 +256,36 @@ class ImageWatermarkRenderer(WatermarkRenderer):
     - Cache per ukuran frame untuk performa per-frame yang optimal.
     """
 
-    DEFAULT_SCALE = 15  # 15% of frame height
+    DEFAULT_SCALE = watermark_core.DEFAULT_SCALE
 
     def __init__(self, cfg):
         super().__init__(cfg)
         self.image_path = getattr(cfg, "watermark_image", None)
         self.scale_pct = getattr(cfg, "watermark_scale", self.DEFAULT_SCALE)
-        self._overlay_cache = {}  # Cache per (frame_w, frame_h)
 
         # Load source image sebagai RGBA saat inisialisasi
         self._source_rgba = None
         if self.image_path and os.path.exists(self.image_path):
             try:
-                img = Image.open(self.image_path)
-                # Convert ke RGBA (tambah alpha channel jika tidak ada)
-                self._source_rgba = img.convert("RGBA")
+                with Image.open(self.image_path) as img:
+                    self._source_rgba = img.convert("RGBA")
             except Exception as e:
                 print(f"⚠️ Gagal memuat watermark image: {self.image_path} — {e}")
                 self._source_rgba = None
 
     def _scale_image(self, source_rgba, target_h):
-        """
-        Skala gambar watermark agar tingginya = scale_pct% dari tinggi frame.
-        Mempertahankan aspect ratio asli gambar.
-
-        Args:
-            source_rgba: PIL Image RGBA source.
-            target_h: Tinggi frame target.
-
-        Returns:
-            PIL Image RGBA yang sudah di-scale.
-        """
-        desired_h = max(8, int(target_h * self.scale_pct / 100.0))
-        src_w, src_h = source_rgba.size
-
-        if src_h <= 0:
-            return source_rgba
-
-        ratio = desired_h / src_h
-        desired_w = max(1, int(src_w * ratio))
-
-        return source_rgba.resize(
-            (desired_w, desired_h), Image.LANCZOS
-        )
+        return watermark_core.scale_logo(source_rgba, target_h, self.scale_pct)
 
     def render(self, frame):
         """Apply image watermark ke frame BGR."""
         if self._source_rgba is None:
             return frame
 
-        frame_h, frame_w = frame.shape[:2]
-        cache_key = (frame_w, frame_h)
-
-        # Gunakan cached overlay jika ukuran frame sama
-        if cache_key in self._overlay_cache:
-            scaled_rgba, x, y = self._overlay_cache[cache_key]
-        else:
-            # Scale image sesuai frame
-            scaled_rgba = self._scale_image(self._source_rgba, frame_h)
-            wm_w, wm_h = scaled_rgba.size
-
-            # Hitung posisi menggunakan base class
-            x, y = self._calculate_position(frame_w, frame_h, wm_w, wm_h)
-
-            self._overlay_cache[cache_key] = (scaled_rgba, x, y)
-
-        # Alpha blend overlay ke frame
-        wm_w, wm_h = scaled_rgba.size
-
-        # Clamp agar tidak keluar batas frame
-        x2 = min(x + wm_w, frame_w)
-        y2 = min(y + wm_h, frame_h)
-        actual_w = x2 - x
-        actual_h = y2 - y
-
-        if actual_w <= 0 or actual_h <= 0:
-            return frame
-
-        # Convert region frame ke PIL RGBA
-        region = frame[y:y2, x:x2]
-        region_pil = Image.fromarray(cv2.cvtColor(region, cv2.COLOR_BGR2RGBA))
-
-        # Crop overlay jika perlu (edge clipping)
-        overlay_crop = scaled_rgba.crop((0, 0, actual_w, actual_h))
-
-        # Apply opacity ke alpha channel
-        if self.opacity < 1.0:
-            r, g, b, a = overlay_crop.split()
-            a = a.point(lambda p: int(p * self.opacity))
-            overlay_crop = Image.merge("RGBA", (r, g, b, a))
-
-        # Composite
-        region_pil = Image.alpha_composite(region_pil, overlay_crop)
-
-        # Convert balik ke BGR dan tulis ke frame
-        result_bgr = cv2.cvtColor(np.array(region_pil), cv2.COLOR_RGBA2BGR)
-        frame[y:y2, x:x2] = result_bgr
-
-        return frame
+        height, width = frame.shape[:2]
+        key = (width, height)
+        if key not in self._overlay_cache:
+            self._cache_overlay(key, self._scale_image(self._source_rgba, height))
+        return self._composite(frame, key)
 
 
 # ==============================================================================

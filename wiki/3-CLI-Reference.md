@@ -131,9 +131,9 @@ vLLM does not require Google/NVIDIA keys and never falls back to cloud. Optional
 
 | Argument | Default | Description |
 |---|---|---|
-| `--whisper-model` | `large-v3` | Faster-Whisper model size |
-| `--whisper-device` | `cuda` | Device: `cuda`, `cpu`, `auto` |
-| `--whisper-compute-type` | `float16` | Compute type: `float32`, `float16`, `int8` |
+| `--whisper-model` | `medium` | Faster-Whisper model size |
+| `--whisper-device` | `auto` | Device: `cuda`, `cpu`, `auto` |
+| `--whisper-compute-type` | `float16` | Uses FP16 on CUDA and INT8 on CPU by default. Also accepts `float32` or `int8`. |
 | `--use-dlp-subs` | — | Use YouTube's built-in subtitles (skips Whisper if found) |
 
 ---

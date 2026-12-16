@@ -22,6 +22,8 @@ from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
+from clipping import framing_core, speaker_core
+
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
     spec = importlib.util.spec_from_file_location(module_alias, module_path)
@@ -60,6 +62,7 @@ def buat_video_camera_switch(
     diarization_data,
     cfg,
     label="CameraSwitch",
+    broll_data=None,
 ):
     """
     Render a dynamic camera-switch video, which cuts between active speakers automatically.
@@ -85,11 +88,11 @@ def buat_video_camera_switch(
     Raises:
         May raise Exceptions if FFMPEG piped commands fail.
     """
-    from clipping.diarization import get_active_speakers
+    speech = speaker_core.studio_timeline(diarization_data)
 
     STEP_DETEKSI     = cfg.track_step if cfg.track_step is not None else 0.25
-    DEADZONE_RATIO   = cfg.track_deadzone if cfg.track_deadzone is not None else 0.15
-    SMOOTH_FACTOR    = cfg.track_smooth if cfg.track_smooth is not None else 0.30
+    DEADZONE_RATIO = cfg.track_deadzone if cfg.track_deadzone is not None else framing_core.DEFAULT_DEADZONE
+    SMOOTH_FACTOR = cfg.track_smooth if cfg.track_smooth is not None else framing_core.DEFAULT_SMOOTHING
     JITTER_THRESHOLD = cfg.track_jitter if cfg.track_jitter is not None else 5
     SNAP_THRESHOLD   = cfg.track_snap if cfg.track_snap is not None else 0.25
     MIN_HOLD = float(getattr(cfg, "switch_hold_duration", 2.0))
@@ -97,20 +100,6 @@ def buat_video_camera_switch(
     BLUR_SIGMA = 30
 
     video_encoder = detect_video_encoder(cfg)
-
-    if broll_data is None:
-        broll_data = []
-
-    broll_caps = []
-    for br in broll_data:
-        if "filepath" in br and os.path.exists(br["filepath"]):
-            broll_caps.append(
-                {
-                    "start": br["start_time"],
-                    "end": br["end_time"],
-                    "cap": cv2.VideoCapture(br["filepath"]),
-                }
-            )
 
     # ---------------------------------------------------------------- face detector
     yolo_model = None
@@ -217,7 +206,7 @@ def buat_video_camera_switch(
                     )
 
         face_centers.sort(key=lambda fc: fc[0])  # left → right
-        active_now = get_active_speakers(diarization_data, start_clip + current_time)
+        active_now = speech.at(start_clip + current_time)
         n_faces = len(face_centers)
         n_active = len(active_now)
 
@@ -341,12 +330,9 @@ def buat_video_camera_switch(
     # FASE 2 — Smooth per-speaker camera positions
     # ================================================================
     def _smooth_positions_cs(raw_list):
-        smooth_list = []
         if not raw_list:
-            return smooth_list
-        cam_cx = raw_list[0]["cx"]
-        cam_cy = raw_list[0]["cy"]
-        
+            return []
+
         # Reference crop width before any zoom is applied
         p_ratio = crop_w / crop_h
         if (width / height) > p_ratio:
@@ -373,57 +359,22 @@ def buat_video_camera_switch(
         
         cam_zoom = _calc_target_zoom(initial_dist)
         
-        deadzone_px = crop_w * DEADZONE_RATIO
-        snap_px = width * SNAP_THRESHOLD
-        
-        for d in raw_list:
-            face_cx = d["cx"]
-            face_cy = d["cy"]
-            if abs(face_cx - cam_cx) > snap_px:
-                cam_cx = face_cx
-            else:
-                if face_cx > cam_cx + deadzone_px:
-                    cam_cx += (face_cx - (cam_cx + deadzone_px)) * SMOOTH_FACTOR
-                elif face_cx < cam_cx - deadzone_px:
-                    cam_cx += (face_cx - (cam_cx - deadzone_px)) * SMOOTH_FACTOR
-            
-            # Vertical smoothing
-            cam_cy += (face_cy - cam_cy) * SMOOTH_FACTOR
-            
-            # Auto-zoom logic
-            target_zoom = _calc_target_zoom(d.get("dist", width))
-            cam_zoom += (target_zoom - cam_zoom) * SMOOTH_FACTOR
-            
-            smooth_list.append({"time": d["time"], "cx": cam_cx, "cy": cam_cy, "zoom": cam_zoom})
-        return smooth_list
+        track = framing_core.smooth_track(
+            raw_list, radius=crop_w * DEADZONE_RATIO, smoothing=SMOOTH_FACTOR,
+            snap_distance=width * SNAP_THRESHOLD, settle=False,
+        )
+        for point, detection in zip(track, raw_list):
+            target_zoom = _calc_target_zoom(detection.get("dist", width))
+            cam_zoom = framing_core.lerp(cam_zoom, target_zoom, SMOOTH_FACTOR)
+            point["zoom"] = cam_zoom
+        return track
 
     smooth: dict[str, list] = {
         spk: _smooth_positions_cs(raw_data[spk]) for spk in speakers
     }
 
     def _get_pos_cs(speaker, t):
-        sd = smooth.get(speaker, [])
-        if not sd:
-            return width / 2, height / 2, 1.0
-        if t <= sd[0]["time"]:
-            return sd[0]["cx"], sd[0]["cy"], sd[0]["zoom"]
-        if t >= sd[-1]["time"]:
-            return sd[-1]["cx"], sd[-1]["cy"], sd[-1]["zoom"]
-        for i in range(len(sd) - 1):
-            if sd[i]["time"] <= t <= sd[i + 1]["time"]:
-                t1, t2 = sd[i]["time"], sd[i + 1]["time"]
-                cx1, cx2 = sd[i]["cx"], sd[i + 1]["cx"]
-                cy1, cy2 = sd[i]["cy"], sd[i + 1]["cy"]
-                z1, z2 = sd[i]["zoom"], sd[i + 1]["zoom"]
-                if t1 == t2:
-                    return cx1, cy1, z1
-                frac = (t - t1) / (t2 - t1)
-                return (
-                    cx1 + (cx2 - cx1) * frac,
-                    cy1 + (cy2 - cy1) * frac,
-                    z1 + (z2 - z1) * frac
-                )
-        return width / 2, height / 2, 1.0
+        return utils.track_position(smooth.get(speaker, ()), t, (width / 2, height / 2, 1.0))
 
     # ----------------------------------------------------------------
     # Helper: blurred pillarbox for wide-shot / simultaneous speech
@@ -451,31 +402,7 @@ def buat_video_camera_switch(
         return result
 
     def _get_all_boxes(t):
-        if not all_frame_data:
-            return []
-        if t <= all_frame_data[0]["time"]:
-            return all_frame_data[0]["face_boxes"]
-        if t >= all_frame_data[-1]["time"]:
-            return all_frame_data[-1]["face_boxes"]
-
-        for i in range(len(all_frame_data) - 1):
-            if all_frame_data[i]["time"] <= t <= all_frame_data[i + 1]["time"]:
-                b1s = all_frame_data[i]["face_boxes"]
-                b2s = all_frame_data[i + 1]["face_boxes"]
-                if len(b1s) != len(b2s):
-                    return b1s if abs(t - all_frame_data[i]["time"]) < abs(t - all_frame_data[i+1]["time"]) else b2s
-                t1, t2 = all_frame_data[i]["time"], all_frame_data[i + 1]["time"]
-                frac = (t - t1) / (t2 - t1)
-                res = []
-                for b1, b2 in zip(b1s, b2s):
-                    res.append((
-                        b1[0] + (b2[0] - b1[0]) * frac,
-                        b1[1] + (b2[1] - b1[1]) * frac,
-                        b1[2] + (b2[2] - b1[2]) * frac,
-                        b1[3] + (b2[3] - b1[3]) * frac,
-                    ))
-                return res
-        return []
+        return utils.face_boxes_at(all_frame_data, t)
 
     # FASE 3: RENDER FRAME
     out_w, out_h = _get_render_dims(cfg, rasio, source_h=height)
@@ -527,7 +454,9 @@ def buat_video_camera_switch(
         last_speaker_pos[speaker] = result
         return result
 
+    broll_caps = []
     try:
+        broll_caps.extend(broll.open_overlays(broll_data, start_clip, end_clip))
         cap.set(cv2.CAP_PROP_POS_MSEC, start_clip * 1000)
         frame_count = 0
         last_render_percent = -1
@@ -556,7 +485,7 @@ def buat_video_camera_switch(
                     )
 
             timestamp_abs = start_clip + t
-            active_speakers = get_active_speakers(diarization_data, timestamp_abs)
+            active_speakers = speech.at(timestamp_abs)
 
             if dev_visualize:
                 # Dev visualization for camera-switch
@@ -687,35 +616,8 @@ def buat_video_camera_switch(
                     out_frame = _make_blurred_pillarbox(frame)
 
             # --- B-ROLL OVERLAY ---
-            waktu_absolut = start_clip + t
-            TRANSITION_DUR = 0.3
-            MAX_ZOOM = 1.10
-            for bc in broll_caps:
-                if bc["start"] <= waktu_absolut <= bc["end"]:
-                    elapsed_broll = waktu_absolut - bc["start"]
-                    bc["cap"].set(cv2.CAP_PROP_POS_MSEC, elapsed_broll * 1000)
-                    ret_b, frame_b = bc["cap"].read()
-
-                    if ret_b:
-                        durasi_total_broll = bc["end"] - bc["start"]
-                        progress_broll = elapsed_broll / durasi_total_broll if durasi_total_broll > 0 else 0
-                        zoom_factor = 1.0 + ((MAX_ZOOM - 1.0) * progress_broll)
-
-                        frame_b_crop = crop_center_broll(frame_b, out_w, out_h)
-                        M = cv2.getRotationMatrix2D((out_w / 2, out_h / 2), 0, zoom_factor)
-                        frame_b_zoomed = cv2.warpAffine(frame_b_crop, M, (out_w, out_h))
-
-                        alpha = 1.0
-                        if elapsed_broll < TRANSITION_DUR:
-                            alpha = elapsed_broll / TRANSITION_DUR
-                        elif (bc["end"] - waktu_absolut) < TRANSITION_DUR:
-                            alpha = (bc["end"] - waktu_absolut) / TRANSITION_DUR
-
-                        if alpha >= 1.0:
-                            out_frame = frame_b_zoomed
-                        else:
-                            out_frame = cv2.addWeighted(frame_b_zoomed, alpha, out_frame, 1.0 - alpha, 0)
-                    break
+            if broll_caps:
+                out_frame = broll.composite(out_frame, broll_caps, t)
 
             # --- WATERMARK OVERLAY ---
             if getattr(cfg, "watermark_enabled", False):
@@ -764,7 +666,7 @@ def buat_video_camera_switch(
 
     finally:
         cap.release()
-        for bc in broll_caps:
-            bc["cap"].release()
+        for _, capture in broll_caps:
+            capture.release()
 
 

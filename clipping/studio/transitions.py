@@ -15,6 +15,8 @@ import subprocess
 
 from yt_dlp import YoutubeDL
 
+from clipping import video_effects_core
+
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
@@ -296,16 +298,8 @@ def prepare_transition_clip(
 
     algo = getattr(cfg, "video_scale_algo", "lanczos")
 
-    if custom_dims:
-        vf = f"scale={out_w}:{out_h}:flags={algo},setsar=1"
-    elif _is_vertical_ratio(rasio):
-        w_part, h_part = RATIO_MAP.get(rasio, (9, 16))
-        vf = (
-            f"crop=ih*{w_part}/{h_part}:ih:(iw-ih*{w_part}/{h_part})/2:0,"
-            f"scale={out_w}:{out_h}:flags={algo},setsar=1"
-        )
-    else:
-        vf = f"scale={out_w}:{out_h}:flags={algo},setsar=1"
+    crop = RATIO_MAP.get(rasio, (9, 16)) if not custom_dims and _is_vertical_ratio(rasio) else None
+    vf = video_effects_core.transition_filter(out_w, out_h, algo, crop)
 
     cmd = (
         [

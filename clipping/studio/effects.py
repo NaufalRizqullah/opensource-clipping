@@ -22,6 +22,8 @@ from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
+from clipping import hook_core, video_effects_core
+
 FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
@@ -105,17 +107,8 @@ def siapkan_glitch_video(rasio, cfg, video_encoder, source_h=1080, custom_dims=N
     if use_downloaded and os.path.exists(glitch_raw):
         # Build filter from downloaded video
         algo = getattr(cfg, "video_scale_algo", "lanczos")
-        if custom_dims:
-            filter_g = f"scale={out_w}:{out_h}:flags={algo},setsar=1"
-        else:
-            if _is_vertical_ratio(rasio):
-                w_part, h_part = RATIO_MAP.get(rasio, (9, 16))
-                filter_g = (
-                    f"crop=ih*{w_part}/{h_part}:ih:(iw-ih*{w_part}/{h_part})/2:0,"
-                    f"scale={out_w}:{out_h}:flags={algo},setsar=1"
-                )
-            else:
-                filter_g = f"scale={out_w}:{out_h}:flags={algo},setsar=1"
+        crop = RATIO_MAP.get(rasio, (9, 16)) if not custom_dims and _is_vertical_ratio(rasio) else None
+        filter_g = video_effects_core.transition_filter(out_w, out_h, algo, crop)
 
         cmd = (
             [
@@ -136,11 +129,11 @@ def siapkan_glitch_video(rasio, cfg, video_encoder, source_h=1080, custom_dims=N
             [
                 "ffmpeg", "-y",
                 "-f", "lavfi",
-                "-i", f"color=c=black:s={out_w}x{out_h}:d={duration}:r=30",
+                "-i", f"color=c={hook_core.GLITCH_COLOR}:s={out_w}x{out_h}:d={duration}:r=30",
                 "-f", "lavfi",
                 "-i", "anullsrc=r=48000:cl=stereo",
                 "-t", str(duration),
-                "-vf", "noise=alls=100:allf=t+u,rgbashift=rh=20:bv=20",
+                "-vf", hook_core.glitch_filter(),
             ]
             + get_ts_encode_args(video_encoder, fps=30)
             + [glitch_ts]

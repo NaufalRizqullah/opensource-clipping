@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-from clipping.config import build_config, _make_url_slug
+from clipping.config import build_config, _make_url_slug, whisper_runtime_compute_type
 
 
 def _print_banner(cfg, version, url, idx=None, total=None):
@@ -157,7 +157,7 @@ def main():
         global_whisper_model = WhisperModel(
             cfg.whisper_model, 
             device=cfg.whisper_device, 
-            compute_type=cfg.whisper_compute_type
+            compute_type=whisper_runtime_compute_type(cfg.whisper_device, cfg.whisper_compute_type)
         )
     except Exception as e:
         print(f"⚠️ Failed to pre-load Whisper model: {e}")

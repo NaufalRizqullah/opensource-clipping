@@ -12,6 +12,7 @@ import textwrap
 import time
 import urllib.parse
 import urllib.request
+from operator import itemgetter
 
 import cv2
 import mediapipe as mp
@@ -21,6 +22,8 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
+
+from clipping import framing_core, render_layout_core
 
 FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"
 
@@ -50,6 +53,8 @@ def _load_studio_internal_module(file_name: str, module_alias: str):
     return module
 
 _helpers = _load_studio_internal_module("helpers.py", "clipping_studio_helpers")
+_visual_layout = _load_studio_internal_module("visual_layout.py", "clipping_visual_layout")
+_sample_time = itemgetter("time")
 _ffmpeg_utils = _load_studio_internal_module("ffmpeg_utils.py", "clipping_studio_ffmpeg_utils")
 format_seconds = _helpers.format_seconds
 escape_ffmpeg_filter_value = _helpers.escape_ffmpeg_filter_value
@@ -59,6 +64,33 @@ get_mp4_encode_args = _ffmpeg_utils.get_mp4_encode_args
 open_ffmpeg_video_writer = _ffmpeg_utils.open_ffmpeg_video_writer
 build_ffmpeg_progress_cmd = _ffmpeg_utils.build_ffmpeg_progress_cmd
 run_ffmpeg_with_progress = _ffmpeg_utils.run_ffmpeg_with_progress
+
+
+def track_position(samples, time, fallback, cuts=()):
+    """Interpolate the crop center and optional zoom within the current shot."""
+    left, right = _visual_layout.surrounding_samples(samples, time, _sample_time, cuts)
+    if left is None:
+        return fallback
+    keys = ("cx", "cy", "zoom") if "zoom" in left else ("cx", "cy")
+    start = tuple(left[key] for key in keys)
+    if left is right:
+        return start
+    fraction = (time - left["time"]) / (right["time"] - left["time"])
+    return framing_core.interpolate(start, (right[key] for key in keys), fraction)
+
+
+def face_boxes_at(samples, time, cuts=()):
+    """Avoid blending unrelated boxes when the shot or number of faces changes."""
+    left, right = _visual_layout.surrounding_samples(samples, time, _sample_time, cuts)
+    if left is None:
+        return []
+    boxes, following = left["face_boxes"], right["face_boxes"]
+    if left is right:
+        return boxes
+    fraction = (time - left["time"]) / (right["time"] - left["time"])
+    if len(boxes) != len(following):
+        return boxes if fraction < 0.5 else following
+    return [framing_core.interpolate(a, b, fraction) for a, b in zip(boxes, following)]
 
 
 def _get_cv2_interpolation(cfg=None):
@@ -100,71 +132,23 @@ def _resize_frame(frame, size, cfg=None):
 
 
 # ── Aspect Ratio Helpers ────────────────────────────────────────────────
-# Maps a ratio string to (width_part, height_part).
-RATIO_MAP = {
-    "9:16": (9, 16),
-    "16:9": (16, 9),
-    "1:1":  (1, 1),
-    "3:4":  (3, 4),
-    "4:5":  (4, 5),
-}
-
-# Ratios that require face-tracking crop (narrower than the source).
-VERTICAL_RATIOS = {"9:16", "1:1", "3:4", "4:5"}
-
-
-def _is_vertical_ratio(rasio: str) -> bool:
-    """Return True when the ratio needs a face-tracked crop from the source."""
-    return rasio in VERTICAL_RATIOS
+RATIO_MAP = render_layout_core.ASPECT_RATIOS
+VERTICAL_RATIOS = render_layout_core.VERTICAL_RATIOS
+_is_vertical_ratio = render_layout_core.is_vertical
 
 
 def _get_render_dims(cfg, rasio, source_h=1080):
-    """
-    Calculate target output resolution based on config and aspect ratio.
-    If mode is 'source', it uses the provided source_h as the base dimension.
-
-    Supported ratios: 9:16, 16:9, 1:1, 3:4, 4:5.
-
-    Args:
-        cfg: Runtime config object that specifies `render_output_height`.
-        rasio (str): The target aspect ratio.
-        source_h (int): The original source video height in pixels.
-
-    Returns:
-        tuple: A tuple containing (target_width, target_height).
-
-    Side Effects:
-        None
-
-    Raises:
-        ValueError: If config contains an invalid non-integer height when not 'source'.
-    """
-    mode = str(getattr(cfg, "render_output_height", "1080")).lower()
+    """Keep Studio's source-height mode and legacy 16:9 fallback for split."""
+    default = render_layout_core.DEFAULT_RENDER_HEIGHT
+    mode = str(getattr(cfg, "render_output_height", default)).lower()
     if mode == "source":
-        target_h_base = source_h
+        edge = source_h
     else:
         try:
-            target_h_base = int(mode)
-        except (ValueError, TypeError):
-            target_h_base = 1080
-
-    w_part, h_part = RATIO_MAP.get(rasio, (16, 9))
-
-    if _is_vertical_ratio(rasio):
-        # target_h_base is treated as the 'short' side (width)
-        out_w = target_h_base
-        out_h = int(target_h_base * h_part / w_part)
-    else:
-        # 16:9 — target_h_base is height
-        out_h = target_h_base
-        out_w = int(target_h_base * w_part / h_part)
-
-    # Ensure even dimensions for codec compatibility
-    if out_w % 2 != 0:
-        out_w += 1
-    if out_h % 2 != 0:
-        out_h += 1
-
-    return out_w, out_h
+            edge = int(mode)
+        except ValueError:
+            edge = default
+    ratio = rasio if rasio in RATIO_MAP else "16:9"
+    return render_layout_core.dimensions(ratio, edge, ties_up=True)
 
 

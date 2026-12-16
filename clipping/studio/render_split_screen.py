@@ -22,6 +22,8 @@ from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
+from clipping import framing_core, speaker_core
+
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
     spec = importlib.util.spec_from_file_location(module_alias, module_path)
@@ -43,6 +45,7 @@ open_ffmpeg_video_writer = _ffmpeg_utils.open_ffmpeg_video_writer
 build_ffmpeg_progress_cmd = _ffmpeg_utils.build_ffmpeg_progress_cmd
 run_ffmpeg_with_progress = _ffmpeg_utils.run_ffmpeg_with_progress
 utils = _load_studio_internal_module("utils.py", "clipping_studio_utils")
+choose_face_layout = utils._visual_layout.choose_face_layout
 _resize_frame = utils._resize_frame
 _get_render_dims = utils._get_render_dims
 face_detection = _load_studio_internal_module("face_detection.py", "clipping_studio_face_detection")
@@ -50,6 +53,43 @@ get_face_detector = face_detection.get_face_detector
 
 broll = _load_studio_internal_module("broll.py", "clipping_studio_broll")
 crop_center_broll = broll.crop_center_broll
+
+
+def _scene_thumbnail(frame):
+    return _resize_frame(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 64))
+
+
+def _detection_frames(cap, start, duration, fps, step, cut_threshold):
+    if cut_threshold is None:
+        t = 0.0
+        while t <= duration:
+            cap.set(cv2.CAP_PROP_POS_MSEC, (start + t) * 1000)
+            ok, frame = cap.read()
+            if not ok:
+                break
+            yield t, frame, False
+            t += step
+        return
+
+    # Seek once and use the render loop's frame clock. Inspect every frame for
+    # a camera cut, but run the face detector only on samples and the cut itself.
+    cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
+    previous = None
+    next_sample = 0.0
+    frame_number = 0
+    while frame_number / fps <= duration:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        t = frame_number / fps
+        small = _scene_thumbnail(frame)
+        cut = previous is not None and cv2.absdiff(small, previous).mean() > cut_threshold
+        if cut or t >= next_sample:
+            yield t, frame, cut
+            next_sample = t + step
+        previous = small
+        frame_number += 1
+
 
 def buat_video_split_screen(
     input_video,
@@ -85,11 +125,11 @@ def buat_video_split_screen(
     Raises:
         ValueError/Exception if the dimensions calculation or model fails.
     """
-    from clipping.diarization import get_active_speaker, get_active_speakers
+    speech = speaker_core.studio_timeline(diarization_data)
 
     STEP_DETEKSI     = cfg.track_step if cfg.track_step is not None else 0.25
-    DEADZONE_RATIO   = cfg.track_deadzone if cfg.track_deadzone is not None else 0.15
-    SMOOTH_FACTOR    = cfg.track_smooth if cfg.track_smooth is not None else 0.30
+    DEADZONE_RATIO = cfg.track_deadzone if cfg.track_deadzone is not None else framing_core.DEFAULT_DEADZONE
+    SMOOTH_FACTOR = cfg.track_smooth if cfg.track_smooth is not None else framing_core.DEFAULT_SMOOTHING
     JITTER_THRESHOLD = cfg.track_jitter if cfg.track_jitter is not None else 5
     SNAP_THRESHOLD   = cfg.track_snap if cfg.track_snap is not None else 0.25
     DIVIDER_HEIGHT = 4  # px, divider between panels
@@ -97,20 +137,6 @@ def buat_video_split_screen(
     ACTIVE_BORDER = 3  # px, highlight border for active speaker
 
     video_encoder = detect_video_encoder(cfg)
-
-    if broll_data is None:
-        broll_data = []
-
-    broll_caps = []
-    for br in broll_data:
-        if "filepath" in br and os.path.exists(br["filepath"]):
-            broll_caps.append(
-                {
-                    "start": br["start_time"],
-                    "end": br["end_time"],
-                    "cap": cv2.VideoCapture(br["filepath"]),
-                }
-            )
 
     # Setup face detector
     yolo_model = None
@@ -218,17 +244,19 @@ def buat_video_split_screen(
     speaker_solo_cxs: dict[str, list] = {}  # speaker → [cx, ...] from 1:1 frames
     solo_counts: dict[str, int] = {spk: 0 for spk in all_speakers_in_clip}
     multi_counts: dict[str, int] = {spk: 0 for spk in all_speakers_in_clip}
-    current_time = 0.0
+    is_dynamic = getattr(cfg, "use_dynamic_split", False)
+    visual_dynamic = is_dynamic and cfg.split_trigger == "face"
+    cut_threshold = getattr(cfg, "scene_cut_threshold", 18)
+    cut_times = []
     last_detect_percent = -1
 
     def _clamp_x(cx_center: float) -> int:
         return max(0, min(int(cx_center - crop_w / 2), width - crop_w))
 
-    while current_time <= duration:
-        cap.set(cv2.CAP_PROP_POS_MSEC, (start_clip + current_time) * 1000)
-        ret, frame = cap.read()
-        if not ret:
-            break
+    for current_time, frame, cut in _detection_frames(
+            cap, start_clip, duration, orig_fps, STEP_DETEKSI, cut_threshold if visual_dynamic else None):
+        if cut:
+            cut_times.append(current_time)
 
         face_centers = []
         face_boxes = []
@@ -294,8 +322,7 @@ def buat_video_split_screen(
         face_centers.sort(key=lambda fc: fc[0])  # left → right
         
         if diarization_data:
-            from clipping.diarization import get_active_speakers
-            active_now = get_active_speakers(diarization_data, start_clip + current_time)
+            active_now = speech.at(start_clip + current_time)
         else:
             # Visual-only: identify speakers by face position in frame
             if len(face_centers) == 1:
@@ -340,8 +367,6 @@ def buat_video_split_screen(
         if detect_percent != last_detect_percent:
             print(f"⏳ {label} - Analisa wajah: {detect_percent:3d}%", flush=True)
             last_detect_percent = detect_percent
-
-        current_time += STEP_DETEKSI
 
     # Build canonical center-X per speaker from 1:1 frames (median, robust to outliers)
     import statistics as _stats
@@ -573,108 +598,28 @@ def buat_video_split_screen(
 
     # ---- FASE 2: SMOOTH CAMERA PER SPEAKER (Centering CX) ----
     def _smooth_positions(raw_list, spk_name):
-        smooth_list = []
         if not raw_list:
-            return smooth_list
-        # Pre-settle: use median of the FIRST few positions so camera starts at its initial scene
-        # instead of the global median (which blends different camera setups).
-        import statistics as _st
-        initial_cxs = [d["cx"] for d in raw_list[:5]]
-        initial_cys = [d["cy"] for d in raw_list[:5]]
-        cam_cx = _st.median(initial_cxs) if initial_cxs else 0
-        cam_cy = _st.median(initial_cys) if initial_cys else 0
-        
-        # Per-speaker zoom — fixed for the entire clip, no movement.
-        cam_zoom = speaker_zoom.get(spk_name, clip_fixed_zoom)
-        
-        # Base the deadzone firmly on the 9:16 narrower crop width, NOT the wider panel
-        # width. Scale the deadzone down by the zoom level, so a zoomed-in shot
-        # triggers tracking with a very small physical movement, keeping faces centered.
-        deadzone_px = (crop_w_full * DEADZONE_RATIO) / cam_zoom
-        
-        # Snap if distance is > 8% of frame width (~150px). Crucial for instantly
-        # Snap if distance is > 4% of frame width (~75px). Crucial for instantly
-        # jumping perfectly to center during angle cuts (wide to tight shot)
-        # without slowly panning towards it.
-        temp_snap = SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.08
-        # temp_snap = SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.04
-        snap_px = width * temp_snap
-
-        for d in raw_list:
-            face_cx = d["cx"]
-            face_cy = d["cy"]
-            if abs(face_cx - cam_cx) > snap_px:
-                cam_cx = face_cx
-            else:
-                if face_cx > cam_cx + deadzone_px:
-                    cam_cx += (face_cx - (cam_cx + deadzone_px)) * SMOOTH_FACTOR
-                elif face_cx < cam_cx - deadzone_px:
-                    cam_cx += (face_cx - (cam_cx - deadzone_px)) * SMOOTH_FACTOR
-
-            # Vertical smoothing
-            cam_cy += (face_cy - cam_cy) * SMOOTH_FACTOR
-            
-            smooth_list.append({"time": d["time"], "cx": cam_cx, "cy": cam_cy, "zoom": cam_zoom})
-        return smooth_list
+            return []
+        # Keep the deadzone relative to the full portrait crop, even in a panel.
+        zoom = speaker_zoom.get(spk_name, clip_fixed_zoom)
+        track = framing_core.smooth_track(
+            raw_list, radius=crop_w_full * DEADZONE_RATIO / zoom, smoothing=SMOOTH_FACTOR,
+            snap_distance=width * (SNAP_THRESHOLD if SNAP_THRESHOLD < 0.1 else 0.08),
+            cuts=cut_times if visual_dynamic else None,
+        )
+        for point in track:
+            point["zoom"] = zoom
+        return track
 
     smooth: dict[str, list] = {
         spk: _smooth_positions(raw_data[spk], spk) for spk in all_speakers_in_clip
     }
 
     def _get_pos_full(speaker: str, t: float) -> tuple[float, float, float]:
-        sd = smooth.get(speaker, [])
-        if not sd:
-            return width / 2, height / 2, 1.0
-        if t <= sd[0]["time"]:
-            return sd[0]["cx"], sd[0]["cy"], sd[0]["zoom"]
-        if t >= sd[-1]["time"]:
-            return sd[-1]["cx"], sd[-1]["cy"], sd[-1]["zoom"]
-        for i in range(len(sd) - 1):
-            if sd[i]["time"] <= t <= sd[i + 1]["time"]:
-                t1, t2 = sd[i]["time"], sd[i + 1]["time"]
-                cx1, cx2 = sd[i]["cx"], sd[i + 1]["cx"]
-                cy1, cy2 = sd[i]["cy"], sd[i + 1]["cy"]
-                z1, z2 = sd[i]["zoom"], sd[i + 1]["zoom"]
-                if t1 == t2:
-                    return cx1, cy1, z1
-                frac = (t - t1) / (t2 - t1)
-                return (
-                    cx1 + (cx2 - cx1) * frac,
-                    cy1 + (cy2 - cy1) * frac,
-                    z1 + (z2 - z1) * frac
-                )
-        return width / 2, height / 2, 1.0
+        return utils.track_position(smooth.get(speaker, ()), t, (width / 2, height / 2, 1.0), cut_times)
 
     def _get_all_boxes(t):
-        if not all_frame_data:
-            return []
-        if t <= all_frame_data[0]["time"]:
-            return all_frame_data[0]["face_boxes"]
-        if t >= all_frame_data[-1]["time"]:
-            return all_frame_data[-1]["face_boxes"]
-
-        for i in range(len(all_frame_data) - 1):
-            if all_frame_data[i]["time"] <= t <= all_frame_data[i + 1]["time"]:
-                b1s = all_frame_data[i]["face_boxes"]
-                b2s = all_frame_data[i + 1]["face_boxes"]
-                
-                # Simple approach: if counts match, interpolate. Else just return nearest.
-                if len(b1s) != len(b2s):
-                    return b1s if abs(t - all_frame_data[i]["time"]) < abs(t - all_frame_data[i+1]["time"]) else b2s
-                
-                t1, t2 = all_frame_data[i]["time"], all_frame_data[i + 1]["time"]
-                frac = (t - t1) / (t2 - t1)
-                
-                res = []
-                for b1, b2 in zip(b1s, b2s):
-                    res.append((
-                        b1[0] + (b2[0] - b1[0]) * frac,
-                        b1[1] + (b2[1] - b1[1]) * frac,
-                        b1[2] + (b2[2] - b1[2]) * frac,
-                        b1[3] + (b2[3] - b1[3]) * frac,
-                    ))
-                return res
-        return []
+        return utils.face_boxes_at(all_frame_data, t, cut_times)
 
     # ---- FASE 3: RENDER FRAMES ----
     # Determine outputs needed
@@ -742,13 +687,13 @@ def buat_video_split_screen(
     LAYOUT_SMOOTH_WINDOW = getattr(cfg, "track_smooth_window", 12)
     face_count_history = []
     # (MIN_HOLD is already initialized above)
-    is_dynamic = getattr(cfg, "use_dynamic_split", False)
     
     # Scene cut detection state
     prev_small_gray = None
-    SCENE_CUT_THRESHOLD = getattr(cfg, "scene_cut_threshold", 18) # Lower = more sensitive to camera cuts
 
+    broll_caps = []
     try:
+        broll_caps.extend(broll.open_overlays(broll_data, start_clip, end_clip))
         cap.set(cv2.CAP_PROP_POS_MSEC, start_clip * 1000)
         frame_count = 0
         last_render_percent = -1
@@ -779,20 +724,22 @@ def buat_video_split_screen(
             # --- Scene Cut Detection ---
             # Lightweight check: if pixels change drastically, clear stability history to allow instant switch
             scene_cut_this_frame = False
-            curr_small = _resize_frame(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 64))
+            curr_small = _scene_thumbnail(frame)
             if prev_small_gray is not None:
                 diff = cv2.absdiff(curr_small, prev_small_gray)
                 avg_diff = np.mean(diff)
-                if avg_diff > SCENE_CUT_THRESHOLD:
+                if avg_diff > cut_threshold:
                     face_count_history.clear()
                     last_switch_time = t - MIN_HOLD
                     scene_cut_this_frame = True
+                    if visual_dynamic:
+                        last_speaker_pos.clear()
+                        switch_blend_t0 = -1.0
             prev_small_gray = curr_small
 
             timestamp_abs = start_clip + t
-            from clipping.diarization import get_active_speakers
-            active_speakers = get_active_speakers(diarization_data, timestamp_abs)
-            active_speaker = get_active_speaker(diarization_data, timestamp_abs)
+            active_speakers = speech.at(timestamp_abs)
+            active_speaker = active_speakers[0] if active_speakers else None
 
             # --- Layout decision logic ---
             if is_dynamic:
@@ -809,53 +756,20 @@ def buat_video_split_screen(
                     else:
                         stable_count = now_count
 
-                    # FAST PATH: split→full — instant when 1 face detected
-                    # Only trigger instant layout switch if an actual camera cut happened.
-                    # Otherwise, use the stable majority vote to prevent false positives.
-                    force_full = False
-                    if current_layout == "split":
-                        if scene_cut_this_frame and now_count == 1:
-                            force_full = True
-                    
-                    # FAST PATH: full→split — instant when 2 faces detected
-                    force_split = False
-                    if current_layout == "full":
-                        if scene_cut_this_frame and now_count >= 2:
-                            force_split = True
-                        elif now_count >= 2 and stable_count >= 2:
-                            force_split = True
-                    
-                    if force_full:
-                        current_layout = "full"
+                    layout, reset_history = choose_face_layout(
+                        current_layout, now_count, stable_count, scene_cut_this_frame,
+                        t - last_switch_time >= MIN_HOLD,
+                    )
+                    if layout != current_layout:
                         prev_speaker_split = current_speaker
-                        current_speaker = active_speaker or ranked[0]
+                        current_layout = layout
+                        current_speaker = (active_speaker or ranked[0]) if reset_history and layout == "full" else ranked[0]
                         is_new_switch_split = prev_speaker_split is not None and prev_speaker_split != current_speaker
+                        if reset_history:
+                            face_count_history.clear()
+                            if layout == "split":
+                                is_new_switch_split = False
                         last_switch_time = t
-                        face_count_history.clear()
-                    elif force_split:
-                        current_layout = "split"
-                        current_speaker = ranked[0]
-                        is_new_switch_split = False
-                        last_switch_time = t
-                        face_count_history.clear()
-                    else:
-                        # Normal path: use stable_count (guarded by MIN_HOLD)
-                        if stable_count == 1:
-                            target_layout = "full"
-                            target_speaker = ranked[0]
-                        elif stable_count >= 2:
-                            target_layout = "split"
-                            target_speaker = ranked[0]
-                        else:
-                            target_layout = current_layout
-                            target_speaker = current_speaker
-
-                        if target_layout != current_layout and (t - last_switch_time) >= MIN_HOLD:
-                            current_layout = target_layout
-                            prev_speaker_split = current_speaker
-                            current_speaker = target_speaker
-                            is_new_switch_split = prev_speaker_split is not None and prev_speaker_split != current_speaker
-                            last_switch_time = t
                 else:
                     if len(active_speakers) == 1:
                         target_layout = "full"
@@ -980,35 +894,8 @@ def buat_video_split_screen(
                 final_frame = _resize_frame(final_frame, (out_w_final, out_h_final))
 
             # --- B-ROLL OVERLAY ---
-            waktu_absolut = start_clip + t
-            TRANSITION_DUR = 0.3
-            MAX_ZOOM = 1.10
-            for bc in broll_caps:
-                if bc["start"] <= waktu_absolut <= bc["end"]:
-                    elapsed_broll = waktu_absolut - bc["start"]
-                    bc["cap"].set(cv2.CAP_PROP_POS_MSEC, elapsed_broll * 1000)
-                    ret_b, frame_b = bc["cap"].read()
-
-                    if ret_b:
-                        durasi_total_broll = bc["end"] - bc["start"]
-                        progress_broll = elapsed_broll / durasi_total_broll if durasi_total_broll > 0 else 0
-                        zoom_factor = 1.0 + ((MAX_ZOOM - 1.0) * progress_broll)
-
-                        frame_b_crop = crop_center_broll(frame_b, out_w_final, out_h_final)
-                        M = cv2.getRotationMatrix2D((out_w_final / 2, out_h_final / 2), 0, zoom_factor)
-                        frame_b_zoomed = cv2.warpAffine(frame_b_crop, M, (out_w_final, out_h_final))
-
-                        alpha = 1.0
-                        if elapsed_broll < TRANSITION_DUR:
-                            alpha = elapsed_broll / TRANSITION_DUR
-                        elif (bc["end"] - waktu_absolut) < TRANSITION_DUR:
-                            alpha = (bc["end"] - waktu_absolut) / TRANSITION_DUR
-
-                        if alpha >= 1.0:
-                            final_frame = frame_b_zoomed
-                        else:
-                            final_frame = cv2.addWeighted(frame_b_zoomed, alpha, final_frame, 1.0 - alpha, 0)
-                    break
+            if broll_caps:
+                final_frame = broll.composite(final_frame, broll_caps, t)
             
             # --- WATERMARK OVERLAY ---
             if getattr(cfg, "watermark_enabled", False):
@@ -1087,11 +974,11 @@ def buat_video_split_screen(
                     f"TIME: {format_seconds(t)}",
                     f"LAYOUT: {current_layout.upper()}",
                     f"FACES (NOW): {now_count} | STABLE: {stable_count}",
-                    f"SCENE DIFF: {diff_val:.1f} (Thr: {SCENE_CUT_THRESHOLD})",
+                    f"SCENE DIFF: {diff_val:.1f} (Thr: {cut_threshold})",
                 ]
                 
                 # Scene cut alert
-                if diff_val > SCENE_CUT_THRESHOLD:
+                if diff_val > cut_threshold:
                     hud_lines[-1] += " >> RESET! <<"
                 
                 # Hold status
@@ -1173,8 +1060,8 @@ def buat_video_split_screen(
 
     finally:
         cap.release()
-        for bc in broll_caps:
-            bc["cap"].release()
+        for _, capture in broll_caps:
+            capture.release()
 
     def get_x_final(t):
         if not tracking_log: return default_x_full

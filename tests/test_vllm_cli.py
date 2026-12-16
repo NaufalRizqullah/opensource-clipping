@@ -2,10 +2,12 @@
 
 import os
 import socket
+import sys
+from types import SimpleNamespace
 
 import pytest
 
-from clipping.config import build_config
+from clipping.config import build_config, whisper_runtime_compute_type
 from clipping.providers.base import ProviderConfigError
 from clipping.providers.config import DEFAULT_LOCAL_MAX_TOKENS, DEFAULT_VLLM_MODEL
 from clipping.providers.validation import validate_analysis_config
@@ -25,6 +27,16 @@ def isolated_cli_environment(monkeypatch, tmp_path):
 
 def config(*args):
     return build_config(["--url", "https://example.invalid/video", *args])
+
+
+@pytest.mark.parametrize("cuda_count,precision", [(0, "int8"), (1, "float16")])
+def test_default_whisper_precision_by_device(monkeypatch, cuda_count, precision):
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(get_cuda_device_count=lambda: cuda_count))
+    cfg = config()
+    assert (cfg.whisper_model, cfg.whisper_device, cfg.whisper_compute_type) == ("medium", "auto", "float16")
+    assert whisper_runtime_compute_type(cfg.whisper_device, cfg.whisper_compute_type) == precision
+    assert whisper_runtime_compute_type("auto", "float32") == "float32"
+    assert whisper_runtime_compute_type("cpu", "float16") == "int8"
 
 
 def test_vllm_defaults_need_no_cloud_key():

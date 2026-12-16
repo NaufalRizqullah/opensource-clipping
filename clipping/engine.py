@@ -12,6 +12,8 @@ import time
 
 from yt_dlp import YoutubeDL
 from faster_whisper import WhisperModel
+from clipping import subtitle_core
+from clipping.config import WHISPER_COMPUTE_TYPE, WHISPER_DEVICE, WHISPER_MODEL, whisper_runtime_compute_type
 
 
 # ==============================================================================
@@ -277,104 +279,23 @@ def parse_youtube_json3_subs(json_path: str, max_words_per_subtitle: int = 5) ->
     Parse downloaded YouTube JSON3 subtitles into transkrip_lengkap and data_segmen.
     Returns empty string/list if parsing fails.
     """
-    import json
-
     print("[2/3] Memproses subtitle JSON3 dari YouTube...")
     transkrip_lengkap = ""
-    data_segmen = []
 
     try:
         with open(json_path, "r", encoding="utf-8") as f:
             subs_data = json.load(f)
 
-        events = subs_data.get("events", [])
+        flat_words = [
+            {"word": word.text, "start": word.start, "end": word.end}
+            for cue in subtitle_core.iter_json3_cues(subs_data, estimate_missing=True)
+            for word in cue.words
+        ]
 
-        flat_words = []
-        for event in events:
-            # YouTube timestamps are in ms
-            t_start = event.get("tStartMs", 0) / 1000.0
-            d_duration = event.get("dDurationMs", 0) / 1000.0
-            event_end = t_start + d_duration
-
-            segs = event.get("segs", [])
-            for i, seg in enumerate(segs):
-                text = seg.get("utf8", "")
-                if not text.strip() or text == "\n":
-                    continue
-
-                # tOffsetMs is offset from t_start
-                offset = seg.get("tOffsetMs", 0) / 1000.0
-                seg_start = t_start + offset
-
-                # Determine end of this segment
-                if i < len(segs) - 1:
-                    next_offset = segs[i + 1].get("tOffsetMs", 0) / 1000.0
-                    seg_end = t_start + next_offset
-                else:
-                    seg_end = event_end
-
-                if seg_end <= seg_start:
-                    seg_end = seg_start + 1.0  # Fallback duration
-
-                # Clean up YouTube subtitle artifacts
-                clean_text = text.replace("\n", " ").replace("\u200b", "").strip()
-                # Remove HTML tags (e.g., <i>, </i>, <b>, </b>, <font color="...">)
-                clean_text = re.sub(r"<[^>]+>", "", clean_text)
-                # Remove YouTube annotation brackets: [Music], [Applause], [Laughter], etc.
-                clean_text = re.sub(r"\[[\w\s]+\]", "", clean_text)
-                # Remove speaker change markers: >> 
-                clean_text = re.sub(r">>\s*", "", clean_text)
-                # Remove music symbols: ♪, ♫, etc.
-                clean_text = re.sub(r"[♪♫♬♩]", "", clean_text)
-                # Remove leading dashes often used for speaker identification
-                clean_text = re.sub(r"^\s*-\s+", "", clean_text)
-                # Collapse multiple spaces into one
-                clean_text = re.sub(r"\s{2,}", " ", clean_text).strip()
-
-                if clean_text:
-                    # Memecah teks menjadi kata tunggal agar karaoke per-kata bekerja seperti whisper
-                    words_in_seg = clean_text.split()
-                    if not words_in_seg:
-                        continue
-
-                    duration_per_word = (seg_end - seg_start) / len(words_in_seg)
-
-                    for w_idx, w_text in enumerate(words_in_seg):
-                        w_start = seg_start + (w_idx * duration_per_word)
-                        w_end = w_start + duration_per_word
-
-                        flat_words.append({
-                            "word": w_text,
-                            "start": w_start,
-                            "end": w_end,
-                        })
-
-        # Adjust end times based on the start time of the next word to prevent overlaps
-        for i in range(len(flat_words) - 1):
-            if flat_words[i]["end"] > flat_words[i + 1]["start"]:
-                flat_words[i]["end"] = max(flat_words[i]["start"] + 0.1, flat_words[i + 1]["start"])
-
-        # Group them into segments
-        chunk_words = []
-        chunk_start = 0.0
-
-        for i, w in enumerate(flat_words):
-            if len(chunk_words) == 0:
-                chunk_start = w["start"]
-
-            chunk_words.append(w)
-
-            if len(chunk_words) == max_words_per_subtitle or i == len(flat_words) - 1:
-                chunk_text = " ".join([cw["word"] for cw in chunk_words])
-                chunk_end = w["end"]
-                transkrip_lengkap += f"[{chunk_start:.1f} - {chunk_end:.1f}] {chunk_text}\n"
-
-                data_segmen.append({
-                    "start": chunk_start,
-                    "end": chunk_end,
-                    "words": chunk_words,
-                })
-                chunk_words = []
+        data_segmen = list(subtitle_core.grouped_segments(flat_words, max_words_per_subtitle))
+        for group in data_segmen:
+            text = " ".join(w["word"] for w in group["words"])
+            transkrip_lengkap += f"[{group['start']:.1f} - {group['end']:.1f}] {text}\n"
 
         return transkrip_lengkap, data_segmen
 
@@ -386,9 +307,9 @@ def parse_youtube_json3_subs(json_path: str, max_words_per_subtitle: int = 5) ->
 def transcribe_video(
     video_path: str,
     max_words_per_subtitle: int = 5,
-    model_size: str = "large-v3",
-    device: str = "cuda",
-    compute_type: str = "float16",
+    model_size: str = WHISPER_MODEL,
+    device: str = WHISPER_DEVICE,
+    compute_type: str = WHISPER_COMPUTE_TYPE,
     whisper_model_instance=None,
 ) -> tuple[str, list[dict]]:
     """
@@ -426,7 +347,7 @@ def transcribe_video(
             " — unduhan pertama kali bisa memakan waktu...",
             flush=True,
         )
-        model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        model = WhisperModel(model_size, device=device, compute_type=whisper_runtime_compute_type(device, compute_type))
 
     print("      ⏳ Mendekode audio & mengekstrak fitur (belum ada output)...", flush=True)
     segments, info = model.transcribe(video_path, beam_size=5, word_timestamps=True)
@@ -452,26 +373,8 @@ def transcribe_video(
         transkrip_lengkap += f"[{segment.start:.1f} - {segment.end:.1f}] {segment.text}\n"
 
         if segment.words:
-            chunk_words: list[dict] = []
-            chunk_start = 0.0
-
-            for i, w in enumerate(segment.words):
-                if len(chunk_words) == 0:
-                    chunk_start = w.start
-
-                chunk_words.append({
-                    "word": w.word.strip(),
-                    "start": w.start,
-                    "end": w.end,
-                })
-
-                if len(chunk_words) == max_words_per_subtitle or i == len(segment.words) - 1:
-                    data_segmen.append({
-                        "start": chunk_start,
-                        "end": w.end,
-                        "words": chunk_words,
-                    })
-                    chunk_words = []
+            words = [{"word": w.word.strip(), "start": w.start, "end": w.end} for w in segment.words]
+            data_segmen.extend(subtitle_core.grouped_segments(words, max_words_per_subtitle))
 
     progress.update(total_dur - progress.n)  # snap ke 100% saat selesai
     progress.close()
