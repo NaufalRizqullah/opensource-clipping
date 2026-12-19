@@ -127,7 +127,10 @@ async def create_job(req: JobCreateRequest) -> JobResponse:
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    # Submit to background worker
+    # The request model excludes credentials from its dump. Only the worker
+    # gets the per-job key, never the configuration saved for history/reuse.
+    if payload["ai_provider"] == "litellm" and req.litellm_api_key and not payload["load_gemini_json"]:
+        payload = {**payload, "litellm_api_key": req.litellm_api_key}
     await worker.submit_job(job_id, payload)
 
     job = store.get_job(job_id)

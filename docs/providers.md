@@ -71,27 +71,34 @@ python main.py --url "VIDEO_URL" \
 
 ### Studio usage
 
-**Web Studio now fully supports LiteLLM!**
-
-In the New Job page:
+To use LiteLLM for a Studio job, follow these steps.
 1. Select **"LiteLLM"** from the AI Provider dropdown
 2. Choose your provider (Anthropic, OpenAI, Vertex AI, etc.)
 3. Enter the model name (e.g., `claude-sonnet-4-5`)
-4. Provide your API key (per-job, not stored on backend)
+4. Provide the API key for this job
 5. Optionally adjust the output token limit
 
-**Security notes:**
-- API keys are sent with each job request
-- Keys are **not stored** in backend settings
-- Keys are injected into the job's subprocess environment
-- Each provider's credentials are mapped to the correct environment variable
+**How Studio handles keys**
+
+Studio sends the key to the backend for the current job. The worker passes it to
+LiteLLM as the `api_key` argument and leaves the process environment unchanged.
+Job history, responses and diagnostic logs omit the key. Enter a fresh key to
+run inference again. Reusing cached analysis requires no provider call.
+
+**Upgrading an existing Studio installation**
+
+Restart the backend to remove legacy LiteLLM key fields from the active job
+snapshot (normally `outputs/jobs.json`). The store also redacts matching keys
+in saved job errors, progress messages and job logs. Check for persistence
+errors on startup. Earlier responses and backup files are outside this cleanup.
+Rotate keys that may have been exposed and secure any copies of older snapshots.
 
 ### Notes
 
 - LiteLLM is an optional dependency.
 - Gemini remains the default AI provider.
-- Credentials are managed through the selected provider's
-  environment variables.
+- Without a per-job key, LiteLLM uses the operator's configured credentials.
+  Some providers require additional configuration beyond an API key.
 - LiteLLM does not automatically fall back to Gemini.
 - Model responses must satisfy the clipping JSON schema
   and timestamp validation.

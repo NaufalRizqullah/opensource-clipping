@@ -31,6 +31,7 @@ from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 from clipping import hook_core, thumbnail_core, trim_core, video_effects_core, voiceover_core
+from clipping.render_context import scratch_path
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
     module_path = os.path.join(os.path.dirname(__file__), file_name)
@@ -215,16 +216,17 @@ def proses_klip(
     siapkan_font_tipografi(cfg)
 
     h_ts, m_ts, a_hook, a_main = (
-        f"h_{rank}.ts",
-        f"m_{rank}.ts",
-        f"ah_{rank}.ass",
-        f"am_{rank}.ass",
+        scratch_path(cfg, f"h_{rank}.ts"),
+        scratch_path(cfg, f"m_{rank}.ts"),
+        scratch_path(cfg, f"ah_{rank}.ass"),
+        scratch_path(cfg, f"am_{rank}.ass"),
     )
-    h_silent, m_silent = f"h_silent_{rank}.mp4", f"m_silent_{rank}.mp4"
+    h_silent = scratch_path(cfg, f"h_silent_{rank}.mp4")
+    m_silent = scratch_path(cfg, f"m_silent_{rank}.mp4")
     
     dev_dual = getattr(cfg, "dev_mode_with_output", False)
-    h_ts_dev = f"h_{rank}_dev.ts"
-    m_ts_dev = f"m_{rank}_dev.ts"
+    h_ts_dev = scratch_path(cfg, f"h_{rank}_dev.ts")
+    m_ts_dev = scratch_path(cfg, f"m_{rank}_dev.ts")
     
     aktif_hook = cfg.use_hook_glitch
 
@@ -256,7 +258,7 @@ def proses_klip(
         print(f"   🎥 Mendownload {len(broll_list)} video B-Roll dari Pexels...")
         for i, br in enumerate(broll_list):
             q = br.get("search_query", "nature")
-            file_broll = f"temp_broll_{rank}_{i}.mp4"
+            file_broll = scratch_path(cfg, f"temp_broll_{rank}_{i}.mp4")
             if download_pexels_broll(q, rasio, file_broll, cfg.pexels_api_key):
                 br_copy = dict(br)
                 br_copy["filepath"] = file_broll
@@ -289,7 +291,7 @@ def proses_klip(
             crops = []
             try:
                 for i, span in enumerate(spans):
-                    item_silent = f"h_v2_silent_{rank}_{i}.mp4"
+                    item_silent = scratch_path(cfg, f"h_v2_silent_{rank}_{i}.mp4")
                     crops.append(item_silent)
                     buat_video_hybrid(
                         file_hook_src, item_silent, span.start, span.end, rasio, cfg,
@@ -421,9 +423,9 @@ def proses_klip(
 
             for idx, (seg, (first, stop)) in enumerate(zip(segments, spans)):
                 s_start, s_end = seg["start_time"], seg["end_time"]
-                s_silent = f"m_seg_silent_{rank}_{idx}.mp4"
-                s_ass = f"m_seg_ass_{rank}_{idx}.ass"
-                s_ts = f"m_seg_ts_{rank}_{idx}.ts"
+                s_silent = scratch_path(cfg, f"m_seg_silent_{rank}_{idx}.mp4")
+                s_ass = scratch_path(cfg, f"m_seg_ass_{rank}_{idx}.ass")
+                s_ts = scratch_path(cfg, f"m_seg_ts_{rank}_{idx}.ts")
                 segment_temps.extend((s_silent, s_ass, s_ts))
                 cover_sources.append((s_silent, stop - first))
 
@@ -517,7 +519,7 @@ def proses_klip(
 
             if aktif_bgm and file_bgm:
                 print("   🎵 Applying BGM to segmented clip...")
-                m_ts_bgm = f"m_bgm_{rank}.ts"
+                m_ts_bgm = scratch_path(cfg, f"m_bgm_{rank}.ts")
                 bgm_mode = getattr(cfg, "bgm_mode", "ducking")
                 filter_complex_seg = build_bgm_filter(
                     bgm_mode, cfg.bgm_base_volume,

@@ -1,7 +1,10 @@
 """Offline checks for the Studio modules used across Starwish build profiles."""
 
 import hashlib
+import os
 from pathlib import Path
+import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -15,6 +18,36 @@ from starwish.prepare_core import GENERATED, MODULES, build_full
 
 
 CORE = SOURCE.parents[1] / "clipping"
+
+
+def _workspace_config(install):
+    # Unlike the generated *_core modules, the installer downloads config.py
+    # from a fixed revision. Read that exact blob without fetching anything.
+    revision = re.search(r"^project_url=\S+/([0-9a-f]{40})/clipping$", install, re.MULTILINE)
+    assert revision, "Expected a pinned Studio revision in install_render.sh"
+    return subprocess.check_output(
+        ["git", "cat-file", "blob", f"{revision[1]}:clipping/config.py"],
+        cwd=CORE, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+    ).replace(b"\r\n", b"\n")
+
+
+def test_workspace_config_matches_live_caption_and_whisper_settings(tmp_path):
+    from clipping import config
+
+    content = _workspace_config((SOURCE / "install_render.sh").read_text(encoding="utf-8"))
+    pins = (SOURCE / "clipping_core.sha256").read_text(encoding="ascii").splitlines()
+    assert [hashlib.sha256(content).hexdigest(), "config.py"] in [line.split() for line in pins]
+    path = tmp_path / "config.py"
+    path.write_bytes(content)
+    pinned = runpy.run_path(str(path))
+    for name in ("DAFTAR_FONT", "ASS_FONT_916", "ASS_FONT_169", "ASS_ALIGN_916", "ASS_ALIGN_169",
+                 "ASS_MARGIN_916", "ASS_MARGIN_169", "SCALE_KATA_KHUSUS_916", "SCALE_KATA_KHUSUS_169"):
+        assert getattr(config, name) == pinned[name], name
+    for device in ("cpu", "cuda"):
+        for precision in ("float16", "float32", "int8"):
+            assert config.whisper_runtime_compute_type(device, precision) == pinned["whisper_runtime_compute_type"](
+                device, precision
+            )
 
 
 def test_studio_loader_is_cached_and_restricted(monkeypatch, tmp_path):
@@ -153,7 +186,10 @@ assert "clipping" not in sys.modules
         digest, relative = line.split()
         if profile == "manual" and relative.startswith(("providers/", "metadata.py")):
             continue
-        content = (CORE / relative).read_bytes().replace(b"\r\n", b"\n")
+        if relative == "config.py":
+            content = _workspace_config(install)
+        else:
+            content = (CORE / relative).read_bytes().replace(b"\r\n", b"\n")
         assert hashlib.sha256(content).hexdigest() == digest, relative
         target = workspace / "clipping" / relative
         target.parent.mkdir(parents=True, exist_ok=True)

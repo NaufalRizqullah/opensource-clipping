@@ -122,6 +122,28 @@ def test_fenced_json_is_accepted(provider_factory, schema, clip):
     assert generate(provider, schema) == [clip]
 
 
+def test_job_key_is_scoped_to_completion_without_changing_operator_environment(tmp_path, monkeypatch):
+    from web.api import config_adapter
+
+    monkeypatch.setattr(config_adapter, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "operator-credential")
+    calls = []
+
+    def complete(**kwargs):
+        calls.append(kwargs.get("api_key"))
+        return response("Text")
+
+    for index, key in enumerate(("job-one", "job-two", None)):
+        cfg = config_adapter.build_config_from_payload(
+            {"ai_provider": "litellm", "litellm_model": "openai/example", "litellm_api_key": key},
+            f"provider-{index}",
+        )
+        assert LiteLLMProvider(cfg, completion=complete).generate_text("Prompt") == "Text"
+        assert os.environ["OPENAI_API_KEY"] == "operator-credential"
+        assert not any(name.startswith("litellm_env_") for name in vars(cfg))
+    assert calls == ["job-one", "job-two", None]
+
+
 def test_invalid_output_is_repaired_without_echoing_model_text(provider_factory, schema, clip):
     provider, state, cfg = provider_factory([
         response("SECRET-MODEL-TEXT not json"),
@@ -203,7 +225,7 @@ class TestConfig:
 
     def test_missing_package_is_a_config_error(self, monkeypatch):
         monkeypatch.setitem(sys.modules, "litellm", None)
-        with pytest.raises(ProviderConfigError, match="pip install litellm"):
+        with pytest.raises(ProviderConfigError, match=r"pip install -r requirements/litellm\.txt"):
             LiteLLMProvider(make_cfg())
 
 
@@ -219,7 +241,7 @@ class TestValidation:
 
     def test_missing_package_fails_preflight(self, monkeypatch):
         monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
-        with pytest.raises(ProviderConfigError, match="pip install litellm"):
+        with pytest.raises(ProviderConfigError, match=r"pip install -r requirements/litellm\.txt"):
             validate_analysis_config(make_cfg())
 
 

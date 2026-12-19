@@ -184,6 +184,39 @@ The **Clipping Studio** is a browser-based dashboard hosted for free on **GitHub
 
 ---
 
+## Python API
+
+From a checkout with the runtime dependencies installed, call the runner once per
+source. The example uses Gemini and reads `GOOGLE_API_KEY` from the process
+environment. Importing the public types only needs the Python standard library.
+
+```python
+from uuid import uuid4
+from clipping import ClipRequest, ClippingEngine, ExecutionContext
+
+request = ClipRequest(source="https://www.youtube.com/watch?v=EXAMPLE1234", max_clips=3)
+context = ExecutionContext(job_id=uuid4().hex, work_dir="work")
+result = ClippingEngine().run(
+    request, context=context, on_progress=lambda event: print(event.stage, event.percent)
+)
+for clip in result.clips:
+    print(clip.rank, clip.title, clip.artifacts["video"])
+```
+
+For a trusted local MP4, set `source_platform="local"` and pass its path as
+`source`. Use a fresh job ID per run. The manifest and clips live under
+`work/<job_id>/outputs/`. Pass `is_cancelled=stop_event.is_set` to stop between
+stages and keep finished clips. Check `result.status` for `completed`, `partial`
+or `cancelled`. Catch `clipping.ClipError` for failures, including
+`NO_HIGHLIGHTS` and `RENDER_FAILED`.
+
+The API supports one active job per process. The CLI and Studio jobs now use
+this same engine through thin channel adapters; channel-only options and
+credentials stay in `ExecutionContext` and are never serialized into
+`ClipRequest`. See the
+[Python API contract](docs/plans/opensource-clipping-development-plan.md#4-kontrak-publik-python-v1)
+for settings, cache behavior, validation, and offline tests.
+
 ## 🚀 Local Quick Start
 
 Base dependencies remain in `requirements.txt` at the repository root. Specialized profiles and constraints are grouped in [requirements/](requirements/README.md).

@@ -1,15 +1,13 @@
 """
-web.api.worker — Background task runner for the clipping pipeline.
+web.api.worker — Background task adapter for the shared clipping service.
 
-Wraps ``clipping.runner.run_pipeline()`` in an asyncio task with
-progress reporting via the job store.
+Wraps ``clipping.ClippingEngine`` in an asyncio task, translating progress and
+diagnostics into Studio queue state, SSE updates and per-job logs.
 """
 
 from __future__ import annotations
 
 import asyncio
-import glob
-import json
 import logging
 import os
 import time
@@ -157,375 +155,189 @@ def _clips_from_manifest(job_id: str, manifest: list[dict]) -> list[ClipDetail]:
 
 
 def _run_pipeline_sync(job_id: str, payload: dict) -> None:
-    """
-    Run the clipping pipeline synchronously (called from thread pool).
+    """Adapt the shared ClippingEngine to Studio queue, status and diagnostics."""
+    from clipping import ClipError, ClippingEngine
 
-    This function updates the job store at each pipeline step so the
-    frontend can poll or receive SSE progress updates.
-    """
+    from .config_adapter import build_job_inputs
+
+    cfg = None
     render_manifest: list[dict] = []
+    original_error = None
     trace = _JobTrace(job_id)
     token = job_context.set(job_id)
     log_event("job_started", component="worker", job_id=job_id)
+
+    def finish_stage(status="completed", error=None):
+        trace.finish(status, error=original_error if original_error is not None else error)
+
+    def on_progress(event):
+        stage = event.stage
+        if stage == "configure":
+            return
+        if stage == "prepare":
+            store.set_status(job_id, JobStatus.RENDERING)
+            trace.begin("renderer_import")
+            trace.finish()
+            trace.begin("render_prepare")
+            store.update_progress(
+                job_id, step="render", step_number=6, total_steps=7,
+                message="Menyiapkan rendering...", percent=60.0,
+            )
+            return
+        if stage == "render":
+            if trace.stage != "render" or not trace.active:
+                trace.begin("render")
+            store.set_status(job_id, JobStatus.RENDERING)
+            store.update_progress(
+                job_id, step="render", step_number=6, total_steps=7,
+                message=event.message, percent=min(float(event.percent or 0.0), 99.0),
+            )
+            return
+        if stage == "finalize":
+            if trace.stage != "finalize" or not trace.active:
+                trace.begin("finalize")
+            return
+        if trace.stage != stage or not trace.active:
+            trace.begin(stage)
+        status = {
+            "download": JobStatus.DOWNLOADING,
+            "transcribe": JobStatus.TRANSCRIBING,
+            "analyze": JobStatus.ANALYZING,
+        }.get(stage)
+        if status is not None:
+            store.set_status(job_id, status)
+        store.update_progress(
+            job_id, step=stage,
+            step_number={"download": 1, "transcribe": 2, "analyze": 3, "metadata": 4}.get(stage, 0),
+            total_steps=7, message=event.message,
+            percent={"download": 5.0, "transcribe": 15.0, "analyze": 36.0, "metadata": 55.0}.get(stage),
+        )
+
+    def on_event(name, **fields):
+        if name == "download_skipped":
+            log_event("download_skipped", component="worker", job_id=job_id,
+                      stage="download", status=fields.get("status"))
+        elif name == "analysis_reused":
+            log_event("analysis_reused", component="worker", job_id=job_id, stage="analyze")
+        elif name == "analysis_metadata_failed":
+            log_event("analysis_metadata_failed", component="worker", level="WARNING",
+                      job_id=job_id, stage="analyze", error=fields.get("error"))
+        elif name == "diarization_skipped":
+            log_event("stage_skipped", component="worker", job_id=job_id, stage="diarization")
+        elif name == "diarization_started":
+            trace.begin("diarization")
+            store.update_progress(
+                job_id, step="diarization", step_number=5, total_steps=7,
+                message="Menjalankan speaker diarization...", percent=56.0,
+            )
+        elif name == "diarization_failed":
+            trace.finish("fallback", error=fields.get("error"))
+            store.update_progress(
+                job_id, step="diarization", step_number=5, total_steps=7,
+                message="Diarization gagal. Fallback ke mode biasa.", percent=58.0,
+            )
+            trace.begin("render_prepare")
+        elif name == "diarization_completed":
+            trace.finish()
+            trace.begin("render_prepare")
+        elif name == "clip_started":
+            log_event("clip_started", component="worker", job_id=job_id, stage="render",
+                      clip_index=fields.get("clip_index"), clip_rank=fields.get("clip_rank"))
+        elif name in ("clip_completed", "clip_failed"):
+            log_event(name, component="worker", job_id=job_id, stage="render",
+                      clip_index=fields.get("clip_index"), clip_rank=fields.get("clip_rank"),
+                      level="INFO" if name == "clip_completed" else "ERROR")
+
+    def on_clip(row):
+        render_manifest.append(row)
+
+    def on_exception(exc, stage):
+        nonlocal original_error
+        original_error = exc
+
+    def legacy_error(exc):
+        failure = original_error if original_error is not None else exc
+        if (trace.stage == "analyze" and payload.get("litellm_api_key")
+                and not isinstance(failure, ClipError)):
+            return f"{type(failure).__name__}: Analisis LiteLLM gagal. Periksa model dan kredensial."
+        if not isinstance(failure, ClipError):
+            return f"{type(failure).__name__}: {failure}"
+        if failure.code in ("CACHE_MISSING", "INVALID_CACHE"):
+            return ("ProviderConfigError: Cached AI JSON tidak ditemukan. "
+                    "Nonaktifkan Bypass AI untuk analisis baru.")
+        if failure.code == "NO_HIGHLIGHTS":
+            return "ValueError: AI tidak menghasilkan klip yang valid untuk dirender."
+        return f"{failure.code}: {failure.message}"
+
+    def remove_empty_manifest():
+        if cfg is None:
+            return
+        manifest = Path(cfg.outputs_dir) / "render_manifest.json"
+        try:
+            if manifest.is_file() and manifest.read_text(encoding="utf-8").strip() in ("[]", ""):
+                manifest.unlink()
+        except OSError:
+            pass
+
     try:
         trace.begin("configure")
         _check_cancelled(job_id)
-        # Build config from API payload
-        cfg = build_config_from_payload(
-            payload, job_id, env_overrides=_settings_env
-        )
-
+        cfg = build_config_from_payload(payload, job_id, env_overrides=_settings_env)
         _validate_analysis_config(cfg)
 
-        # --- Step 1: Download ---
-        trace.begin("download")
-        store.set_status(job_id, JobStatus.DOWNLOADING)
-        store.update_progress(
-            job_id,
-            step="download",
-            step_number=1,
-            total_steps=7,
-            message="Mengunduh video...",
-            percent=5.0,
+        cookies = youtube_cookies.for_download(
+            getattr(cfg, "source_platform", "youtube"), cfg.url_youtube,
+            getattr(cfg, "yt_cookies", None),
+        ) or ""
+        display_url = payload.get("url")
+        get_job = getattr(store, "get_job", None)
+        if not display_url and get_job is not None:
+            previous = get_job(job_id) or {}
+            display_url = previous.get("url")
+        request, context = build_job_inputs(
+            payload, job_id, cfg=cfg, settings_env=_settings_env,
+            cookies=cookies, source_url=display_url,
         )
-
-        from clipping import engine
-
-        source_platform = getattr(cfg, "source_platform", "youtube")
-
-        # If upload file, skip download
-        if payload.get("upload_filename"):
-            log_event("download_skipped", component="worker", job_id=job_id, stage="download", status="uploaded_source")
-            upload_path = cfg.file_video_asli
-            if not os.path.exists(upload_path):
-                raise ValueError("File upload tidak ditemukan.")
-            cfg.file_video_asli = upload_path
-            store.update_progress(
-                job_id,
-                step="download",
-                step_number=1,
-                total_steps=7,
-                message="Menggunakan file upload.",
-                percent=14.0,
-            )
-        else:
-            if not cfg.url_youtube:
-                if os.path.exists(cfg.file_video_asli):
-                    log_event("download_skipped", component="worker", job_id=job_id, stage="download", status="cached_source")
-                    store.update_progress(
-                        job_id,
-                        step="download",
-                        step_number=1,
-                        total_steps=7,
-                        message="Bypass download: menggunakan video lama.",
-                        percent=14.0,
-                    )
-                else:
-                    raise ValueError("Video asli tidak ditemukan di Job ID tersebut. File mungkin sudah terhapus.")
-            else:
-                engine.download_video(
-                    cfg.url_youtube,
-                    cfg.file_video_asli,
-                    getattr(cfg, "use_dlp_subs", False),
-                    getattr(cfg, "download_source_height", "max"),
-                    source_platform=source_platform,
-                    yt_cookies=youtube_cookies.for_download(
-                        source_platform, cfg.url_youtube, getattr(cfg, "yt_cookies", None)
-                    ),
-                )
-                store.update_progress(
-                    job_id,
-                    step="download",
-                    step_number=1,
-                    total_steps=7,
-                    message="Video berhasil diunduh.",
-                    percent=14.0,
-                )
-
-        _check_cancelled(job_id)
-        # --- Step 2: Transcribe ---
-        trace.begin("transcribe")
-        store.set_status(job_id, JobStatus.TRANSCRIBING)
-        store.update_progress(
-            job_id,
-            step="transcribe",
-            step_number=2,
-            total_steps=7,
-            message="Memulai transkripsi...",
-            percent=15.0,
+        result = ClippingEngine().run(
+            request, context=context, on_progress=on_progress,
+            is_cancelled=lambda: store.is_cancel_requested(job_id),
+            on_clip=on_clip, on_event=on_event, on_exception=on_exception,
         )
-
-        transkrip_lengkap = ""
-        data_segmen = []
-
-        # Try YouTube JSON3 subs first
-        json3_files = glob.glob(str(Path(cfg.file_video_asli).with_suffix("")) + ".*.json3")
-        file_json3 = json3_files[0] if json3_files else None
-
-        if source_platform == "youtube" and getattr(cfg, "use_dlp_subs", False) and file_json3 and os.path.exists(file_json3):
-            transkrip_lengkap, data_segmen = engine.parse_youtube_json3_subs(
-                file_json3, max_words_per_subtitle=cfg.max_kata_per_subtitle
-            )
-
-        if not transkrip_lengkap or not data_segmen:
-            transkrip_lengkap, data_segmen = engine.transcribe_video(
-                cfg.file_video_asli,
-                max_words_per_subtitle=cfg.max_kata_per_subtitle,
-                model_size=cfg.whisper_model,
-                device=cfg.whisper_device,
-                compute_type=cfg.whisper_compute_type,
-            )
-
-        store.update_progress(
-            job_id,
-            step="transcribe",
-            step_number=2,
-            total_steps=7,
-            message="Transkripsi selesai.",
-            percent=35.0,
-        )
-
-        _check_cancelled(job_id)
-        # --- Step 3: AI Analysis ---
-        trace.begin("analyze")
-        store.set_status(job_id, JobStatus.ANALYZING)
-        store.update_progress(
-            job_id,
-            step="analyze",
-            step_number=3,
-            total_steps=7,
-            message="Menganalisis dengan AI... Provider dapat melakukan retry otomatis; tahap ini bisa memerlukan beberapa menit.",
-            percent=36.0,
-        )
-
-        gemini_output_path = os.path.join(cfg.outputs_dir, "gemini_response.json")
-        from clipping.providers.metadata import save_run_metadata
-
-        if getattr(cfg, "load_gemini_json", False) and os.path.exists(gemini_output_path):
-            log_event("analysis_reused", component="worker", job_id=job_id, stage="analyze")
-            with open(gemini_output_path, "r", encoding="utf-8") as f:
-                hasil_json = json.load(f)
-            save_run_metadata(cfg, cached=True)
-        else:
-            try:
-                hasil_json = engine.analyze_with_ai(transkrip_lengkap, cfg)
-            except Exception:
-                if getattr(cfg, "ai_run_meta", None):
-                    try:
-                        save_run_metadata(cfg)
-                    except (OSError, TypeError, ValueError) as metadata_error:
-                        # A sidecar write failure must not hide the AI failure.
-                        log_event(
-                            "analysis_metadata_failed", component="worker", level="WARNING",
-                            job_id=job_id, stage="analyze", error=metadata_error,
-                        )
-                raise
-            with open(gemini_output_path, "w", encoding="utf-8") as f:
-                json.dump(hasil_json, f, indent=4, ensure_ascii=False)
-            save_run_metadata(cfg)
-
-        store.update_progress(
-            job_id,
-            step="analyze",
-            step_number=3,
-            total_steps=7,
-            message=f"AI menemukan {len(hasil_json)} klip viral.",
-            percent=50.0,
-        )
-
-        _check_cancelled(job_id)
-        # --- Step 4: Metadata ---
-        trace.begin("metadata")
-        from clipping import metadata
-
-        hasil_json = metadata.normalize_and_validate(hasil_json)
-        if not hasil_json:
-            raise ValueError("AI tidak menghasilkan klip yang valid untuk dirender.")
-        metadata_path = os.path.join(cfg.outputs_dir, "metadata_preview.json")
-        metadata.save_metadata_preview(hasil_json, path=metadata_path)
-
-        store.update_progress(
-            job_id,
-            step="metadata",
-            step_number=4,
-            total_steps=7,
-            message="Metadata dinormalisasi.",
-            percent=55.0,
-        )
-
-        _check_cancelled(job_id)
-        # --- Step 5: Diarization (optional) ---
-        trace.begin("renderer_import")
-        diarization_data = None
-        from clipping import studio, diarization as diarization_mod
-        trace.finish()
-
-        if (
-            (getattr(cfg, "use_split_screen", False) and cfg.split_trigger == "diarization")
-            or getattr(cfg, "use_camera_switch", False)
-        ) and studio._is_vertical_ratio(cfg.pilihan_rasio):
-            trace.begin("diarization")
-            try:
-                store.update_progress(
-                    job_id,
-                    step="diarization",
-                    step_number=5,
-                    total_steps=7,
-                    message="Menjalankan speaker diarization...",
-                    percent=56.0,
-                )
-                audio_path = str(Path(cfg.outputs_dir) / "diarization_audio.wav")
-                diarization_mod.extract_audio(cfg.file_video_asli, audio_path)
-                num_speakers_arg = getattr(cfg, "diarization_num_speakers", 2)
-                min_spk = None
-                max_spk = None
-
-                if str(num_speakers_arg).lower() == "auto":
-                    max_faces = studio.estimate_speaker_count_from_video(cfg.file_video_asli, cfg)
-                    num_speakers_arg = "auto"
-                    min_spk = max(1, max_faces)
-                    max_spk = min_spk + 2
-
-                diarization_data = diarization_mod.run_diarization(
-                    audio_path,
-                    hf_token=cfg.hf_token,
-                    num_speakers=num_speakers_arg,
-                    min_speakers=min_spk,
-                    max_speakers=max_spk,
-                )
-                if os.path.exists(audio_path):
-                    os.remove(audio_path)
-            except Exception as e:
-                trace.finish("fallback", error=e)
-                store.update_progress(
-                    job_id,
-                    step="diarization",
-                    step_number=5,
-                    total_steps=7,
-                    message=f"Diarization gagal: {e}. Fallback ke mode biasa.",
-                    percent=58.0,
-                )
-                diarization_data = None
-            else:
-                trace.finish()
-        else:
-            log_event("stage_skipped", component="worker", job_id=job_id, stage="diarization")
-
-        _check_cancelled(job_id)
-        # --- Step 6: Render Preparation ---
-        trace.begin("render_prepare")
-        store.set_status(job_id, JobStatus.RENDERING)
-        store.update_progress(
-            job_id,
-            step="render",
-            step_number=6,
-            total_steps=7,
-            message="Menyiapkan rendering...",
-            percent=60.0,
-        )
-
-        os.environ["OSC_VIDEO_SCALE_ALGO"] = str(getattr(cfg, "video_scale_algo", "lanczos"))
-
-        import cv2
-
-        cap_e = cv2.VideoCapture(cfg.file_video_asli)
-        src_h_e = int(cap_e.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        cap_e.release()
-
-        target_w_e, target_h_e = studio._get_render_dims(cfg, cfg.pilihan_rasio, source_h=src_h_e)
-        video_encoder = studio.detect_video_encoder(cfg, target_h=target_h_e)
-
-        file_glitch_ts = None
-        if cfg.use_hook_glitch:
-            cap_g = cv2.VideoCapture(cfg.file_video_asli)
-            source_h_g = int(cap_g.get(cv2.CAP_PROP_FRAME_HEIGHT))
-            cap_g.release()
-            file_glitch_ts = studio.siapkan_glitch_video(
-                cfg.pilihan_rasio, cfg, video_encoder, source_h=source_h_g
-            )
-
-        # --- Step 7: Render Each Clip ---
-        from clipping import hook_manager
-
-        total_clips = len(hasil_json)
-
-        custom_hook_path = None
-        if getattr(cfg, "hook_source", None):
-            custom_hook_path = hook_manager.download_custom_hook(cfg)
-
-        trace.begin("render")
-        for idx, klip in enumerate(sorted(hasil_json, key=lambda x: x["rank"])):
-            _check_cancelled(job_id)
-            clip_num = idx + 1
-            clip_started = time.monotonic()
-            log_event("clip_started", component="worker", job_id=job_id, stage="render",
-                      clip_index=clip_num, clip_rank=klip.get("rank"))
-            store.update_progress(
-                job_id,
-                step="render",
-                step_number=6,
-                total_steps=7,
-                message=f"Merender klip {clip_num}/{total_clips}...",
-                percent=60.0 + (35.0 * clip_num / total_clips),
-            )
-
-            if custom_hook_path:
-                klip["custom_hook_info"] = {"file_path": custom_hook_path}
-
-            hasil_render = studio.proses_klip(
-                klip["rank"],
-                klip,
-                cfg.pilihan_rasio,
-                file_glitch_ts,
-                data_segmen,
-                cfg,
-                video_encoder,
-                diarization_data=diarization_data,
-            )
-            if not isinstance(hasil_render, dict):
-                hasil_render = {"rank": klip["rank"], "status": "failed", "error": "Renderer returned no result"}
-            succeeded = hasil_render.get("status") == "success" and bool(hasil_render.get("video_exists"))
-            log_event(
-                "clip_completed" if succeeded else "clip_failed", component="worker", job_id=job_id,
-                stage="render", clip_index=clip_num, clip_rank=klip.get("rank"), level="INFO" if succeeded else "ERROR",
-                elapsed_ms=round((time.monotonic() - clip_started) * 1000, 2),
-            )
-            render_manifest.append(hasil_render)
-            # Keep completed work visible even if cancellation happens next.
-            manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
-            with open(manifest_path, "w", encoding="utf-8") as f:
-                json.dump(render_manifest, f, ensure_ascii=False, indent=2)
-            _check_cancelled(job_id)
-
-        # --- Save manifest ---
-        trace.begin("finalize")
-        manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
-        with open(manifest_path, "w", encoding="utf-8") as f:
-            json.dump(render_manifest, f, ensure_ascii=False, indent=2)
-
-        # --- Build clip details for the job store ---
         clips = _clips_from_manifest(job_id, render_manifest)
-
-        failed_count = total_clips - len(clips)
+        failed = max(len(result.failures), len(render_manifest) - len(clips))
         error = None
-        if failed_count:
-            error = f"{failed_count}/{total_clips} klip gagal dirender. Lihat render_manifest.json untuk detail."
+        if failed:
+            error = (f"{failed}/{len(render_manifest)} klip gagal dirender. "
+                     "Lihat render_manifest.json untuk detail.")
         store.finish_job(job_id, clips=clips, error=error)
-        trace.finish()
-        terminal_status = "cancelled" if store.is_cancel_requested(job_id) else "failed" if failed_count else "completed"
-        trace.terminal(terminal_status, count=len(clips))
-
+        finish_stage("cancelled" if result.status == "cancelled" else "completed")
+        terminal = ("cancelled" if result.status == "cancelled"
+                    else "failed" if result.status == "failed" or error else "completed")
+        trace.terminal(terminal, count=len(clips))
     except JobCancelled:
         trace.finish("cancelled")
         store.finish_job(job_id, clips=_clips_from_manifest(job_id, render_manifest))
         trace.terminal("cancelled")
     except Exception as exc:
-        trace.finish("failed", error=exc)
-        trace.terminal("failed", error=exc)
-        error_msg = f"{type(exc).__name__}: {exc}"
-        store.finish_job(job_id, clips=_clips_from_manifest(job_id, render_manifest), error=error_msg)
+        if isinstance(exc, ClipError) and exc.code == "NO_HIGHLIGHTS":
+            remove_empty_manifest()
+        failed = sum(
+            1 for row in render_manifest
+            if row.get("status") != "success" or not row.get("video_exists")
+        )
+        error_msg = legacy_error(exc)
+        if failed:
+            error_msg = (f"{failed}/{len(render_manifest)} klip gagal dirender. "
+                         "Lihat render_manifest.json untuk detail.")
+        finish_stage("failed", error=original_error)
+        trace.terminal("failed", error=original_error)
+        store.finish_job(
+            job_id, clips=_clips_from_manifest(job_id, render_manifest), error=error_msg,
+        )
     finally:
         job_context.reset(token)
+
+
 
 
 async def submit_job(job_id: str, payload: dict) -> None:

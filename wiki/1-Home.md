@@ -4,6 +4,18 @@ Welcome to the **OpenSource Clipping** wiki! This is the central hub for all doc
 
 **OpenSource Clipping** is an open-source AI-powered content factory that transforms long-form videos into cinematic short-form highlights with hook teasers, karaoke subtitles, and auto-thumbnails.
 
+## Python API
+
+In a repository checkout, import `ClipRequest`, `ExecutionContext` and `ClippingEngine`
+from `clipping`. Call `ClippingEngine().run(request, context=context)` for one URL
+or a trusted local MP4. Give each job a unique ID under a shared `work_dir`.
+Use `result.clips` for verified files and `result.manifest_path` for the uploader.
+The CLI and the Studio worker use the same engine through thin channel
+adapters. Channel-only options and credentials stay in `ExecutionContext` and
+are never serialized into `ClipRequest`. The README includes a runnable
+pattern and the development plan documents progress, cancellation and partial
+results.
+
 ---
 
 ## 📚 Table of Contents

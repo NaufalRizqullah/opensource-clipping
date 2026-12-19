@@ -3,7 +3,8 @@ web.api.config_adapter — Bridge between API JSON payload and the CLI config.
 
 Converts a ``JobCreateRequest`` (or raw dict) into the same
 ``SimpleNamespace`` object that ``clipping.config.build_config()`` produces,
-so the existing pipeline code works unchanged.
+and maps it to the shared ``ClipRequest``/``ExecutionContext`` used by the
+CLI. Channel-only settings stay on the trusted context.
 """
 
 from __future__ import annotations
@@ -42,8 +43,10 @@ from clipping.config import (
     VIDEO_QUALITY_CRF,
     VIDEO_SCALE_ALGO,
     WARNA_KATA_KHUSUS,
+    load_cli_environment,
 )
 
+load_cli_environment()
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -71,7 +74,7 @@ def build_config_from_payload(
     Parameters
     ----------
     payload : dict
-        The job creation payload (from ``JobCreateRequest.model_dump()``).
+        The worker payload, including any credentials for this execution only.
     job_id : str
         Unique job identifier — used for per-job output directory.
     env_overrides : dict, optional
@@ -92,6 +95,8 @@ def build_config_from_payload(
     if Path(outputs_dir).resolve().parent != (PROJECT_ROOT / "outputs").resolve():
         raise ValueError("Job output path is outside the outputs directory")
     os.makedirs(outputs_dir, exist_ok=True)
+    scratch_dir = os.path.join(outputs_dir, ".work")
+    os.makedirs(scratch_dir, exist_ok=True)
     font_dir = os.path.abspath(os.path.join(base_dir, "custom_fonts"))
     os.makedirs(font_dir, exist_ok=True)
 
@@ -136,32 +141,9 @@ def build_config_from_payload(
         
         litellm_values = litellm_config_values(litellm_config, environ=operator_env)
         
-        # Store the API key in config if provided (will be set in subprocess environment)
-        # LiteLLM SDK reads provider-specific env vars (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)
-        # We store it generically and let LiteLLM route to the right provider
+        # Studio runs jobs in threads. Keep the key on this invocation only.
         if payload.get("litellm_api_key"):
             litellm_values["litellm_api_key"] = payload["litellm_api_key"]
-            # Determine provider from model prefix and set appropriate env var
-            model = payload.get("litellm_model", "")
-            provider_prefix = model.split("/")[0] if "/" in model else ""
-            
-            # Map provider prefix to environment variable name
-            provider_env_map = {
-                "anthropic": "ANTHROPIC_API_KEY",
-                "openai": "OPENAI_API_KEY",
-                "vertex_ai": "GOOGLE_APPLICATION_CREDENTIALS",
-                "bedrock": "AWS_ACCESS_KEY_ID",
-                "azure": "AZURE_API_KEY",
-                "cohere": "COHERE_API_KEY",
-                "groq": "GROQ_API_KEY",
-                "together_ai": "TOGETHER_API_KEY",
-                "deepseek": "DEEPSEEK_API_KEY",
-                "openrouter": "OPENROUTER_API_KEY",
-            }
-            
-            if provider_prefix in provider_env_map:
-                env_var_name = provider_env_map[provider_prefix]
-                litellm_values[f"litellm_env_{env_var_name}"] = payload["litellm_api_key"]
 
     # Resolve render height
     render_height = payload.get("render_height", str(RENDER_OUTPUT_HEIGHT))
@@ -190,6 +172,7 @@ def build_config_from_payload(
         # Paths
         base_dir=base_dir,
         outputs_dir=outputs_dir,
+        scratch_dir=scratch_dir,
         font_dir=font_dir,
         file_video_asli=file_video_asli,
         file_font_thumbnail=os.path.abspath(
@@ -312,3 +295,67 @@ def build_config_from_payload(
     )
 
     return cfg
+
+
+def build_job_inputs(payload: dict, job_id: str, *, cfg=None, env_overrides=None,
+                     settings_env=None, cookies=None, source_url=None):
+    """Translate a Studio payload into the shared request and trusted context.
+
+    The config produced by :func:`build_config_from_payload` is attached to the
+    context as an override so channel-only options, paths and credentials keep
+    their existing Studio behaviour while the runner is shared with the CLI.
+    """
+    from clipping import ClipRequest, ExecutionContext
+
+    if cfg is None:
+        cfg = build_config_from_payload(payload, job_id, env_overrides=env_overrides)
+
+    upload = payload.get("upload_filename")
+    has_local_source = bool(getattr(cfg, "file_video_asli", None)
+                            and os.path.isfile(cfg.file_video_asli))
+    prepared = cfg.file_video_asli if (upload or (not payload.get("url") and has_local_source)) else None
+
+    display_url = source_url or payload.get("url")
+    platform = getattr(cfg, "source_platform", "youtube")
+    if platform not in ("youtube", "instagram", "tiktok", "gdrive", "local"):
+        platform = "youtube"
+    # A placeholder keeps ClipRequest validation strict without pretending a
+    # local upload is a remote source. The override keeps the real cfg intact.
+    request_source = display_url or "https://local.invalid/uploaded-source"
+    request_platform = platform if display_url else "youtube"
+    use_dlp_subs = bool(getattr(cfg, "use_dlp_subs", False)) and request_platform == "youtube"
+
+    request = ClipRequest(
+        source=request_source,
+        source_platform=request_platform,
+        max_clips=int(getattr(cfg, "jumlah_clip", 7)),
+        aspect_ratio=getattr(cfg, "pilihan_rasio", "9:16"),
+        subtitles=not bool(getattr(cfg, "no_subs", False)),
+        use_dlp_subs=use_dlp_subs,
+        use_hook_glitch=bool(getattr(cfg, "use_hook_glitch", True)),
+        use_auto_bgm=bool(getattr(cfg, "use_auto_bgm", True)),
+        use_broll=bool(getattr(cfg, "use_broll", True)),
+        use_karaoke_effect=bool(getattr(cfg, "use_karaoke_effect", True)),
+        video_scale_algo=getattr(cfg, "video_scale_algo", "lanczos"),
+    )
+
+    environ = dict(os.environ)
+    environ.update(settings_env or {})
+    context = ExecutionContext(
+        job_id=job_id,
+        work_dir=PROJECT_ROOT,
+        ai_provider=getattr(cfg, "ai_provider", "gemini"),
+        environ=environ,
+        use_cached_analysis=bool(getattr(cfg, "load_gemini_json", False)),
+        whisper_device=getattr(cfg, "whisper_device", "cuda"),
+        whisper_model=getattr(cfg, "whisper_model", "large-v3"),
+        whisper_compute_type=getattr(cfg, "whisper_compute_type", "float16"),
+        config_override=cfg,
+        prepared_source=prepared,
+        source_url=display_url,
+        yt_cookies=cookies,
+        probe_provider=False,
+        validate_config=False,  # The worker already ran the shared preflight.
+    )
+    cfg.yt_cookies = cookies
+    return request, context

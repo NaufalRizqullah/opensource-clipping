@@ -8,6 +8,13 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [Unreleased]
+
+- The CLI and Studio worker now run the same `ClippingEngine` pipeline. CLI options, uploads, `reuse_job_id`, cookies, caches and Studio paths are carried by channel adapters; Studio keeps its queue, progress, partial results and diagnostics. One download, transcription, analysis and render per clip is covered by offline parity tests.
+- Added the synchronous Python API with validated requests, per-job configuration, progress, cooperative cancellation, and verified local clip artifacts. The existing runner still returns a list of manifest rows.
+- Python API and Studio jobs keep temporary render files and transitions in their own directories. Video scaling now uses the current job's settings without changing the process environment.
+- Studio now passes a job's LiteLLM API key directly to its provider call. Job history, validation errors and API responses omit the key. Startup removes previously saved LiteLLM credentials from job snapshots. Restart the backend to apply the cleanup and rotate any keys exposed through older history or backups.
+
 ## [v1.17.8]
 
 - Starwish agent `0.57.1` hardens the three package profiles. The builders check shared modules and Linux entry points, exclude unrelated files, pin Python wheels by SHA-256, and enforce the 14 GB install budget. Input schemas now match the enabled AI providers and reject conflicting options. All GPU job sizes count source acquisition against the same ten-minute budget.

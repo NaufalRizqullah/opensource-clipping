@@ -14,7 +14,9 @@ import asyncio
 import os
 import signal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from scripts.studio_logging import configure_logging, log_event
@@ -78,6 +80,19 @@ app.add_middleware(RequestLoggingMiddleware)
 app.include_router(jobs.router)
 app.include_router(files.router)
 app.include_router(settings.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Validation precedes serialization, so Field(exclude=True) cannot protect
+    # raw credentials in FastAPI's 422 responses.
+    if request.scope.get("endpoint") is jobs.create_job:
+        errors = exc.errors()
+        for error in errors:
+            if "litellm_api_key" in error["loc"] or tuple(error["loc"]) == ("body",):
+                error.pop("input", None)
+        exc = RequestValidationError(errors)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.get("/")

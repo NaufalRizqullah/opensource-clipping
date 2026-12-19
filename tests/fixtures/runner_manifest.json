@@ -1,0 +1,18 @@
+[
+  {
+    "rank": 1,
+    "status": "success",
+    "video_exists": true,
+    "video_path": "clip #1.mp4",
+    "title_indonesia": "Contoh klip",
+    "start_time": 2,
+    "end_time": 32
+  },
+  {
+    "rank": 2,
+    "status": "failed",
+    "video_exists": true,
+    "video_path": "clip #2.mp4",
+    "error": "Synthetic render failure"
+  }
+]
