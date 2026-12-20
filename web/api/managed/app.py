@@ -37,6 +37,7 @@ class JobInput(BaseModel):
     layout: str = "standard"
     facecam_roi: str = "auto"
     top_ratio: float = DEFAULT_TOP_RATIO
+    auto_facecam_height: bool = False
     game_crop: str = "1:1"
     subtitles: bool = True
     use_hook_glitch: bool = False
@@ -48,7 +49,8 @@ class JobInput(BaseModel):
     def one_source(self):
         if (self.upload_id is None) == (self.url is None):
             raise ValueError("Choose exactly one source")
-        validate_layout(self.layout, self.aspect_ratio, self.facecam_roi, self.top_ratio, self.game_crop)
+        validate_layout(self.layout, self.aspect_ratio, self.facecam_roi, self.top_ratio, self.game_crop,
+                        auto_facecam_height=self.auto_facecam_height)
         return self
 
 

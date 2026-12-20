@@ -160,12 +160,17 @@ def _overlay_edges(frames, center, cross, size, half_span, start, length):
         return int(positions[peaks[np.argmax(support[peaks])]])
 
     left, right = strongest(-1), strongest(1)
-    # A webcam against the video edge has no outside pixels there. Extend
-    # to that edge only when the opposite border supports this placement.
+    # A flush webcam has no contrast at the frame edge. When the initial
+    # estimate was clamped, its midpoint is biased away from that edge.
+    # A strong opposite border inside the estimate can still trim it.
     anchor = start + length / 2
-    if left is None and right is not None and abs(2 * anchor - right) <= 0.4 * size:
+    if left is None and right is not None and (
+        abs(2 * anchor - right) <= 0.4 * size or (start == 0 and right <= length)
+    ):
         left = 0
-    if right is None and left is not None and abs(2 * anchor - left - limit) <= 0.4 * size:
+    if right is None and left is not None and (
+        abs(2 * anchor - left - limit) <= 0.4 * size or (start + length == limit and left >= start)
+    ):
         right = limit
     if left is None or right is None:
         return start, start + length

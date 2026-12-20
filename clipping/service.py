@@ -31,6 +31,7 @@ def _runtime_options(request: ClipRequest, context: ExecutionContext) -> dict:
         "layout": request.layout,
         "facecam_roi": request.facecam_roi,
         "top_ratio": request.top_ratio,
+        "auto_facecam_height": request.auto_facecam_height,
         "game_crop": request.game_crop,
         "no_subs": not request.subtitles,
         "no_hook": not request.use_hook_glitch,
@@ -49,6 +50,7 @@ def _runtime_options(request: ClipRequest, context: ExecutionContext) -> dict:
 
 _SHARED_CFG_FIELDS = {
     "layout": "layout", "facecam_roi": "facecam_roi", "top_ratio": "top_ratio", "game_crop": "game_crop",
+    "auto_facecam_height": "auto_facecam_height",
     "clips": "jumlah_clip", "ratio": "pilihan_rasio", "no_subs": "no_subs",
     "no_hook": "no_hook", "no_bgm": "no_bgm", "no_broll": "no_broll",
     "no_karaoke": "no_karaoke", "use_dlp_subs": "use_dlp_subs",

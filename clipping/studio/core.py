@@ -289,13 +289,18 @@ def proses_klip(
             if roi is None:
                 print("   ⚠️ Facecam tidak meyakinkan. Menggunakan crop tengah 9:16. "
                       "Tentukan --facecam-roi X:Y:W:H untuk memilih area manual.")
-            else:
-                print(f"   🎮 Gaming split — facecam {':'.join(map(str, roi))}, gameplay {cfg.game_crop}")
             output = _get_render_dims(cfg, rasio, source_h=sh)
+            auto_height = getattr(cfg, "auto_facecam_height", False)
             plan = gaming_split.plan(source_dim, output, roi, cfg.top_ratio, cfg.game_crop,
-                                     fit_camera=cfg.facecam_roi == "auto")
+                                     fit_camera=cfg.facecam_roi == "auto", auto_height=auto_height)
+            share = plan.top / output[1]
+            if roi is not None:
+                print(f"   🎮 Gaming split — facecam {':'.join(map(str, roi))} ({share:.1%}), "
+                      f"gameplay {cfg.game_crop} ({1 - share:.1%})")
             render_main = partial(buat_video_hybrid, gaming_plan=plan, video_encoder=video_encoder)
-            manifest_item.update(layout=cfg.layout, facecam_roi=roi, game_crop=cfg.game_crop, top_ratio=cfg.top_ratio)
+            manifest_item.update(layout=cfg.layout, facecam_roi=roi, game_crop=cfg.game_crop,
+                                 top_ratio=cfg.top_ratio, auto_facecam_height=auto_height,
+                                 effective_top_ratio=share)
         # A custom hook has its own dimensions and may have no webcam at all.
         render_hook = buat_video_hybrid if custom_hook else render_main
 

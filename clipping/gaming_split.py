@@ -35,18 +35,24 @@ class Layout(NamedTuple):
     camera_target: Rect | None = None
 
 
-def plan(source, output, roi, top_ratio, game_crop, *, fit_camera=False):
-    """Keep the full auto-detected camera, or fill the panel from a manual selection."""
+def plan(source, output, roi, top_ratio, game_crop, *, fit_camera=False, auto_height=False):
+    """Size the panels once per clip. Camera selection and panel height are independent."""
     frame = Rect(0, 0, *source)
     width, height = output
     if roi is None:
         # No reliable webcam. Don't zoom into a random game character.
         return Layout(None, frame.center_crop(width, height), 0)
     check_bounds(roi, source)
-    top = max(2, min(height - 2, 2 * round(height * top_ratio / 2)))
     camera = Rect(*roi)
+    # The nearest even height keeps the split aligned with the chroma grid.
+    natural = 2 * round(width * camera.height / (2 * camera.width))
+    # A very tall manual selection may not leave any room for gameplay.
+    match_camera = auto_height and 2 <= natural <= height - 2
+    top = natural if match_camera else max(2, min(height - 2, 2 * round(height * top_ratio / 2)))
     panel = Rect(0, 0, width, top)
-    if fit_camera:
+    if match_camera:
+        target = panel
+    elif fit_camera:
         target = panel.center_crop(camera.width, camera.height)
         # A one-pixel rounding gap doesn't need a blurred backdrop.
         if width - target.width <= 1 and top - target.height <= 1:

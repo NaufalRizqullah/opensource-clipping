@@ -14,7 +14,8 @@ from clipping.gaming_split import Rect
 SOURCE = (1920, 1080)
 OUTPUT = (1080, 1920)
 URL = "https://example.test/stream"
-OPTIONS = dict(layout="gaming-split", facecam_roi="24:480:400:240", top_ratio=0.35, game_crop="3:4")
+OPTIONS = dict(layout="gaming-split", facecam_roi="24:480:400:240", top_ratio=0.5, game_crop="3:4",
+               auto_facecam_height=True)
 
 
 def test_source_crop_then_cover_with_no_stretch():
@@ -56,6 +57,30 @@ def test_share_changes_panel_heights_and_keeps_full_auto_camera(share, top, bott
         assert plan.camera_target == Rect(0, 0, OUTPUT[0], top)
     else:
         assert plan.camera_target.height == 671
+
+
+@pytest.mark.parametrize("camera, top", [
+    (Rect(0, 705, 440, 375), 920),
+    (Rect(1299, 653, 621, 427), 742),
+    (Rect(1600, 0, 320, 180), 608),
+])
+@pytest.mark.parametrize("detect", [True, False])
+def test_auto_height_matches_full_camera_and_leaves_manual_setting_intact(camera, top, detect):
+    auto = gaming_split.plan(SOURCE, OUTPUT, camera, 0.50, "1:1", fit_camera=detect, auto_height=True)
+    assert auto.top == top
+    assert auto.camera == camera
+    assert auto.camera_target == (0, 0, OUTPUT[0], top)
+    assert abs(top - OUTPUT[0] * camera.height / camera.width) <= 1
+    assert auto.game == Rect(420, 0, 1080, 1080).center_crop(OUTPUT[0], OUTPUT[1] - top)
+    manual = gaming_split.plan(SOURCE, OUTPUT, camera, 0.50, "1:1", fit_camera=detect)
+    assert manual.top == 960
+
+
+def test_impossible_height_uses_manual_split_or_standard_fallback():
+    # A very tall selection would consume the entire canvas at full width.
+    camera = Rect(0, 0, 100, 300)
+    assert gaming_split.plan(SOURCE, OUTPUT, camera, 0.4, "3:4", auto_height=True).top == 768
+    assert gaming_split.plan(SOURCE, OUTPUT, None, 0.4, "3:4", auto_height=True).top == 0
 
 
 def test_edge_roi_and_fallback():
@@ -108,6 +133,7 @@ def test_gaming_defaults_across_interfaces(tmp_path, monkeypatch):
         config_adapter.build_job_inputs(dict(url=URL, layout="gaming-split"), "web")[0],
     ):
         assert (options.top_ratio, options.game_crop) == (0.35, "1:1")
+        assert options.auto_facecam_height is False
     assert ClipRequest.from_dict(dict(source=URL, layout="standard", top_ratio=0.4)).layout == "standard"
 
 
@@ -120,7 +146,7 @@ def test_layout_options_survive_every_adapter(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(config_adapter, "PROJECT_ROOT", tmp_path)
     cfg = build_config(["--url", URL, "--layout", "gaming-split", "--facecam-roi", "24:480:400:240",
-                        "--top-ratio", "0.35", "--game-crop", "3:4"])
+                        "--top-ratio", "0.5", "--game-crop", "3:4", "--auto-facecam-height"])
     data = JobCreateRequest(url=URL, **OPTIONS).model_dump(mode="json")
     managed = JobInput(url=URL, **OPTIONS).model_dump(exclude={"url", "upload_id"})
     for request, ctx in [
@@ -140,6 +166,12 @@ def test_layout_options_survive_every_adapter(tmp_path, monkeypatch):
         JobInput(url=URL, aspect_ratio="4:5", **OPTIONS)
     with pytest.raises(ClipError):
         ClipRequest(source=URL, top_ratio=True, layout="gaming-split")
+    with pytest.raises(ClipError):
+        ClipRequest(source=URL, auto_facecam_height=True)
+    with pytest.raises(ClipError):
+        ClipRequest(source=URL, layout="gaming-split", auto_facecam_height="yes")
+    with pytest.raises(SystemExit):
+        build_config(["--url", URL, "--auto-facecam-height"])
 
 
 def test_invalid_manual_area_fails_before_transcription(pipeline, monkeypatch):
@@ -191,6 +223,17 @@ def test_flush_webcam_ignores_partial_interior_line_and_finds_soft_outer_edge(st
     assert studio.face_detection.refine_facecam(estimate, frames) == (offset, 110, 200, 120)
 
 
+@pytest.mark.parametrize("right", [False, True])
+def test_clamped_face_estimate_can_shrink_to_a_flush_corner(studio, right):
+    import numpy as np
+
+    frame = np.zeros((540, 960, 3), dtype=np.uint8)
+    x = 740 if right else 0
+    frame[352:, x:x + 220] = 100
+    estimate = Rect(701 if right else 0, 362, 259, 178)
+    assert studio.face_detection.refine_facecam(estimate, [frame] * 3) == (x, 352, 220, 188)
+
+
 def test_weak_or_missing_edges_keep_face_estimate(studio):
     import numpy as np
 
@@ -214,7 +257,7 @@ def test_auto_camera_preserves_all_four_corners_and_fills_padding(studio):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
-@pytest.mark.parametrize("mode", ["manual", "auto-trim", "hook", "hook-v2", "fallback"])
+@pytest.mark.parametrize("mode", ["manual", "auto-trim", "auto-height", "hook", "hook-v2", "fallback"])
 def test_real_mp4_has_two_crops_and_synchronized_audio(studio, tmp_path, monkeypatch, mode):
     import cv2
 
@@ -242,6 +285,7 @@ def test_real_mp4_has_two_crops_and_synchronized_audio(studio, tmp_path, monkeyp
     manual = mode == "manual"
     cfg = build_runtime_config(base_dir=str(tmp_path), url_list=[URL], reuse_source=source, options=dict(
         layout="gaming-split", facecam_roi="24:480:400:240" if manual else "auto",
+        auto_facecam_height=mode in ("auto-height", "fallback"),
         game_crop="1:1" if manual else "3:4", render_height="1080" if manual else "360",
         no_bgm=True, no_broll=True, no_subs=True, no_hook=mode != "hook",
     ))
@@ -256,6 +300,11 @@ def test_real_mp4_has_two_crops_and_synchronized_audio(studio, tmp_path, monkeyp
     result = studio.proses_klip(1, clip, "9:16", None, [], cfg, encoder)
     assert result["status"] == "success", result.get("error")
     assert len(calls) == (0 if manual else 1)
+    if mode == "auto-height":
+        assert result["effective_top_ratio"] == 216 / 640
+        assert result["top_ratio"] == cfg.top_ratio == 0.35
+    if mode == "fallback":
+        assert result["effective_top_ratio"] == 0
     video, audio = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-of", "json", "-show_entries",
         "stream=width,height,codec_type,start_time,duration", result["video_path"]
@@ -274,8 +323,9 @@ def test_real_mp4_has_two_crops_and_synchronized_audio(studio, tmp_path, monkeyp
             ok, frame = capture.read()
             assert ok
             h, w = frame.shape[:2]
-            assert frame[int(.35*h) - 8, w//2].argmax() == (0 if mode == "fallback" else 2)
-            assert frame[int(.35*h) + 8, w//2, 0] > 200
+            top = 216 if mode == "auto-height" else int(.35*h)
+            assert frame[top - 4, w//2].argmax() == (0 if mode == "fallback" else 2)
+            assert frame[top + 4, w//2, 0] > 200
             assert bool(frame[3*h//4, w//40, 1] > 200) == manual
     finally:
         capture.release()

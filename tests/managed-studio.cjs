@@ -56,11 +56,18 @@ async function main() {
       await page.selectOption('#layout', 'gaming-split');
       assert.equal(await page.inputValue('#game-crop'), '1:1');
       assert.equal(await page.inputValue('#top-percent'), '35');
+      assert.equal(await page.inputValue('#height-mode'), 'manual');
       assert.equal(await page.textContent('#gaming-share'), 'Facecam 35% · Gameplay 65%');
       await page.fill('#facecam', '10:10:80:60');
       await page.selectOption('#game-crop', '3:4');
       await page.fill('#top-percent', '50');
       assert.equal(await page.textContent('#gaming-share'), 'Facecam 50% · Gameplay 50%');
+      await page.selectOption('#height-mode', 'auto');
+      assert(await page.isDisabled('#top-percent'));
+      await page.selectOption('#height-mode', 'manual');
+      assert.equal(await page.inputValue('#top-percent'), '50');
+      assert(await page.isEnabled('#top-percent'));
+      await page.selectOption('#height-mode', 'auto');
       await checkLayout(owner + '-gaming');
       if (upload) {
         await page.setInputFiles('#file', file);
@@ -79,8 +86,10 @@ async function main() {
         assert.equal(options.facecam_roi, '10:10:80:60');
         assert.equal(options.game_crop, '3:4');
         assert.equal(options.top_ratio, 0.5);
+        assert.equal(options.auto_facecam_height, true);
       } else {
         assert.equal(options.layout, undefined);
+        assert.equal(options.auto_facecam_height, undefined);
       }
       await page.waitForSelector('#detail');
       await page.waitForFunction(() => document.querySelector('#badge').textContent === 'Selesai'

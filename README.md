@@ -57,6 +57,7 @@ The experimental Starwish agent accepts an attached MP4 or a public video link f
 
 | Feature | Description |
 |---|---|
+| **[Gaming Mode](#gaming-mode)** | Place the full webcam above a centered gameplay crop. Use a fixed split or match the panel height to the webcam. |
 | **AI Transcriber** | Word-level transcription using **Faster-Whisper** (multilingual medium) |
 | **AI Content Curator** | Analyzes video transcripts, selects highlights, and generates metadata using Google Gemini, NVIDIA NIM, self-hosted vLLM, or LiteLLM. |
 | **Smart Auto-Framing** | Face-tracking via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** with Smooth Pan, Deadzone & anti-jitter algorithms |
@@ -427,7 +428,7 @@ python main.py --help
 | `--ai-provider` | `gemini` | AI provider for analysis (`gemini`, `nvidia`, `vllm`, or `litellm`). See [provider settings](docs/providers.md). |
 | `--litellm-model` | `LITELLM_MODEL` | LiteLLM model name with provider prefix (e.g. `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Model name for NVIDIA NIM API (e.g. `deepseek-ai/deepseek-v3`). |
-| `--render-height` | `1080` | Target render output height (`1080`, `1440`, `2160`, `source`) |
+| `--render-height` | `1080` | Short edge of the output in pixels (`1080`, `1440`, `2160`, or `source` to use the source height) |
 | `--video-bitrate` | `auto` | Target video bitrate (e.g. 8M, 12M, auto). 'auto' scales based on resolution. |
 | `--video-sharpen` | — | Apply a subtle sharpening filter for clearer output. |
 | `--video-cq` | `23` | NVENC CQ quality target (lower is sharper). [Range: 15-20 (Ultra Sharp), 21-25 (Standard), 26-50 (Blurry)] |
@@ -472,9 +473,10 @@ python main.py --help
 | `--gemini-model` | `gemini-3-flash-preview` | Gemini model name |
 | `--gemini-fallback-model` | `gemini-2.5-flash` | Gemini fallback model name if main model fails |
 | `--load-gemini-json` | `False` | Load the saved `gemini_response.json` from the output directory to bypass the Gemini API call |
-| `--layout` | `standard` | Use `gaming-split` for facecam above gameplay in a 9:16 video |
+| `--layout` | `standard` | Use `gaming-split` for [Gaming Mode](#gaming-mode) in a 9:16 video |
 | `--facecam-roi` | `auto` | Detect a stable webcam near either side or provide `x:y:width:height` in source pixels |
-| `--top-ratio` | `0.4` | Fraction of the output height used for the facecam, between 0 and 1 exclusive |
+| `--top-ratio` | `0.35` | Facecam share of the output height, between 0 and 1 exclusive. Gameplay gets the rest. |
+| `--auto-facecam-height` | Off | Match the panel height to the webcam aspect ratio on each clip. Keeps the manual percentage. |
 | `--game-crop` | `1:1` | Center crop the gameplay to `1:1` or `3:4` before fitting the lower panel |
 | `--split-screen` | `False` | Enable split-screen mode for podcasts (9:16 only, requires `HF_TOKEN`). Supports 3+ speakers across multiple scenes |
 | `--dynamic-split` | `False` | Automatically switch between full-screen and split-screen based on activity (requires `--split-screen`) |
@@ -512,27 +514,46 @@ OpenSource Clipping supports **5 output aspect ratios**. All vertical/square rat
 > [!NOTE]
 > When using `16:9` output with a non-16:9 source (e.g., vertical video), the system applies **letterboxing** (black bars) to preserve the original proportions instead of stretching.
 
-## Gaming Split
+## Gaming Mode
 
-Turn one recording with an embedded webcam into a vertical clip. In Studio, select **9:16 · Gaming Split** under **Aspect Ratio**. In Managed Studio, select **9:16** and choose **Gaming Split** under **Tata letak**. Leave the facecam field blank for automatic detection.
+**Gaming Split** turns a recording with an embedded webcam into a 9:16 clip. The webcam goes on top and a centered crop of the gameplay fills the rest. You can choose the webcam area, panel height and gameplay crop independently.
+
+### Automatic webcam and height
+
+In Web Studio, choose **Aspect Ratio → 9:16 · Gaming Split**. In Managed Studio, choose **9:16 → Tata letak → Gaming Split**. Leave the facecam area blank and select **Facecam height → Auto · Match webcam aspect ratio**. Keep **Game crop** at **1:1** for a wider view.
+
+To render one clip with the original audio and no extra overlays, replace `VIDEO_URL` with your video link and run this from the project root.
 
 ```bash
-python main.py --url "VIDEO_URL" --layout gaming-split --game-crop 1:1 --no-broll
+python main.py --url "VIDEO_URL" --clips 1 --source-height 1080 --render-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi auto --auto-facecam-height --game-crop 1:1 --no-broll --no-hook --no-bgm --no-subs
 ```
 
-For manual framing, open the [local crop preview](docs/studio/gaming-crop.html) in a browser. Pick a local recording at the same resolution as the source used for rendering. Scrub to a gameplay frame, drag around the webcam and copy the coordinates into Studio or the CLI. The preview runs locally. The example below assumes a 1920×1080 recording with a 400×240 camera at x=24, y=480.
+`--source-height 1080` requests up to 1080p. The available source quality can be lower. For 9:16, `--render-height 1080` produces **1080×1920**.
+
+### Panel settings
+
+| Setting | Default in Gaming Split | How to change it |
+|---|---|---|
+| Webcam area | Automatic detection | Use `--facecam-roi auto` or specify `x:y:width:height` in source pixels. |
+| Panel height | Manual, 35% webcam and 65% gameplay | Use `--auto-facecam-height` to fit the entire webcam without blurred margins. Switch back to **Manual** in Studio to restore your percentage. |
+| Manual percentage | `--top-ratio 0.35` | Enter `50` in Studio or pass `--top-ratio 0.5` for a 50/50 split. Omit `--auto-facecam-height` to use this value. |
+| Gameplay crop | `--game-crop 1:1` | Choose `3:4` for a narrower view. The renderer trims the centered crop to fill the panel. Increasing the gameplay height can hide more of the sides. |
+
+For example, a **440×376** webcam scaled to 1080 pixels wide needs **922 pixels** of height after rounding to the nearest even pixel. Gameplay gets the remaining **998 pixels**. With a fixed 35% split, the panels are 672 and 1248 pixels high. In that case, a detected webcam may have blurred margins, while a manually selected area is cropped to fill the panel.
+
+### Manual framing and troubleshooting
+
+Open the [local crop preview](docs/studio/gaming-crop.html) with a video at the same resolution as the render source. Drag a rectangle around the webcam and copy the coordinates. This example selects a 400×240 webcam starting at (24, 480) and gives it 40% of the screen.
 
 ```bash
 python main.py --url "VIDEO_URL" --source-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi 24:480:400:240 --top-ratio 0.40 --game-crop 3:4 --no-broll
 ```
 
-The default 1080×1920 canvas gives the camera 768 pixels and gameplay 1152 pixels of height. The game crop starts at the center of the original frame. On a 1920×1080 source, `1:1` takes 1080×1080 at x=420 and `3:4` takes 810×1080 at x=555. The renderer trims this crop to fill the lower panel without stretching. A small webcam may look soft when enlarged. B-roll, if enabled, covers only the lower panel.
+- MediaPipe looks for a stable face near either side. For YOLO, install the `yolo` extra and pass `--face-detector yolo`. The renderer keeps one crop through each highlight, including trims and hooks from the same source.
+- If detection fails or two faces compete, the clip falls back to a centered 9:16 crop. Use manual coordinates for a centered webcam, a group or a transparent overlay. You can still enable automatic height. If the selection leaves no room for gameplay, the manual percentage applies.
+- Keep podcast split, camera switching and director preview modes off. B-roll, when enabled, covers only the gameplay panel.
 
-Automatic framing centers the entire detected webcam in the upper panel and fills any remaining space with a blurred copy of the camera. Manual framing fills the upper panel by trimming the selection as shown in the crop preview.
-
-Auto mode uses MediaPipe from the render dependencies. For YOLO, install the optional `yolo` extra and pass `--face-detector yolo`. The detector looks for a stable face near a side of the frame and checks for webcam borders. It holds one crop across each highlight, including its same-source hook and trimmed segments, then checks again for the next highlight. If detection fails or two candidates compete, the clip uses a single centered 9:16 crop. Use manual coordinates for a group camera, a centered overlay, or an incorrect detection. A camera that moves mid-clip can leave the crop.
-
-Python callers can pass `layout="gaming-split"`, `facecam_roi="auto"`, `top_ratio=0.4` and `game_crop="3:4"` to `ClipRequest`. Leave podcast split, camera switching and director preview modes off.
+For Python, pass `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True` and `game_crop="1:1"` to `ClipRequest`. Set `auto_facecam_height=False` to use `top_ratio`.
 
 ## 🎙️ Podcast Modes
 

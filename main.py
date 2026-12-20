@@ -41,8 +41,8 @@ def _print_banner(cfg, version, url, idx=None, total=None):
     print(f"   Jumlah Clip : {cfg.jumlah_clip}")
     print(f"   Rasio       : {cfg.pilihan_rasio}")
     if getattr(cfg, "layout", "standard") == "gaming-split":
-        print(f"   Gaming split: Facecam {cfg.facecam_roi} ({cfg.top_ratio:.0%}), "
-              f"gameplay {cfg.game_crop} center ({1 - cfg.top_ratio:.0%})")
+        split = "auto" if cfg.auto_facecam_height else f"{cfg.top_ratio:.0%} / {1 - cfg.top_ratio:.0%}"
+        print(f"   Gaming split: Facecam {cfg.facecam_roi}, gameplay {cfg.game_crop} center ({split})")
     print(f"   Font Style  : {cfg.gaya_font_aktif}")
     print(f"   Subtitles   : {'OFF' if cfg.no_subs else 'ON'}")
     print(f"   B-Roll      : {'ON' if cfg.use_broll else 'OFF'}")
@@ -109,6 +109,7 @@ def _job_inputs(cfg, url, job_id, whisper_model_instance=None):
         layout=cfg.layout,
         facecam_roi=cfg.facecam_roi,
         top_ratio=cfg.top_ratio,
+        auto_facecam_height=cfg.auto_facecam_height,
         game_crop=cfg.game_crop,
         subtitles=not cfg.no_subs,
         use_dlp_subs=getattr(cfg, "use_dlp_subs", False),

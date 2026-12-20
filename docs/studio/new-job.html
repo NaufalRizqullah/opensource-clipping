@@ -173,10 +173,16 @@
                                         class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
                                     <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="new.facecamHelp">Leave blank for auto or enter x:y:width:height, e.g. 24:480:400:240.</p>
                                     <a href="gaming-crop.html" target="_blank" rel="noopener" class="block text-xs text-brand-600 dark:text-brand-400 underline" data-i18n="new.cropTool">Select a facecam from a local video</a>
+                                    <label class="block"><span data-i18n="new.heightMode">Facecam height</span>
+                                        <select id="input-height-mode" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+                                            <option value="manual" data-i18n="new.manualHeight">Manual · Screen percentage</option>
+                                            <option value="auto" data-i18n="new.autoHeight">Auto · Match webcam aspect ratio</option>
+                                        </select>
+                                    </label>
                                     <div class="grid grid-cols-2 gap-3">
                                         <label><span data-i18n="new.topRatio">Facecam (%)</span>
                                             <input id="input-top" type="number" min="1" max="99" value="35" required
-                                                class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+                                                class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50">
                                         </label>
                                         <label><span data-i18n="new.gameCrop">Game crop</span>
                                             <select id="input-crop" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
@@ -184,7 +190,10 @@
                                             </select>
                                         </label>
                                     </div>
-                                    <output id="gaming-share" for="input-top" class="block text-xs text-slate-500 dark:text-slate-400"></output>
+                                    <div class="text-xs text-slate-500 dark:text-slate-400">
+                                        <output id="gaming-share" for="input-top input-height-mode"></output>
+                                        <span hidden id="auto-height-hint" data-i18n="new.autoHeightHint">Height follows the webcam in each clip. Gameplay fills the rest.</span>
+                                    </div>
                                 </fieldset>
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.font">Font Style</span></label>
@@ -323,12 +332,16 @@
         const ratioInput = document.getElementById('input-ratio');
         const gamingFields = document.getElementById('gaming-fields');
         const facePercent = document.getElementById('input-top');
+        const heightMode = document.getElementById('input-height-mode');
         function updateGamingFields() {
             gamingFields.disabled = gamingFields.hidden = ratioInput.value !== 'gaming-split';
-            document.getElementById('gaming-share').value = facePercent.value && facePercent.validity.valid
+            facePercent.disabled = heightMode.value === 'auto';
+            document.getElementById('auto-height-hint').hidden = !facePercent.disabled;
+            document.getElementById('gaming-share').value = !facePercent.disabled && facePercent.value && facePercent.validity.valid
                 ? `Facecam ${facePercent.valueAsNumber}% · Gameplay ${100 - facePercent.valueAsNumber}%` : '';
         }
         facePercent.addEventListener('input', updateGamingFields);
+        heightMode.addEventListener('change', updateGamingFields);
         ratioInput.addEventListener('change', updateGamingFields);
         updateGamingFields();
 
@@ -547,7 +560,9 @@
                 if (!gamingFields.disabled) {
                     payload.layout = 'gaming-split';
                     payload.facecam_roi = document.getElementById('input-facecam').value.trim() || 'auto';
-                    payload.top_ratio = facePercent.valueAsNumber / 100;
+                    payload.auto_facecam_height = heightMode.value === 'auto';
+                    const percent = facePercent.valueAsNumber;
+                    if (Number.isInteger(percent) && percent > 0 && percent < 100) payload.top_ratio = percent / 100;
                     payload.game_crop = document.getElementById('input-crop').value;
                 }
                 if (payload.ai_provider === 'vllm') {

@@ -59,6 +59,7 @@ Agen eksperimental `opensource-clipping` menerima satu MP4 atau tautan publik Yo
 
 | Fitur | Deskripsi |
 |---|---|
+| **[Mode Gaming](#mode-gaming)** | Tampilkan webcam di atas gameplay. Atur persentase layar atau ikuti rasio webcam secara otomatis. |
 | **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (medium multibahasa) |
 | **AI Content Curator** | Menganalisis transkrip video, memilih momen highlight, dan membuat metadata menggunakan Google Gemini, NVIDIA NIM, vLLM self-hosted, atau LiteLLM. |
 | **Smart Auto-Framing** | Pelacakan wajah via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** dengan algoritma Smooth Pan, Deadzone & anti-jitter |
@@ -385,7 +386,7 @@ python main.py --help
 | `--ai-provider` | `gemini` | Provider analisis (`gemini`, `nvidia`, `vllm`, atau `litellm`). Lihat [konfigurasi provider](providers.md). |
 | `--litellm-model` | `LITELLM_MODEL` | Nama model LiteLLM beserta prefix provider (misal `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Nama model untuk NVIDIA NIM API (misal `deepseek-ai/deepseek-v3`). |
-| `--render-height` | `1080` | Target tinggi output render (`1080`, `1440`, `2160`, `source`) |
+| `--render-height` | `1080` | Panjang sisi pendek hasil render dalam piksel (`1080`, `1440`, `2160`, atau `source` untuk memakai tinggi video sumber) |
 | `--video-bitrate` | `auto` | Target bitrate video (misal 8M, 12M, auto). 'auto' menyesuaikan resolusi. |
 | `--video-sharpen` | — | Aktifkan filter penajaman (sharpening) ringan untuk hasil lebih jernih. |
 | `--video-cq` | `23` | Target kualitas CQ untuk NVENC (lebih kecil = lebih tajam). [Range: 15-20 (Sangat Tajam), 21-25 (Standar), 26-50 (Buram)] |
@@ -430,6 +431,11 @@ python main.py --help
 | `--gemini-model` | `gemini-3-flash-preview` | Nama model Gemini |
 | `--gemini-fallback-model` | `gemini-2.5-flash` | Nama model fallback Gemini jika model utama gagal |
 | `--load-gemini-json` | `False` | Memuat file `gemini_response.json` dari folder output untuk melewati pemanggilan API Gemini AI (berguna untuk reproduksi/debug) |
+| `--layout` | `standard` | Pilih `gaming-split` untuk [Mode Gaming](#mode-gaming) dengan rasio 9:16 |
+| `--facecam-roi` | `auto` | Deteksi webcam di sisi kiri atau kanan, atau masukkan `x:y:lebar:tinggi` dalam piksel sumber |
+| `--top-ratio` | `0.35` | Porsi tinggi layar untuk webcam, lebih dari 0 dan kurang dari 1. Sisanya untuk gameplay. |
+| `--auto-facecam-height` | Nonaktif | Sesuaikan tinggi panel dengan rasio webcam tiap klip. Persentase manual tetap tersimpan. |
+| `--game-crop` | `1:1` | Crop tengah gameplay ke `1:1` atau `3:4` sebelum menyesuaikan dengan panel bawah |
 | `--split-screen` | `False` | Aktifkan mode split-screen untuk podcast (hanya 9:16, butuh `HF_TOKEN`). Mendukung 3+ speaker lintas scene |
 | `--diarization-speakers` | `auto` | Jumlah speaker untuk diarization (set ke `3` untuk fix 3 orang, atau `auto` untuk deteksi visual AI otomatis) |
 | `--camera-switch` | `False` | Potong ke speaker yang sedang aktif secara dinamis (Hanya 9:16). Butuh Token HF |
@@ -463,6 +469,47 @@ OpenSource Clipping mendukung **5 rasio aspek output**. Semua rasio vertikal/kot
 
 > [!NOTE]
 > Jika menggunakan output `16:9` dengan source yang bukan 16:9 (misal video vertikal), sistem akan menerapkan **letterboxing** (bar hitam) untuk menjaga proporsi asli tanpa men-stretch gambar.
+
+## Mode Gaming
+
+**Gaming Split** mengubah rekaman yang sudah memuat webcam menjadi klip vertikal 9:16. Webcam tampil di atas dan potongan tengah gameplay mengisi sisa layar. Anda bisa mengatur area webcam, tinggi panel, dan crop gameplay secara terpisah.
+
+### Deteksi webcam dan tinggi otomatis
+
+Di Web Studio, pilih **Rasio Aspek → 9:16 · Gaming Split**. Di Managed Studio, pilih **9:16 → Tata letak → Gaming Split**. Kosongkan kolom area facecam, lalu pilih **Tinggi facecam → Otomatis · Ikuti rasio webcam**. Gunakan **Crop game 1:1** untuk tampilan lebih luas.
+
+Untuk membuat satu klip dengan audio asli tanpa tambahan teks atau efek, ganti `URL_VIDEO` dengan tautan video Anda. Jalankan perintah ini dari folder utama proyek.
+
+```bash
+python main.py --url "URL_VIDEO" --clips 1 --source-height 1080 --render-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi auto --auto-facecam-height --game-crop 1:1 --no-broll --no-hook --no-bgm --no-subs
+```
+
+`--source-height 1080` meminta video hingga 1080p. Resolusi yang tersedia bisa lebih rendah. Untuk rasio 9:16, `--render-height 1080` menghasilkan klip **1080×1920**.
+
+### Pengaturan panel
+
+| Pengaturan | Bawaan Gaming Split | Cara mengubah |
+|---|---|---|
+| Area webcam | Deteksi otomatis | Gunakan `--facecam-roi auto` atau masukkan `x:y:lebar:tinggi` dalam piksel video sumber. |
+| Tinggi panel | Manual, 35% webcam dan 65% gameplay | Aktifkan `--auto-facecam-height` agar webcam tampil utuh tanpa tepi buram. Pilih **Manual** lagi di Studio untuk memakai persentase sebelumnya. |
+| Persentase manual | `--top-ratio 0.35` | Isi `50` di Studio atau gunakan `--top-ratio 0.5` untuk pembagian 50/50. Hilangkan `--auto-facecam-height` agar nilai ini berlaku. |
+| Crop gameplay | `--game-crop 1:1` | Pilih `3:4` untuk tampilan lebih sempit. Renderer menyesuaikan crop tengah agar memenuhi panel. Makin tinggi panel gameplay, makin banyak bagian samping yang bisa terpotong. |
+
+Contohnya, webcam **440×376** diperbesar hingga lebarnya 1080 piksel. Setelah pembulatan ke bilangan genap terdekat, tinggi panel menjadi **922 piksel**. Gameplay mendapat sisa **998 piksel**. Pada pembagian manual 35/65, tinggi kedua panel menjadi 672 dan 1248 piksel. Dalam mode manual, webcam hasil deteksi bisa memiliki tepi buram. Jika Anda memilih area webcam sendiri, renderer memangkasnya agar memenuhi panel.
+
+### Crop manual dan pemecahan masalah
+
+Buka [pratinjau crop lokal](studio/gaming-crop.html) dan pilih video dengan resolusi yang sama seperti sumber render. Seret kotak di sekeliling webcam, lalu salin koordinatnya. Contoh ini memilih webcam 400×240 mulai dari titik (24, 480) dan memberinya 40% tinggi layar.
+
+```bash
+python main.py --url "URL_VIDEO" --source-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi 24:480:400:240 --top-ratio 0.40 --game-crop 3:4 --no-broll
+```
+
+- MediaPipe mencari wajah yang posisinya stabil di sisi kiri atau kanan. Untuk memakai YOLO, pasang paket tambahan `yolo` dan gunakan `--face-detector yolo`. Area webcam tetap sama selama satu klip, termasuk pada potongan dan hook dari sumber yang sama.
+- Jika deteksi gagal atau ada dua kandidat yang sama kuat, hasilnya berupa crop tengah 9:16. Gunakan koordinat manual untuk webcam di tengah, kamera grup, atau latar transparan. Tinggi otomatis tetap bisa digunakan. Jika area webcam tidak menyisakan ruang untuk gameplay, renderer memakai persentase manual.
+- Nonaktifkan mode split podcast, perpindahan kamera, dan mode pratinjau Director. Jika B-roll aktif, hanya panel gameplay yang tertutup.
+
+Untuk Python, gunakan `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True`, dan `game_crop="1:1"` pada `ClipRequest`. Atur `auto_facecam_height=False` untuk memakai `top_ratio`.
 
 ## 🎙️ Perbedaan Mode Podcast
 

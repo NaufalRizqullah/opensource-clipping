@@ -90,6 +90,7 @@ class JobCreateRequest(BaseModel):
     layout: str = "standard"
     facecam_roi: str = "auto"
     top_ratio: float = Field(DEFAULT_TOP_RATIO, strict=True)
+    auto_facecam_height: bool = Field(False, strict=True)
     game_crop: str = "1:1"
     source_height: str = Field("max", description="Source download max height")
     render_height: str = Field("1080", description="Target output height")
@@ -149,6 +150,7 @@ class JobCreateRequest(BaseModel):
     @model_validator(mode="after")
     def check_layout(self):
         validate_layout(self.layout, self.ratio, self.facecam_roi, self.top_ratio, self.game_crop,
+                        auto_facecam_height=self.auto_facecam_height,
                         other_camera=self.use_split_screen or self.use_camera_switch)
         return self
 

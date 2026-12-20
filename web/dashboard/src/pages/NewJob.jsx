@@ -21,6 +21,8 @@ function NewJob() {
   const [ratio, setRatio] = useState('9:16')
   const [facecam, setFacecam] = useState('')
   const [topPercent, setTopPercent] = useState('35')
+  const [autoFacecamHeight, setAutoFacecamHeight] = useState(false)
+  const validTop = Number.isInteger(Number(topPercent)) && topPercent > 0 && topPercent < 100
   const [gameCrop, setGameCrop] = useState('1:1')
   const gaming = ratio === 'gaming-split'
   const [source, setSource] = useState('youtube')
@@ -71,6 +73,7 @@ function NewJob() {
         setRatio('gaming-split')
         setFacecam(config.facecam_roi === 'auto' ? '' : config.facecam_roi || '')
         setTopPercent(String(Math.round((config.top_ratio ?? 0.35) * 100)))
+        setAutoFacecamHeight(config.auto_facecam_height ?? false)
         setGameCrop(config.game_crop || '1:1')
       } else if (config.ratio !== undefined) setRatio(config.ratio)
       if (config.font_style !== undefined) setFontStyle(config.font_style)
@@ -145,7 +148,8 @@ function NewJob() {
         ratio: gaming ? '9:16' : ratio,
         ...(gaming && {
           layout: 'gaming-split', facecam_roi: facecam.trim() || 'auto',
-          top_ratio: Number(topPercent) / 100, game_crop: gameCrop,
+          auto_facecam_height: autoFacecamHeight,
+          top_ratio: validTop ? Number(topPercent) / 100 : undefined, game_crop: gameCrop,
         }),
         font_style: fontStyle,
         whisper_model: whisperModel,
@@ -314,12 +318,20 @@ function NewJob() {
                   pattern="auto|[0-9]+(:[0-9]+){3}" maxLength={27} value={facecam} onChange={e => setFacecam(e.target.value)} />
               </div>
               <div className="form-group">
-                <label className="form-label" htmlFor="topPercent">Facecam height (%)</label>
-                <input id="topPercent" className="form-input" type="number" min="1" max="99" required
+                <label className="form-label" htmlFor="heightMode">Facecam height</label>
+                <select id="heightMode" className="form-select" value={autoFacecamHeight ? 'auto' : 'manual'}
+                  onChange={e => setAutoFacecamHeight(e.target.value === 'auto')}>
+                  <option value="manual">Manual · Screen percentage</option>
+                  <option value="auto">Auto · Match webcam aspect ratio</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="topPercent">Facecam (%)</label>
+                <input id="topPercent" className="form-input" type="number" min="1" max="99" required disabled={autoFacecamHeight}
                   value={topPercent} onChange={e => setTopPercent(e.target.value)} />
-                <output htmlFor="topPercent">
-                  {Number.isInteger(Number(topPercent)) && topPercent > 0 && topPercent < 100
-                    ? `Facecam ${topPercent}% · Gameplay ${100 - topPercent}%` : ''}
+                <output htmlFor="topPercent heightMode">
+                  {autoFacecamHeight ? 'Height follows the webcam in each clip. Gameplay fills the rest.'
+                    : validTop ? `Facecam ${topPercent}% · Gameplay ${100 - topPercent}%` : ''}
                 </output>
               </div>
               <div className="form-group">

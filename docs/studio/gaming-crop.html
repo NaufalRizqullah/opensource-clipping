@@ -51,6 +51,7 @@
       <canvas id="source" width="960" height="540" aria-label="Pilih area facecam"></canvas>
       <input id="seek" type="range" aria-label="Posisi video" min="0" value="0" step="0.01" disabled>
       <p>Seret kotak di sekeliling webcam. Garis hijau menandai bagian game yang terlihat di hasil akhir.</p>
+      <label><input type="checkbox" id="auto-height"> Sesuaikan tinggi panel dengan rasio webcam</label>
       <div class="controls">
         <label for="height"><output id="percent" for="height"></output>
           <input type="range" id="height" aria-label="Tinggi facecam (%)" min="1" max="99" value="35">
@@ -90,10 +91,16 @@
     ctx.fillText(text, ctx.canvas.width / 2, y + h / 2 + 8);
   }
   function draw() {
-    const top = Math.round(output.height * el('height').value / 100);
+    const auto = el('auto-height').checked;
+    el('height').disabled = auto;
+    const natural = box && Math.round(output.width * box[3] / box[2]);
+    const fit = auto && natural > 0 && natural < output.height;
+    const top = fit ? natural : Math.round(output.height * el('height').value / 100);
     const bottom = output.height - top;
-    const percent = el('height').valueAsNumber;
-    el('percent').value = `Facecam ${percent}% · Gameplay ${100 - percent}%`;
+    const percent = fit ? Math.round(top / output.height * 1000) / 10 : el('height').valueAsNumber;
+    el('percent').value = auto && !box ? 'Pilih area webcam'
+      : auto && !fit ? 'Area terlalu tinggi atau lebar. Memakai persentase manual.'
+      : `Facecam ${percent}% · Gameplay ${+(100 - percent).toFixed(1)}%`;
     el('roi').value = box ? box.join(':') : '';
     el('copy').disabled = !box;
     placeholder(dest, 'Facecam', 0, top, '#483aa0');
@@ -114,7 +121,8 @@
     if (box) {
       src.strokeStyle = '#fff';
       src.strokeRect(...box);
-      dest.drawImage(video, ...cover(box, output.width, top), 0, 0, output.width, top);
+      const camera = fit ? box : cover(box, output.width, top);
+      dest.drawImage(video, ...camera, 0, 0, output.width, top);
     }
     src.restore();
   }
@@ -160,7 +168,7 @@
   };
   video.onerror = () => { el('status').textContent = 'Video tidak terbaca. Coba MP4 dengan codec H.264.'; };
   el('seek').oninput = event => { video.currentTime = Number(event.target.value); };
-  video.onseeked = el('height').oninput = el('crop').onchange = draw;
+  video.onseeked = el('height').oninput = el('auto-height').onchange = el('crop').onchange = draw;
   el('copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(el('roi').value);

@@ -242,6 +242,7 @@ _RUNTIME_DEFAULTS = dict(
     layout="standard",
     facecam_roi="auto",
     top_ratio=DEFAULT_TOP_RATIO,
+    auto_facecam_height=False,
     game_crop="1:1",
     source_height=DOWNLOAD_SOURCE_HEIGHT,
     render_height=str(RENDER_OUTPUT_HEIGHT),
@@ -396,6 +397,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="Detect a stable side webcam or crop this rectangle in source pixels.")
     gaming.add_argument("--top-ratio", type=float,
                         help="Facecam share of the canvas height (0 < fraction < 1). Gameplay gets the rest.")
+    gaming.add_argument("--auto-facecam-height", action="store_true",
+                        help="Match the top panel height to the selected webcam aspect ratio per clip.")
     gaming.add_argument("--game-crop", choices=["1:1", "3:4"],
                         help="Center crop of the source before filling the bottom panel.")
 
@@ -842,6 +845,7 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
         parser.error("--url is required.")
     try:
         validate_layout(args.layout, args.ratio, args.facecam_roi, args.top_ratio, args.game_crop,
+                        auto_facecam_height=args.auto_facecam_height,
                         other_camera=args.split_screen or args.camera_switch or args.dynamic_split
                         or args.dev_mode or args.dev_mode_with_output or args.dev_mode_with_output_merge)
     except ValueError as exc:
@@ -933,6 +937,7 @@ def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
         layout=args.layout,
         facecam_roi=args.facecam_roi,
         top_ratio=args.top_ratio,
+        auto_facecam_height=args.auto_facecam_height,
         game_crop=args.game_crop,
         download_source_height=args.source_height,
         render_output_height=args.render_height,

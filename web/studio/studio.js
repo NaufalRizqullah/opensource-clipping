@@ -261,10 +261,16 @@ function updateLayout() {
   show('portrait-layout', portrait);
   el('gaming').disabled = el('gaming').hidden = !portrait || el('layout').value !== 'gaming-split';
   const face = el('top-percent');
+  face.disabled = el('height-mode').value === 'auto';
+  if (face.disabled) {
+    text('gaming-share', 'Tinggi mengikuti webcam di setiap klip. Gameplay mengisi sisanya.');
+    return;
+  }
   text('gaming-share', face.value && face.validity.valid
     ? `Facecam ${face.valueAsNumber}% · Gameplay ${100 - face.valueAsNumber}%` : '');
 }
 el('top-percent').oninput = updateLayout;
+el('height-mode').onchange = updateLayout;
 el('layout').onchange = updateLayout;
 for (const ratio of el('create').elements.ratio) ratio.onchange = updateLayout;
 updateLayout();
@@ -282,7 +288,9 @@ el('create').onsubmit = async event => {
   if (!el('gaming').disabled) {
     options.layout = 'gaming-split';
     options.facecam_roi = el('facecam').value.trim() || 'auto';
-    options.top_ratio = Number(el('top-percent').value) / 100;
+    options.auto_facecam_height = el('height-mode').value === 'auto';
+    const percent = el('top-percent').valueAsNumber;
+    if (Number.isInteger(percent) && percent > 0 && percent < 100) options.top_ratio = percent / 100;
     options.game_crop = el('game-crop').value;
   }
   for (const input of el('create').querySelectorAll('[type=checkbox]')) {

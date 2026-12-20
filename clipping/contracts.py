@@ -26,7 +26,8 @@ def parse_facecam_roi(value: str) -> tuple[int, int, int, int] | None:
     return x, y, width, height
 
 
-def validate_layout(layout, ratio, facecam_roi, top_ratio, game_crop, *, other_camera=False):
+def validate_layout(layout, ratio, facecam_roi, top_ratio, game_crop, *, auto_facecam_height=False,
+                    other_camera=False):
     """Check the same media options in the CLI, both Studio APIs and Python."""
     if layout not in ("standard", "gaming-split"):
         raise ValueError("Layout tidak didukung.")
@@ -34,12 +35,14 @@ def validate_layout(layout, ratio, facecam_roi, top_ratio, game_crop, *, other_c
         raise ValueError("gaming-split memerlukan rasio 9:16 tanpa mode kamera lain.")
     if type(top_ratio) not in (int, float) or not 0 < top_ratio < 1:
         raise ValueError("--top-ratio harus lebih dari 0 dan kurang dari 1.")
+    if type(auto_facecam_height) is not bool:
+        raise ValueError("auto_facecam_height harus boolean.")
     if game_crop not in ("1:1", "3:4"):
         raise ValueError("--game-crop harus 1:1 atau 3:4.")
     parse_facecam_roi(facecam_roi)
     # Standard jobs saved before the split changed carried the old default of 0.4.
-    if layout == "standard" and (facecam_roi != "auto" or top_ratio not in (DEFAULT_TOP_RATIO, 0.4)
-                                 or game_crop != "1:1"):
+    if layout == "standard" and (auto_facecam_height or facecam_roi != "auto"
+                                 or top_ratio not in (DEFAULT_TOP_RATIO, 0.4) or game_crop != "1:1"):
         raise ValueError("Opsi facecam dan gameplay memerlukan --layout gaming-split.")
 
 
@@ -83,6 +86,7 @@ class ClipRequest:
     facecam_roi: str = "auto"
     top_ratio: float = DEFAULT_TOP_RATIO
     game_crop: str = "1:1"
+    auto_facecam_height: bool = False
 
     def __post_init__(self):
         if type(self.schema_version) is not int or self.schema_version != SCHEMA_VERSION:
@@ -94,7 +98,8 @@ class ClipRequest:
         if self.aspect_ratio not in ("9:16", "16:9", "1:1", "3:4", "4:5"):
             raise ClipError("INVALID_REQUEST", "configure", "aspect_ratio tidak didukung.")
         try:
-            validate_layout(self.layout, self.aspect_ratio, self.facecam_roi, self.top_ratio, self.game_crop)
+            validate_layout(self.layout, self.aspect_ratio, self.facecam_roi, self.top_ratio, self.game_crop,
+                            auto_facecam_height=self.auto_facecam_height)
         except ValueError as exc:
             raise ClipError("INVALID_REQUEST", "configure", str(exc)) from None
         if self.video_scale_algo not in ("lanczos", "bicubic", "bilinear", "area"):

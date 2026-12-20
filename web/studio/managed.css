@@ -100,6 +100,8 @@ header { background: white; border-bottom: 1px solid var(--line) }
   font: inherit; color: var(--ink); background: white; border: 1px solid #cdd2e0
 }
 #gaming { background: var(--soft); padding: 14px; border-radius: 12px; margin-top: 12px }
+#gaming label[for=height-mode] { display: block; margin-top: 12px }
+#gaming input:disabled { opacity: .55 }
 #gaming div { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px,1fr)); gap: 12px; margin-top: 12px }
 .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 30px; padding: 15px 0; border-top: 1px solid var(--line) }
 .toggles label { display: flex; align-items: center; justify-content: space-between; cursor: pointer }
