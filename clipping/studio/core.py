@@ -21,6 +21,7 @@ import textwrap
 import time
 import urllib.parse
 import urllib.request
+from functools import partial
 
 import cv2
 import mediapipe as mp
@@ -30,7 +31,8 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
-from clipping import hook_core, thumbnail_core, trim_core, video_effects_core, voiceover_core
+from clipping import gaming_split, hook_core, thumbnail_core, trim_core, video_effects_core, voiceover_core
+from clipping.contracts import parse_facecam_roi
 from clipping.render_context import scratch_path
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
@@ -105,6 +107,11 @@ def _trace_render_failure(error, stage, rank, fallback=False):
         component="renderer", stage=stage, clip_rank=rank,
         level="WARNING" if fallback else "ERROR", error=error,
     )
+
+
+def _frame_timing(frames):
+    """Keep the picture on the same 30 fps timeline as cuts and source audio."""
+    return f"fps={trim_core.FPS},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}"
 
 
 def proses_klip(
@@ -268,6 +275,30 @@ def proses_klip(
     segment_temps = []
 
     try:
+        render_main = buat_video_hybrid
+        gaming = getattr(cfg, "layout", "standard") == "gaming-split"
+        if gaming:
+            render_stage = "facecam"
+            roi = parse_facecam_roi(cfg.facecam_roi)
+            if roi is None:
+                try:
+                    roi = face_detection.locate_facecam(cfg, source_dim, m_start, m_end)
+                except Exception as exc:
+                    _trace_render_failure(exc, render_stage, rank, fallback=True)
+                    print(f"   ⚠️ Detektor facecam gagal ({type(exc).__name__}).")
+            if roi is None:
+                print("   ⚠️ Facecam tidak meyakinkan. Menggunakan crop tengah 9:16. "
+                      "Tentukan --facecam-roi X:Y:W:H untuk memilih area manual.")
+            else:
+                print(f"   🎮 Gaming split — facecam {':'.join(map(str, roi))}, gameplay {cfg.game_crop}")
+            output = _get_render_dims(cfg, rasio, source_h=sh)
+            plan = gaming_split.plan(source_dim, output, roi, cfg.top_ratio, cfg.game_crop,
+                                     fit_camera=cfg.facecam_roi == "auto")
+            render_main = partial(buat_video_hybrid, gaming_plan=plan, video_encoder=video_encoder)
+            manifest_item.update(layout=cfg.layout, facecam_roi=roi, game_crop=cfg.game_crop, top_ratio=cfg.top_ratio)
+        # A custom hook has its own dimensions and may have no webcam at all.
+        render_hook = buat_video_hybrid if custom_hook else render_main
+
         # HOOK
         render_stage = "hook"
         hook_v2_data = clip.get("hook_v2") or {}
@@ -293,7 +324,7 @@ def proses_klip(
                 for i, span in enumerate(spans):
                     item_silent = scratch_path(cfg, f"h_v2_silent_{rank}_{i}.mp4")
                     crops.append(item_silent)
-                    buat_video_hybrid(
+                    render_hook(
                         file_hook_src, item_silent, span.start, span.end, rasio, cfg,
                         label=f"Rank {rank} HookV2 Item {i}",
                     )
@@ -339,8 +370,7 @@ def proses_klip(
                     label=f"Rank {rank} Hook CameraSwitch",
                 )
             else:
-                print("   📸 [Hook] Hybrid render...")
-                get_x_h = buat_video_hybrid(
+                get_x_h = render_hook(
                     file_hook_src,
                     h_silent,
                     h_start,
@@ -373,6 +403,8 @@ def proses_klip(
                 print(f"   🎬 [Hook] Skip subtitle rendering {'(Custom Hook)' if custom_hook else ''}...")
                 vf_hook_list = []
             
+            if gaming and not custom_hook:
+                vf_hook_list.insert(0, _frame_timing(trim_core.frame_count(h_end - h_start)))
             if cfg.video_sharpen:
                 vf_hook_list.append(video_effects_core.SHARPEN)
             
@@ -446,7 +478,7 @@ def proses_klip(
                         broll_data=overlays,
                     )
                 else:
-                    get_x_main = buat_video_hybrid(
+                    get_x_main = render_main(
                         cfg.file_video_asli, s_silent, s_start, s_end,
                         rasio, cfg, overlays,
                         label=f"Rank {rank} Seg {idx} Hybrid",
@@ -463,7 +495,7 @@ def proses_klip(
                 esc_ass_seg = escape_ffmpeg_filter_value(os.path.abspath(s_ass)) if not cfg.no_subs else ""
                 esc_fontsdir_seg = escape_ffmpeg_filter_value(os.path.abspath(cfg.font_dir))
 
-                vf_seg_parts = [f"fps={trim_core.FPS},tpad=stop_mode=clone:stop=-1,trim=end_frame={stop-first}"]
+                vf_seg_parts = [_frame_timing(stop - first)]
                 if not cfg.no_subs:
                     vf_seg_parts.append(f"subtitles={esc_ass_seg}:fontsdir={esc_fontsdir_seg}")
                 if cfg.video_sharpen:
@@ -570,8 +602,7 @@ def proses_klip(
                     broll_data=broll_aktif,
                 )
             else:
-                print("   📸 [Main] Hybrid render (Visual)...")
-                get_x_main = buat_video_hybrid(
+                get_x_main = render_main(
                     cfg.file_video_asli,
                     m_silent,
                     m_start,
@@ -627,6 +658,8 @@ def proses_klip(
                 lbl_suffix = "" if input_silent_ts == m_silent else " (DEV)"
                 
                 v_filter_parts = [f"subtitles={esc_ass_main}:fontsdir={esc_fontsdir}"] if not cfg.no_subs else []
+                if gaming:
+                    v_filter_parts.insert(0, _frame_timing(trim_core.frame_count(m_end - m_start)))
                 if cfg.video_sharpen:
                     v_filter_parts.append(video_effects_core.SHARPEN)
                 

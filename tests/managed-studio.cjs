@@ -53,23 +53,43 @@ async function main() {
         assert.equal(denied.status(), 404);
       }
       await checkLayout(owner + '-form');
+      await page.selectOption('#layout', 'gaming-split');
+      assert.equal(await page.inputValue('#game-crop'), '1:1');
+      assert.equal(await page.inputValue('#top-percent'), '35');
+      assert.equal(await page.textContent('#gaming-share'), 'Facecam 35% · Gameplay 65%');
+      await page.fill('#facecam', '10:10:80:60');
+      await page.selectOption('#game-crop', '3:4');
+      await page.fill('#top-percent', '50');
+      assert.equal(await page.textContent('#gaming-share'), 'Facecam 50% · Gameplay 50%');
+      await checkLayout(owner + '-gaming');
       if (upload) {
         await page.setInputFiles('#file', file);
       } else {
+        await page.check('input[value="16:9"]');
+        assert(await page.locator('#gaming').isHidden());
         await page.click('#remote');
         await page.fill('#url', url);
       }
-      await page.check('input[value="16:9"]');
       await page.uncheck('#subtitles');
       const accepted = page.waitForResponse(r => r.url().endsWith('/api/v1/jobs') && r.status() === 202);
       await page.click('#submit');
-      await accepted;
+      const options = (await accepted).request().postDataJSON();
+      if (upload) {
+        assert.equal(options.layout, 'gaming-split');
+        assert.equal(options.facecam_roi, '10:10:80:60');
+        assert.equal(options.game_crop, '3:4');
+        assert.equal(options.top_ratio, 0.5);
+      } else {
+        assert.equal(options.layout, undefined);
+      }
       await page.waitForSelector('#detail');
       await page.waitForFunction(() => document.querySelector('#badge').textContent === 'Selesai'
         || document.querySelector('#badge').textContent === 'Gagal', null, { timeout: 35000 });
       assert.equal(await page.textContent('#badge'), 'Selesai', await page.textContent('#problem'));
       await page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
       const video = page.locator('video');
+      assert.deepEqual(await video.evaluate(v => [v.videoWidth, v.videoHeight]),
+        upload ? [180, 320] : [320, 180]);
       previous = await video.evaluate(element => element.currentSrc);
       assert(!previous.includes('token'));
       await video.evaluate(async element => { element.muted = true; await element.play(); });

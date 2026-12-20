@@ -14,6 +14,8 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
+from clipping.contracts import DEFAULT_TOP_RATIO
+
 from .youtube_cookies import operator_file
 
 # Import defaults from existing config module
@@ -198,6 +200,10 @@ def build_config_from_payload(
         url_youtube=payload.get("url"),
         jumlah_clip=payload.get("clips", 7),
         pilihan_rasio=payload.get("ratio", "9:16"),
+        layout=payload.get("layout", "standard"),
+        facecam_roi=payload.get("facecam_roi", "auto"),
+        top_ratio=payload.get("top_ratio", DEFAULT_TOP_RATIO),
+        game_crop=payload.get("game_crop", "1:1"),
         download_source_height=source_height,
         render_output_height=render_height,
         # Konten & Hook
@@ -330,6 +336,10 @@ def build_job_inputs(payload: dict, job_id: str, *, cfg=None, env_overrides=None
         source_platform=request_platform,
         max_clips=int(getattr(cfg, "jumlah_clip", 7)),
         aspect_ratio=getattr(cfg, "pilihan_rasio", "9:16"),
+        layout=getattr(cfg, "layout", "standard"),
+        facecam_roi=getattr(cfg, "facecam_roi", "auto"),
+        top_ratio=getattr(cfg, "top_ratio", DEFAULT_TOP_RATIO),
+        game_crop=getattr(cfg, "game_crop", "1:1"),
         subtitles=not bool(getattr(cfg, "no_subs", False)),
         use_dlp_subs=use_dlp_subs,
         use_hook_glitch=bool(getattr(cfg, "use_hook_glitch", True)),

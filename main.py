@@ -40,6 +40,9 @@ def _print_banner(cfg, version, url, idx=None, total=None):
     print(f"   URL         : {url}")
     print(f"   Jumlah Clip : {cfg.jumlah_clip}")
     print(f"   Rasio       : {cfg.pilihan_rasio}")
+    if getattr(cfg, "layout", "standard") == "gaming-split":
+        print(f"   Gaming split: Facecam {cfg.facecam_roi} ({cfg.top_ratio:.0%}), "
+              f"gameplay {cfg.game_crop} center ({1 - cfg.top_ratio:.0%})")
     print(f"   Font Style  : {cfg.gaya_font_aktif}")
     print(f"   Subtitles   : {'OFF' if cfg.no_subs else 'ON'}")
     print(f"   B-Roll      : {'ON' if cfg.use_broll else 'OFF'}")
@@ -103,6 +106,10 @@ def _job_inputs(cfg, url, job_id, whisper_model_instance=None):
         source_platform=getattr(cfg, "source_platform", "youtube"),
         max_clips=cfg.jumlah_clip,
         aspect_ratio=cfg.pilihan_rasio,
+        layout=cfg.layout,
+        facecam_roi=cfg.facecam_roi,
+        top_ratio=cfg.top_ratio,
+        game_crop=cfg.game_crop,
         subtitles=not cfg.no_subs,
         use_dlp_subs=getattr(cfg, "use_dlp_subs", False),
         use_hook_glitch=cfg.use_hook_glitch,

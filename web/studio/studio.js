@@ -256,6 +256,18 @@ el('local').onclick = () => mode(false);
 el('remote').onclick = () => mode(true);
 el('minus').onclick = () => el('count').stepDown();
 el('plus').onclick = () => el('count').stepUp();
+function updateLayout() {
+  const portrait = el('create').elements.ratio.value === '9:16';
+  show('portrait-layout', portrait);
+  el('gaming').disabled = el('gaming').hidden = !portrait || el('layout').value !== 'gaming-split';
+  const face = el('top-percent');
+  text('gaming-share', face.value && face.validity.valid
+    ? `Facecam ${face.valueAsNumber}% · Gameplay ${100 - face.valueAsNumber}%` : '');
+}
+el('top-percent').oninput = updateLayout;
+el('layout').onchange = updateLayout;
+for (const ratio of el('create').elements.ratio) ratio.onchange = updateLayout;
+updateLayout();
 el('subtitles').onchange = () => { el('use_karaoke_effect').disabled = !el('subtitles').checked; };
 el('file').onchange = () => {
   text('filename', el('file').files[0]?.name || 'Pilih atau seret video ke sini');
@@ -267,6 +279,12 @@ el('create').onsubmit = async event => {
   if (busy) return;
   const file = el('file').disabled ? null : el('file').files[0];
   const options = { max_clips: Number(el('count').value), aspect_ratio: el('create').elements.ratio.value };
+  if (!el('gaming').disabled) {
+    options.layout = 'gaming-split';
+    options.facecam_roi = el('facecam').value.trim() || 'auto';
+    options.top_ratio = Number(el('top-percent').value) / 100;
+    options.game_crop = el('game-crop').value;
+  }
   for (const input of el('create').querySelectorAll('[type=checkbox]')) {
     options[input.id] = !input.disabled && input.checked;
   }

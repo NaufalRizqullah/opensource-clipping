@@ -19,6 +19,10 @@ function NewJob() {
   // Config
   const [clips, setClips] = useState(7)
   const [ratio, setRatio] = useState('9:16')
+  const [facecam, setFacecam] = useState('')
+  const [topPercent, setTopPercent] = useState('35')
+  const [gameCrop, setGameCrop] = useState('1:1')
+  const gaming = ratio === 'gaming-split'
   const [source, setSource] = useState('youtube')
   const [fontStyle, setFontStyle] = useState('HORMOZI')
   const [whisperModel, setWhisperModel] = useState('large-v3')
@@ -63,7 +67,12 @@ function NewJob() {
       
       const config = reuseJob.config || {}
       if (config.clips !== undefined) setClips(config.clips)
-      if (config.ratio !== undefined) setRatio(config.ratio)
+      if (config.layout === 'gaming-split') {
+        setRatio('gaming-split')
+        setFacecam(config.facecam_roi === 'auto' ? '' : config.facecam_roi || '')
+        setTopPercent(String(Math.round((config.top_ratio ?? 0.35) * 100)))
+        setGameCrop(config.game_crop || '1:1')
+      } else if (config.ratio !== undefined) setRatio(config.ratio)
       if (config.font_style !== undefined) setFontStyle(config.font_style)
       if (config.whisper_model !== undefined) setWhisperModel(config.whisper_model)
       if (config.whisper_device !== undefined) setWhisperDevice(config.whisper_device)
@@ -133,7 +142,11 @@ function NewJob() {
         ...(mode === 'url' ? { url: url.trim() } : { upload_filename: uploadFilename }),
         source,
         clips,
-        ratio,
+        ratio: gaming ? '9:16' : ratio,
+        ...(gaming && {
+          layout: 'gaming-split', facecam_roi: facecam.trim() || 'auto',
+          top_ratio: Number(topPercent) / 100, game_crop: gameCrop,
+        }),
         font_style: fontStyle,
         whisper_model: whisperModel,
         whisper_device: whisperDevice,
@@ -287,12 +300,35 @@ function NewJob() {
               <label className="form-label">Aspect Ratio</label>
               <select className="form-select" value={ratio} onChange={(e) => setRatio(e.target.value)}>
                 <option value="9:16">9:16 (Vertical — TikTok/Reels)</option>
+                <option value="gaming-split">9:16 · Gaming Split</option>
                 <option value="16:9">16:9 (Horizontal)</option>
                 <option value="1:1">1:1 (Square)</option>
                 <option value="3:4">3:4</option>
                 <option value="4:5">4:5</option>
               </select>
             </div>
+            {gaming && <>
+              <div className="form-group">
+                <label className="form-label" htmlFor="facecam">Facecam in source pixels (x:y:width:height)</label>
+                <input id="facecam" className="form-input" placeholder="auto or 24:480:400:240"
+                  pattern="auto|[0-9]+(:[0-9]+){3}" maxLength={27} value={facecam} onChange={e => setFacecam(e.target.value)} />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="topPercent">Facecam height (%)</label>
+                <input id="topPercent" className="form-input" type="number" min="1" max="99" required
+                  value={topPercent} onChange={e => setTopPercent(e.target.value)} />
+                <output htmlFor="topPercent">
+                  {Number.isInteger(Number(topPercent)) && topPercent > 0 && topPercent < 100
+                    ? `Facecam ${topPercent}% · Gameplay ${100 - topPercent}%` : ''}
+                </output>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="gameCrop">Center crop for gameplay</label>
+                <select id="gameCrop" className="form-select" value={gameCrop} onChange={e => setGameCrop(e.target.value)}>
+                  <option>1:1</option><option>3:4</option>
+                </select>
+              </div>
+            </>}
             <div className="form-group">
               <label className="form-label">Font Style</label>
               <select className="form-select" value={fontStyle} onChange={(e) => setFontStyle(e.target.value)}>

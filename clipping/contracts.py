@@ -11,6 +11,36 @@ from urllib.parse import urlsplit
 
 __version__ = "1.18.0.dev1"
 SCHEMA_VERSION = 1
+DEFAULT_TOP_RATIO = 0.35
+
+
+def parse_facecam_roi(value: str) -> tuple[int, int, int, int] | None:
+    """Coordinates are in decoded source pixels, before the output is resized."""
+    if value == "auto":
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,6}(?::[0-9]{1,6}){3}", value):
+        raise ValueError("--facecam-roi harus auto atau x:y:lebar:tinggi dalam piksel.")
+    x, y, width, height = map(int, value.split(":"))
+    if min(width, height) < 2:
+        raise ValueError("Lebar dan tinggi facecam minimal 2 piksel.")
+    return x, y, width, height
+
+
+def validate_layout(layout, ratio, facecam_roi, top_ratio, game_crop, *, other_camera=False):
+    """Check the same media options in the CLI, both Studio APIs and Python."""
+    if layout not in ("standard", "gaming-split"):
+        raise ValueError("Layout tidak didukung.")
+    if layout == "gaming-split" and (ratio != "9:16" or other_camera):
+        raise ValueError("gaming-split memerlukan rasio 9:16 tanpa mode kamera lain.")
+    if type(top_ratio) not in (int, float) or not 0 < top_ratio < 1:
+        raise ValueError("--top-ratio harus lebih dari 0 dan kurang dari 1.")
+    if game_crop not in ("1:1", "3:4"):
+        raise ValueError("--game-crop harus 1:1 atau 3:4.")
+    parse_facecam_roi(facecam_roi)
+    # Standard jobs saved before the split changed carried the old default of 0.4.
+    if layout == "standard" and (facecam_roi != "auto" or top_ratio not in (DEFAULT_TOP_RATIO, 0.4)
+                                 or game_crop != "1:1"):
+        raise ValueError("Opsi facecam dan gameplay memerlukan --layout gaming-split.")
 
 
 class ClipError(Exception):
@@ -49,6 +79,10 @@ class ClipRequest:
     use_karaoke_effect: bool = True
     video_scale_algo: str = "lanczos"
     schema_version: int = SCHEMA_VERSION
+    layout: str = "standard"
+    facecam_roi: str = "auto"
+    top_ratio: float = DEFAULT_TOP_RATIO
+    game_crop: str = "1:1"
 
     def __post_init__(self):
         if type(self.schema_version) is not int or self.schema_version != SCHEMA_VERSION:
@@ -59,6 +93,10 @@ class ClipRequest:
             raise ClipError("INVALID_REQUEST", "configure", "source_platform tidak didukung.")
         if self.aspect_ratio not in ("9:16", "16:9", "1:1", "3:4", "4:5"):
             raise ClipError("INVALID_REQUEST", "configure", "aspect_ratio tidak didukung.")
+        try:
+            validate_layout(self.layout, self.aspect_ratio, self.facecam_roi, self.top_ratio, self.game_crop)
+        except ValueError as exc:
+            raise ClipError("INVALID_REQUEST", "configure", str(exc)) from None
         if self.video_scale_algo not in ("lanczos", "bicubic", "bilinear", "area"):
             raise ClipError("INVALID_REQUEST", "configure", "video_scale_algo tidak didukung.")
         for name in ("subtitles", "use_dlp_subs", "use_hook_glitch", "use_auto_bgm",

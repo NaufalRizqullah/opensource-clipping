@@ -472,6 +472,10 @@ python main.py --help
 | `--gemini-model` | `gemini-3-flash-preview` | Gemini model name |
 | `--gemini-fallback-model` | `gemini-2.5-flash` | Gemini fallback model name if main model fails |
 | `--load-gemini-json` | `False` | Load the saved `gemini_response.json` from the output directory to bypass the Gemini API call |
+| `--layout` | `standard` | Use `gaming-split` for facecam above gameplay in a 9:16 video |
+| `--facecam-roi` | `auto` | Detect a stable webcam near either side or provide `x:y:width:height` in source pixels |
+| `--top-ratio` | `0.4` | Fraction of the output height used for the facecam, between 0 and 1 exclusive |
+| `--game-crop` | `1:1` | Center crop the gameplay to `1:1` or `3:4` before fitting the lower panel |
 | `--split-screen` | `False` | Enable split-screen mode for podcasts (9:16 only, requires `HF_TOKEN`). Supports 3+ speakers across multiple scenes |
 | `--dynamic-split` | `False` | Automatically switch between full-screen and split-screen based on activity (requires `--split-screen`) |
 | `--split-trigger` | `diarization` | Trigger for splitting: `diarization` (audio-based) or `face` (visual count) |
@@ -507,6 +511,28 @@ OpenSource Clipping supports **5 output aspect ratios**. All vertical/square rat
 
 > [!NOTE]
 > When using `16:9` output with a non-16:9 source (e.g., vertical video), the system applies **letterboxing** (black bars) to preserve the original proportions instead of stretching.
+
+## Gaming Split
+
+Turn one recording with an embedded webcam into a vertical clip. In Studio, select **9:16 · Gaming Split** under **Aspect Ratio**. In Managed Studio, select **9:16** and choose **Gaming Split** under **Tata letak**. Leave the facecam field blank for automatic detection.
+
+```bash
+python main.py --url "VIDEO_URL" --layout gaming-split --game-crop 1:1 --no-broll
+```
+
+For manual framing, open the [local crop preview](docs/studio/gaming-crop.html) in a browser. Pick a local recording at the same resolution as the source used for rendering. Scrub to a gameplay frame, drag around the webcam and copy the coordinates into Studio or the CLI. The preview runs locally. The example below assumes a 1920×1080 recording with a 400×240 camera at x=24, y=480.
+
+```bash
+python main.py --url "VIDEO_URL" --source-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi 24:480:400:240 --top-ratio 0.40 --game-crop 3:4 --no-broll
+```
+
+The default 1080×1920 canvas gives the camera 768 pixels and gameplay 1152 pixels of height. The game crop starts at the center of the original frame. On a 1920×1080 source, `1:1` takes 1080×1080 at x=420 and `3:4` takes 810×1080 at x=555. The renderer trims this crop to fill the lower panel without stretching. A small webcam may look soft when enlarged. B-roll, if enabled, covers only the lower panel.
+
+Automatic framing centers the entire detected webcam in the upper panel and fills any remaining space with a blurred copy of the camera. Manual framing fills the upper panel by trimming the selection as shown in the crop preview.
+
+Auto mode uses MediaPipe from the render dependencies. For YOLO, install the optional `yolo` extra and pass `--face-detector yolo`. The detector looks for a stable face near a side of the frame and checks for webcam borders. It holds one crop across each highlight, including its same-source hook and trimmed segments, then checks again for the next highlight. If detection fails or two candidates compete, the clip uses a single centered 9:16 crop. Use manual coordinates for a group camera, a centered overlay, or an incorrect detection. A camera that moves mid-clip can leave the crop.
+
+Python callers can pass `layout="gaming-split"`, `facecam_roi="auto"`, `top_ratio=0.4` and `game_crop="3:4"` to `ClipRequest`. Leave podcast split, camera switching and director preview modes off.
 
 ## 🎙️ Podcast Modes
 

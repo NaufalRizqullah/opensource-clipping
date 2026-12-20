@@ -160,12 +160,32 @@
                                     <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.ratio">Aspect Ratio</span></label>
                                     <select id="input-ratio" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 text-slate-900 dark:text-white">
                                         <option value="9:16" data-i18n="new.vertical">9:16 (Vertical — Reels)</option>
+                                        <option value="gaming-split">9:16 · Gaming Split</option>
                                         <option value="16:9" data-i18n="new.horizontal">16:9 (Horizontal)</option>
                                         <option value="1:1" data-i18n="new.square">1:1 (Square)</option>
                                         <option value="3:4">3:4</option>
                                         <option value="4:5">4:5</option>
                                     </select>
                                 </div>
+                                <fieldset id="gaming-fields" class="space-y-3 rounded-xl bg-slate-50 dark:bg-slate-900 p-3 text-sm" hidden disabled>
+                                    <label class="block" for="input-facecam" data-i18n="new.facecam">Facecam area in source pixels</label>
+                                    <input id="input-facecam" placeholder="auto" pattern="auto|[0-9]+(:[0-9]+){3}" maxlength="27"
+                                        class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+                                    <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="new.facecamHelp">Leave blank for auto or enter x:y:width:height, e.g. 24:480:400:240.</p>
+                                    <a href="gaming-crop.html" target="_blank" rel="noopener" class="block text-xs text-brand-600 dark:text-brand-400 underline" data-i18n="new.cropTool">Select a facecam from a local video</a>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <label><span data-i18n="new.topRatio">Facecam (%)</span>
+                                            <input id="input-top" type="number" min="1" max="99" value="35" required
+                                                class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+                                        </label>
+                                        <label><span data-i18n="new.gameCrop">Game crop</span>
+                                            <select id="input-crop" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+                                                <option>1:1</option><option>3:4</option>
+                                            </select>
+                                        </label>
+                                    </div>
+                                    <output id="gaming-share" for="input-top" class="block text-xs text-slate-500 dark:text-slate-400"></output>
+                                </fieldset>
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.font">Font Style</span></label>
                                     <select id="input-font" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 text-slate-900 dark:text-white">
@@ -299,6 +319,18 @@
         lucide.createIcons();
 
         let currentMode = 'url';
+
+        const ratioInput = document.getElementById('input-ratio');
+        const gamingFields = document.getElementById('gaming-fields');
+        const facePercent = document.getElementById('input-top');
+        function updateGamingFields() {
+            gamingFields.disabled = gamingFields.hidden = ratioInput.value !== 'gaming-split';
+            document.getElementById('gaming-share').value = facePercent.value && facePercent.validity.valid
+                ? `Facecam ${facePercent.valueAsNumber}% · Gameplay ${100 - facePercent.valueAsNumber}%` : '';
+        }
+        facePercent.addEventListener('input', updateGamingFields);
+        ratioInput.addEventListener('change', updateGamingFields);
+        updateGamingFields();
 
         // Feature toggles config
         const TOGGLES = [
@@ -506,12 +538,18 @@
                 const payload = {
                     source: document.getElementById('input-source').value,
                     clips: parseInt(document.getElementById('input-clips').value) || 7,
-                    ratio: document.getElementById('input-ratio').value,
+                    ratio: gamingFields.disabled ? ratioInput.value : '9:16',
                     font_style: document.getElementById('input-font').value,
                     whisper_model: document.getElementById('input-whisper').value,
                     whisper_device: document.getElementById('input-device').value,
                     ai_provider: document.getElementById('input-ai').value,
                 };
+                if (!gamingFields.disabled) {
+                    payload.layout = 'gaming-split';
+                    payload.facecam_roi = document.getElementById('input-facecam').value.trim() || 'auto';
+                    payload.top_ratio = facePercent.valueAsNumber / 100;
+                    payload.game_crop = document.getElementById('input-crop').value;
+                }
                 if (payload.ai_provider === 'vllm') {
                     if (payload.whisper_device === 'cpu') payload.whisper_compute_type = 'int8';
                     if (vllmModel) payload.vllm_model = vllmModel;

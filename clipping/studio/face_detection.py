@@ -22,6 +22,8 @@ from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
+from clipping import gaming_split
+
 FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
@@ -99,6 +101,113 @@ def get_face_detector(cfg):
         _FACE_DETECTOR = detector
 
     return _FACE_DETECTOR
+
+
+def load_yolo(cfg):
+    from ultralytics import YOLO
+
+    if not os.path.exists(cfg.file_yolo_model):
+        print(f"   📥 Mendownload YOLOv8 Face Model ({cfg.yolo_size})...")
+        urllib.request.urlretrieve(cfg.url_yolo_model, cfg.file_yolo_model)
+    return YOLO(cfg.file_yolo_model)
+
+
+def face_boxes(frame, detector, backend):
+    """All detections as x, y, width, height in the supplied frame."""
+    if backend == "yolo":
+        results = detector(frame, verbose=False)
+        if results:
+            for x1, y1, x2, y2 in results[0].boxes.xyxy.cpu().numpy():
+                yield x1, y1, x2 - x1, y2 - y1
+    else:
+        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        for detection in detector.detect(image).detections:
+            box = detection.bounding_box
+            yield box.origin_x, box.origin_y, box.width, box.height
+
+
+def _overlay_edges(frames, center, cross, size, half_span, start, length):
+    """Find the strongest persistent lines around the face, including flush overlays."""
+    low = max(0, round(cross - half_span))
+    high = round(cross + half_span)
+    limit = frames[0].shape[1]
+    first = max(0, round(center - 3 * size))
+    stop = min(limit, round(center + 3 * size))
+    if stop - first < 4 or high <= low:
+        return start, start + length
+
+    scores = []
+    for frame in frames:
+        strip = frame[low:high, first:stop]
+        # Video compression softens the step over several pixels. Use a wider
+        # baseline to find it and a one-pixel baseline to pin down its location.
+        # Capping the contrast lets a long border beat a short bright detail.
+        near = cv2.absdiff(strip[:, 1:], strip[:, :-1]).max(axis=2)
+        wide = cv2.absdiff(strip[:, 3:], strip[:, :-3]).max(axis=2)
+        contrast_cap = 45
+        score = np.minimum(near, contrast_cap).mean(axis=0)
+        score[1:-1] = 0.3 * score[1:-1] + 0.7 * np.minimum(wide, contrast_cap).mean(axis=0)
+        score /= contrast_cap
+        scores.append(score)
+    support = np.median(scores, axis=0)
+    positions = np.arange(first + 1, stop)
+
+    def strongest(side):
+        eligible = (positions - center) * side > 0.62 * size
+        peaks = np.flatnonzero(eligible & (support >= 0.65))
+        if not len(peaks):
+            return None
+        return int(positions[peaks[np.argmax(support[peaks])]])
+
+    left, right = strongest(-1), strongest(1)
+    # A webcam against the video edge has no outside pixels there. Extend
+    # to that edge only when the opposite border supports this placement.
+    anchor = start + length / 2
+    if left is None and right is not None and abs(2 * anchor - right) <= 0.4 * size:
+        left = 0
+    if right is None and left is not None and abs(2 * anchor - left - limit) <= 0.4 * size:
+        right = limit
+    if left is None or right is None:
+        return start, start + length
+    return left, right
+
+
+def refine_facecam(roi, frames):
+    """Measure the overlay across a broad band, not just the center of the face."""
+    if roi is None or len(frames) < 2:
+        return roi
+    x, y, w, h = roi
+    cx, cy, size = x + w / 2, y + h * 0.43, h / 2.2
+    left, right = _overlay_edges(frames, cx, cy, size, 0.90 * size, x, w)
+    top, bottom = _overlay_edges([f.swapaxes(0, 1) for f in frames], cy, cx, size, 1.25 * size, y, h)
+    if 0.75 <= (right - left) / (bottom - top) <= 2.5:
+        return gaming_split.Rect(left, top, right - left, bottom - top)
+    return roi
+
+
+def locate_facecam(cfg, source, start, end):
+    """Estimate once per highlight, so a later highlight can use a new overlay."""
+    detector = load_yolo(cfg) if cfg.face_detector == "yolo" else get_face_detector(cfg)
+    cap = cv2.VideoCapture(cfg.file_video_asli)
+    count = min(12, max(5, math.ceil(end - start)))
+    samples, boundaries = [], []
+    try:
+        windows = list(gaming_split.side_windows(*source))
+        for i in range(count):
+            t = start + (end - start) * (i + 0.5) / count
+            cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+            ok, frame = cap.read()
+            boxes = []
+            if ok:
+                if i in (0, count // 2, count - 1):
+                    boundaries.append(frame)
+                for window in windows:
+                    for x, y, w, h in face_boxes(window.pixels(frame), detector, cfg.face_detector):
+                        boxes.append((window.x + x, window.y + y, w, h))
+            samples.append(boxes)
+    finally:
+        cap.release()
+    return refine_facecam(gaming_split.stable_facecam(samples, source), boundaries)
 
 
 def estimate_speaker_count_from_video(video_path: str, cfg) -> int:

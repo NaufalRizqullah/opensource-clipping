@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+from clipping.contracts import DEFAULT_TOP_RATIO, validate_layout
+
 
 def load_cli_environment():
     """Legacy CLI and Studio entry points opt in to reading .env."""
@@ -237,6 +239,10 @@ _RUNTIME_DEFAULTS = dict(
     tiktok=False,
     clips=JUMLAH_CLIP,
     ratio=PILIHAN_RASIO,
+    layout="standard",
+    facecam_roi="auto",
+    top_ratio=DEFAULT_TOP_RATIO,
+    game_crop="1:1",
     source_height=DOWNLOAD_SOURCE_HEIGHT,
     render_height=str(RENDER_OUTPUT_HEIGHT),
     words_per_sub=MAX_KATA_PER_SUBTITLE,
@@ -334,6 +340,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="🎬 OpenSource Clipping — AI Auto-Clipper & Teaser Generator",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog='Example: python main.py --url "VIDEO_URL" --layout gaming-split '
+               '--facecam-roi 24:480:400:240 --game-crop 3:4',
     )
 
     # --- Pengaturan utama ---
@@ -380,6 +388,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "--render-height",
         help="Target output height for the render. Use 'source' to match the source video height, or a number (e.g. 1080, 1440).",
     )
+
+    gaming = p.add_argument_group("Gaming split (9:16)")
+    gaming.add_argument("--layout", choices=["standard", "gaming-split"],
+                        help="Show the streamer above a center crop of the gameplay.")
+    gaming.add_argument("--facecam-roi", metavar="auto|X:Y:W:H",
+                        help="Detect a stable side webcam or crop this rectangle in source pixels.")
+    gaming.add_argument("--top-ratio", type=float,
+                        help="Facecam share of the canvas height (0 < fraction < 1). Gameplay gets the rest.")
+    gaming.add_argument("--game-crop", choices=["1:1", "3:4"],
+                        help="Center crop of the source before filling the bottom panel.")
 
     # --- Konten & Hook ---
     p.add_argument(
@@ -822,6 +840,12 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
     # Validate: --url is required
     if not args.url:
         parser.error("--url is required.")
+    try:
+        validate_layout(args.layout, args.ratio, args.facecam_roi, args.top_ratio, args.game_crop,
+                        other_camera=args.split_screen or args.camera_switch or args.dynamic_split
+                        or args.dev_mode or args.dev_mode_with_output or args.dev_mode_with_output_merge)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.vllm_shortlist and (args.ai_provider != "vllm" or args.clips != 1):
         parser.error("--vllm-shortlist requires --ai-provider vllm and --clips 1.")
 
@@ -906,6 +930,10 @@ def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
         cleanup_source=args.cleanup_source,
         jumlah_clip=args.clips,
         pilihan_rasio=args.ratio,
+        layout=args.layout,
+        facecam_roi=args.facecam_roi,
+        top_ratio=args.top_ratio,
+        game_crop=args.game_crop,
         download_source_height=args.source_height,
         render_output_height=args.render_height,
         # Konten & Hook

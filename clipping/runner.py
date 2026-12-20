@@ -111,6 +111,21 @@ def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, in
             yt_cookies=getattr(cfg, "yt_cookies", None),
         )
 
+    # Fail before transcription/AI if the manual rectangle does not fit the download.
+    if getattr(cfg, "layout", "standard") == "gaming-split" and cfg.facecam_roi != "auto":
+        import cv2
+        from .contracts import ClipError, parse_facecam_roi
+        from .gaming_split import check_bounds
+
+        cap = cv2.VideoCapture(cfg.file_video_asli)
+        try:
+            source = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            check_bounds(parse_facecam_roi(cfg.facecam_roi), source)
+        except ValueError as exc:
+            raise ClipError("INVALID_REQUEST", "configure", str(exc)) from None
+        finally:
+            cap.release()
+
     # Step 2 — Transcribe
     checkpoint("transcribe", "Menyiapkan transkrip", 20)
     transkrip_lengkap = ""

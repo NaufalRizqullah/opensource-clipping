@@ -8,7 +8,9 @@ import enum
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from clipping.contracts import DEFAULT_TOP_RATIO, validate_layout
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +87,10 @@ class JobCreateRequest(BaseModel):
     # Main settings
     clips: int = Field(7, ge=1, le=30, description="Number of clips to generate")
     ratio: AspectRatio = Field(AspectRatio.RATIO_9_16, description="Output aspect ratio")
+    layout: str = "standard"
+    facecam_roi: str = "auto"
+    top_ratio: float = Field(DEFAULT_TOP_RATIO, strict=True)
+    game_crop: str = "1:1"
     source_height: str = Field("max", description="Source download max height")
     render_height: str = Field("1080", description="Target output height")
 
@@ -139,6 +145,12 @@ class JobCreateRequest(BaseModel):
     )
     face_detector: FaceDetector = FaceDetector.MEDIAPIPE
     load_gemini_json: bool = False
+
+    @model_validator(mode="after")
+    def check_layout(self):
+        validate_layout(self.layout, self.ratio, self.facecam_roi, self.top_ratio, self.game_crop,
+                        other_camera=self.use_split_screen or self.use_camera_switch)
+        return self
 
     @field_validator("upload_filename")
     @classmethod

@@ -11,14 +11,10 @@ import subprocess
 import textwrap
 import time
 import urllib.parse
-import urllib.request
 
 import cv2
-import mediapipe as mp
 import numpy as np
 import requests
-from mediapipe.tasks import python as mp_python
-from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
@@ -57,6 +53,18 @@ crop_center_broll = broll.crop_center_broll
 face_detection = _load_studio_internal_module("face_detection.py", "clipping_studio_face_detection")
 get_face_detector = face_detection.get_face_detector
 
+
+def _draw_facecam(panel, camera, target, cfg):
+    """Center the undistorted camera and extend its colors into any unused space."""
+    height, width = panel.shape[:2]
+    if target.width != width or target.height != height:
+        # Blur a tiny copy so the padding stays inexpensive even at 1080p.
+        small = cv2.resize(camera, (48, 32), interpolation=cv2.INTER_AREA)
+        background = cv2.GaussianBlur(small, (0, 0), 3)
+        cv2.resize(background, (width, height), dst=panel)
+    target.pixels(panel)[:] = _resize_frame(camera, (target.width, target.height), cfg)
+
+
 def buat_video_hybrid(
     input_video,
     output_video,
@@ -66,6 +74,9 @@ def buat_video_hybrid(
     cfg,
     broll_data=None,
     label="Hybrid",
+    *,
+    gaming_plan=None,
+    video_encoder=None,
 ):
     """
     Render a hybrid video combining main footage and b-roll with dynamic panning based on face tracking.
@@ -79,6 +90,8 @@ def buat_video_hybrid(
         cfg: Configuration object for parameters like deadzones and smoothing factors.
         broll_data (list, optional): Metadata dicts of B-roll timing to overlay.
         label (str, optional): The UI label used for rendering progress output.
+        gaming_plan: Fixed source crops shared by the clip's hook and main segments.
+        video_encoder: Reuse a previously selected encoder for multiple render passes.
 
     Returns:
         callable: A lambda `get_x_final(t)` which returns the dynamic X crop position given a timestamp `t`.
@@ -107,21 +120,14 @@ def buat_video_hybrid(
     # SNAP_THRESHOLD   = 0.30  # [NEW; NOT USED] Jika wajah lompat > 30% lebar layar, anggap ganti orang (Hard Cut)
     # =======================================================
 
-    video_encoder = detect_video_encoder(cfg)
+    if video_encoder is None:
+        video_encoder = detect_video_encoder(cfg)
 
-    yolo_model = None
-    detector = None
-    if cfg.face_detector == "yolo":
-        if not os.path.exists(cfg.file_yolo_model):
-            print(f"   📥 Mendownload YOLOv8 Face Model ({cfg.yolo_size})...")
-            import urllib.request
-
-            urllib.request.urlretrieve(cfg.url_yolo_model, cfg.file_yolo_model)
-        from ultralytics import YOLO
-
-        yolo_model = YOLO(cfg.file_yolo_model)
-    else:
-        detector = get_face_detector(cfg)
+    skip_tracking = gaming_plan is not None or (
+        getattr(cfg, "static_crop", False) and rasio in ["1:1", "3:4", "4:5"]
+    )
+    if not skip_tracking:
+        detector = face_detection.load_yolo(cfg) if cfg.face_detector == "yolo" else get_face_detector(cfg)
 
     cap = cv2.VideoCapture(input_video)
     orig_fps = cap.get(cv2.CAP_PROP_FPS)
@@ -147,8 +153,6 @@ def buat_video_hybrid(
     raw_data = []
     current_time = 0.0
     last_detect_percent = -1
-    
-    skip_tracking = getattr(cfg, "static_crop", False) and rasio in ["1:1", "3:4", "4:5"]
 
     if skip_tracking:
         print(f"🧠 {label} - Static Crop aktif (tanpa face tracking)...", flush=True)
@@ -161,40 +165,13 @@ def buat_video_hybrid(
         if not ret:
             break
 
-
         face_box = None
-
-        if cfg.face_detector == "yolo":
-            yolo_results = yolo_model(frame, verbose=False)
-            if yolo_results and len(yolo_results[0].boxes) > 0:
-                boxes = yolo_results[0].boxes.xyxy.cpu().numpy()
-                areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
-                largest_idx = areas.argmax()
-                x1, y1, x2, y2 = boxes[largest_idx]
-                center_x = x1 + (x2 - x1) / 2
-                center_y = y1 + (y2 - y1) / 2
-                face_box = (x1, y1, x2, y2)
-        else:
-            results = detector.detect(
-                mp.Image(
-                    image_format=mp.ImageFormat.SRGB,
-                    data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
-                )
-            )
-
-            if results.detections:
-                largest_face = max(
-                    results.detections,
-                    key=lambda d: d.bounding_box.width * d.bounding_box.height,
-                ).bounding_box
-                center_x = largest_face.origin_x + (largest_face.width / 2)
-                center_y = largest_face.origin_y + (largest_face.height / 2)
-                face_box = (
-                    largest_face.origin_x,
-                    largest_face.origin_y,
-                    largest_face.origin_x + largest_face.width,
-                    largest_face.origin_y + largest_face.height,
-                )
+        largest = max(face_detection.face_boxes(frame, detector, cfg.face_detector),
+                      key=lambda box: box[2] * box[3], default=None)
+        if largest is not None:
+            x, y, w, h = largest
+            center_x, center_y = x + w / 2, y + h / 2
+            face_box = (x, y, x + w, y + h)
 
         raw_data.append(
             {
@@ -280,7 +257,15 @@ def buat_video_hybrid(
                 break
 
             # --- 1. ALWAYS CREATE CROPPED OUTPUT ---
-            if _is_vertical_ratio(rasio):
+            if gaming_plan is not None:
+                top = gaming_plan.top
+                frame_normal = np.empty((base_out_h, base_out_w, 3), dtype=frame_utama.dtype)
+                if top:
+                    _draw_facecam(frame_normal[:top], gaming_plan.camera.pixels(frame_utama),
+                                  gaming_plan.camera_target, cfg)
+                frame_normal[top:] = _resize_frame(
+                    gaming_plan.game.pixels(frame_utama), (base_out_w, base_out_h - top), cfg)
+            elif _is_vertical_ratio(rasio):
                 # Vertical/square ratios: face-tracked crop
                 cx_base, cy_base = _get_pos(t)
                 x1_crop = int(max(0, min(cx_base - crop_w // 2, width - crop_w)))
@@ -373,7 +358,10 @@ def buat_video_hybrid(
                     cv2.putText(frame_dev, line, (40, 60 + i*35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
 
             # --- 3. B-ROLL OVERLAY OVER NORMAL FRAME ---
-            if broll_caps:
+            if broll_caps and gaming_plan is not None:
+                game = frame_terpilih[gaming_plan.top:]
+                game[:] = broll.composite(game, broll_caps, t)
+            elif broll_caps:
                 frame_terpilih = broll.composite(frame_terpilih, broll_caps, t)
 
             # --- 4. WATERMARK OVERLAY ---

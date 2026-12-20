@@ -94,6 +94,13 @@ header { background: white; border-bottom: 1px solid var(--line) }
 .ratios label:nth-child(3) i { width: 19px; height: 19px }
 .ratios label:nth-child(4) i { width: 18px; height: 22px }
 .ratios label:nth-child(5) i { width: 16px; height: 22px }
+#portrait-layout { margin: 0 0 18px }
+#portrait-layout :is(input,select) {
+  display: block; width: 100%; margin-top: 6px; padding: 9px 12px; border-radius: 9px;
+  font: inherit; color: var(--ink); background: white; border: 1px solid #cdd2e0
+}
+#gaming { background: var(--soft); padding: 14px; border-radius: 12px; margin-top: 12px }
+#gaming div { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px,1fr)); gap: 12px; margin-top: 12px }
 .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 30px; padding: 15px 0; border-top: 1px solid var(--line) }
 .toggles label { display: flex; align-items: center; justify-content: space-between; cursor: pointer }
 .toggles input { appearance: none; width: 36px; height: 21px; border-radius: 20px; background: #ccd0dd; padding: 3px; margin: 0 }
