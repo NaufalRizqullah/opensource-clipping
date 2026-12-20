@@ -99,7 +99,7 @@ def test_mixed_manifest_keeps_failed_row_but_only_success_can_upload(pipeline, c
         ("googleapiclient.http", "MediaFileUpload"), ("requests", "post"),
     ]:
         monkeypatch.setitem(sys.modules, name, SimpleNamespace(**{symbol: None}))
-    for package in ("youtube_uploader", "facebook_uploader"):
+    for package in ("extension/uploader/youtube", "extension/uploader/facebook"):
         uploader = load_module(package, ROOT / package / "uploader.py")
         rows = uploader.load_json_file(path)
         assert [(r["rank"], r["status"]) for r in rows] == [(1, "success"), (2, "failed")]

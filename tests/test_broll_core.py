@@ -18,7 +18,7 @@ MEDIA = pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffpro
 
 @pytest.fixture(autouse=True)
 def agent(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(ROOT / "extension/agent/starwish/opensource-clipping"))
 
 
 @pytest.mark.parametrize("duration", [3, 4, 5])

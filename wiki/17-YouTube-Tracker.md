@@ -18,8 +18,10 @@ OpenSource Clipping includes a lightweight, local **YouTube Playlist Snapshot Tr
 The tracker features a clean, dark-mode web dashboard. To launch it, run:
 
 ```bash
-python youtube_tracker/server.py
+python extension/other/youtube_tracker/server.py
 ```
+
+The server loads `static/` from the extension. Update any shortcuts that still run `python youtube_tracker/server.py`. If `youtube_tracker/youtube_tracker.sqlite3` already exists at the repository root, Tracker keeps using it. No playlist or status migration is required.
 
 Then, open **http://127.0.0.1:8765** in your browser.
 
@@ -72,7 +74,7 @@ You can back up or export your tracking data from the Settings page:
 
 ## Database Schema Overview
 
-The SQLite database is located at `youtube_tracker/youtube_tracker.sqlite3`.
+Fresh installations store SQLite in `extension/other/youtube_tracker/data/youtube_tracker.sqlite3`.
 
 | Table | Purpose |
 |-------|---------|
@@ -85,4 +87,4 @@ The SQLite database is located at `youtube_tracker/youtube_tracker.sqlite3`.
 | `pull_run_videos` | The exact list of videos seen during a specific pull |
 | `settings` | Key-value store for UI settings and default flags |
 
-> **Resetting:** If you need to completely restart, you can delete `youtube_tracker/youtube_tracker.sqlite3`. A new empty database will be created the next time you start the server.
+> **Resetting:** Stop the server and back up the active database before resetting it. Check the path printed at startup.

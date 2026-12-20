@@ -21,7 +21,7 @@ SIZES = {
 
 @pytest.fixture
 def timing(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(ROOT / "extension/agent/starwish/opensource-clipping"))
     import caption_timing
 
     return caption_timing

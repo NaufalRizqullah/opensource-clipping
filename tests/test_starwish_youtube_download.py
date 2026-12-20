@@ -12,7 +12,7 @@ import pytest
 @pytest.fixture
 def downloader(monkeypatch):
     root = Path(__file__).resolve().parents[1]
-    monkeypatch.syspath_prepend(str(root / "starwish" / "opensource-clipping"))
+    monkeypatch.syspath_prepend(str(root / "extension/agent/starwish/opensource-clipping"))
     monkeypatch.syspath_prepend(str(root / "web" / "api"))
     return importlib.import_module("youtube_download")
 

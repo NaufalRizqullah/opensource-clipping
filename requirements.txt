@@ -10,10 +10,13 @@ opencv-python
 Pillow
 requests
 python-dotenv
+
+# YouTube uploader SDKs for the legacy full application install.
 google-api-python-client
 google-auth
 google-auth-oauthlib
 google-auth-httplib2
+
 ultralytics
 pyannote.audio
 torch

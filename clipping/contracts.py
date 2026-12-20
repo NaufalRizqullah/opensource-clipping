@@ -9,6 +9,7 @@ from typing import Literal, Mapping
 from urllib.parse import urlsplit
 
 
+__version__ = "1.18.0.dev1"
 SCHEMA_VERSION = 1
 
 

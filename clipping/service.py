@@ -10,6 +10,7 @@ from time import monotonic
 from typing import Callable
 
 from .contracts import (
+    __version__,
     Clip, ClipError, ClipFailure, ClipProgress, ClipRequest, ClipResult, ExecutionContext,
 )
 
@@ -19,15 +20,6 @@ _active_job = Lock()
 
 class _CallbackError(Exception):
     pass
-
-
-def _core_version() -> str:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("opensource-clipping")
-    except PackageNotFoundError:
-        return "1.12.0"  # pyproject.toml in a source checkout
 
 
 def _runtime_options(request: ClipRequest, context: ExecutionContext) -> dict:
@@ -208,7 +200,7 @@ def _result(context, rows, started, *, cancelled=False, interrupted=False) -> Cl
     elif not clips:
         status = "failed"
     return ClipResult(
-        job_id=context.job_id, core_version=_core_version(), status=status,
+        job_id=context.job_id, core_version=__version__, status=status,
         clips=clips, failures=failures, warnings=warnings,
         manifest_path=str(manifest) if rows and manifest.is_file() else None,
         metrics={"elapsed_seconds": round(monotonic() - started, 3),

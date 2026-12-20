@@ -37,7 +37,7 @@ Choose one of the following methods:
 pip install -r requirements.txt
 
 # Using uv (faster alternative)
-uv sync
+uv sync --extra runtime
 ```
 
 ### 3. Set Up API Keys

@@ -128,16 +128,15 @@ async def cancel_all_jobs() -> None:
     await asyncio.sleep(0)
 
 
-def _clips_from_manifest(job_id: str, manifest: list[dict]) -> list[ClipDetail]:
-    """Expose only successful, existing renderer outputs to the Studio."""
+def _clips_from_manifest(job_id: str, manifest: list[dict], result) -> list[ClipDetail]:
+    """Keep Studio metadata, but only publish artifacts verified by the engine."""
+    verified = {clip.rank: clip.artifacts["video"] for clip in result.clips} if result else {}
     clips = []
     for entry in manifest:
-        if entry.get("status") != "success" or not entry.get("video_exists", False):
+        if entry.get("rank") not in verified:
             continue
         try:
-            filename = os.path.basename(entry.get("output_file") or entry.get("video_path") or "")
-            if not filename:
-                continue
+            filename = os.path.basename(verified[entry["rank"]])
             clips.append(ClipDetail(
                 rank=entry.get("rank", 0), viral_score=entry.get("viral_score"),
                 title=entry.get("title_indonesia", ""), title_en=entry.get("title_inggris", ""),
@@ -177,12 +176,6 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
         if stage == "prepare":
             store.set_status(job_id, JobStatus.RENDERING)
             trace.begin("renderer_import")
-            trace.finish()
-            trace.begin("render_prepare")
-            store.update_progress(
-                job_id, step="render", step_number=6, total_steps=7,
-                message="Menyiapkan rendering...", percent=60.0,
-            )
             return
         if stage == "render":
             if trace.stage != "render" or not trace.active:
@@ -236,9 +229,9 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
                 job_id, step="diarization", step_number=5, total_steps=7,
                 message="Diarization gagal. Fallback ke mode biasa.", percent=58.0,
             )
-            trace.begin("render_prepare")
         elif name == "diarization_completed":
             trace.finish()
+        elif name == "render_prepare":
             trace.begin("render_prepare")
         elif name == "clip_started":
             log_event("clip_started", component="worker", job_id=job_id, stage="render",
@@ -303,7 +296,7 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
             is_cancelled=lambda: store.is_cancel_requested(job_id),
             on_clip=on_clip, on_event=on_event, on_exception=on_exception,
         )
-        clips = _clips_from_manifest(job_id, render_manifest)
+        clips = _clips_from_manifest(job_id, render_manifest, result)
         failed = max(len(result.failures), len(render_manifest) - len(clips))
         error = None
         if failed:
@@ -316,15 +309,14 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
         trace.terminal(terminal, count=len(clips))
     except JobCancelled:
         trace.finish("cancelled")
-        store.finish_job(job_id, clips=_clips_from_manifest(job_id, render_manifest))
+        store.finish_job(job_id, clips=[])
         trace.terminal("cancelled")
     except Exception as exc:
         if isinstance(exc, ClipError) and exc.code == "NO_HIGHLIGHTS":
             remove_empty_manifest()
-        failed = sum(
-            1 for row in render_manifest
-            if row.get("status") != "success" or not row.get("video_exists")
-        )
+        partial = exc.partial_result if isinstance(exc, ClipError) else None
+        clips = _clips_from_manifest(job_id, render_manifest, partial)
+        failed = len(render_manifest) - len(clips)
         error_msg = legacy_error(exc)
         if failed:
             error_msg = (f"{failed}/{len(render_manifest)} klip gagal dirender. "
@@ -332,7 +324,7 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
         finish_stage("failed", error=original_error)
         trace.terminal("failed", error=original_error)
         store.finish_job(
-            job_id, clips=_clips_from_manifest(job_id, render_manifest), error=error_msg,
+            job_id, clips=clips, error=error_msg,
         )
     finally:
         job_context.reset(token)

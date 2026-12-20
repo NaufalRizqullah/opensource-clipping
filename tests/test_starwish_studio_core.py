@@ -12,12 +12,12 @@ import sys
 import pytest
 import yaml
 
-from starwish.build_manual import SOURCE, build_manual
-from starwish.build_providers import build_providers
-from starwish.prepare_core import GENERATED, MODULES, build_full
+from extension.agent.starwish.build_manual import SOURCE, build_manual
+from extension.agent.starwish.build_providers import build_providers
+from extension.agent.starwish.prepare_core import GENERATED, MODULES, build_full
 
 
-CORE = SOURCE.parents[1] / "clipping"
+CORE = SOURCE.parents[3] / "clipping"
 
 
 def _workspace_config(install):
@@ -177,7 +177,7 @@ assert "clipping" not in sys.modules
                  "trim_core.py", "silence_trim.py", "speaker_core.py", "speaker_focus.py",
                  "broll_core.py", "broll_placement.py", "voiceover_core.py", "voiceover.py",
                  "thumbnail_core.py", "framing_core.py", "watermark.py", "watermark_core.py",
-                 "ai_settings.py", "clip_batch.py"):
+                 "ai_settings.py", "clip_batch.py", "contracts.py", "agent_adapter.py"):
         shutil.copyfile(package / name, workspace / name)
     pins = (package / "clipping_core.sha256").read_text(encoding="ascii")
     assert pins == (SOURCE / "clipping_core.sha256").read_text(encoding="ascii")
@@ -199,6 +199,13 @@ import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import studio_core, dynamic_split, video_quality, bgm
+import agent_adapter, contracts
+assert Path(contracts.__file__) == Path(sys.argv[1]) / "contracts.py"
+assert agent_adapter.contracts is contracts
+request = agent_adapter.request_for("source.mp4", 2, ratio="4:5")
+assert isinstance(request, contracts.ClipRequest) and request.schema_version == 1
+assert request.aspect_ratio == "4:5" and request.max_clips == 2
+assert "clipping.service" not in sys.modules and "clipping.engine" not in sys.modules
 import speaker_focus
 speakers = studio_core.speaker_module()
 assert Path(speakers.__file__) == Path(sys.argv[1]) / "speaker_core.py"

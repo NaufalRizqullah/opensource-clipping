@@ -21,6 +21,39 @@ from web.api import config_adapter, store, worker
 URL = "https://example.test/video"
 
 
+def test_cli_render_crash_preserves_source_even_after_one_saved_clip(pipeline, monkeypatch):
+    monkeypatch.chdir(pipeline.root)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    pipeline.state.clips = [{"rank": 1}, {"rank": 2}]
+    cfg = build_config(["--url", URL, "--cleanup-source"])
+
+    def crash_on_second():
+        if len(pipeline.calls.render) == 2:
+            raise RuntimeError("render interrupted")
+
+    pipeline.state.on_render = crash_on_second
+    with pytest.raises(clipping.ClipError) as error:
+        main._run_single_url(cfg, URL, "test")
+    assert error.value.code == "RENDER_FAILED"
+    assert [clip.rank for clip in error.value.partial_result.clips] == [1]
+    assert Path(cfg.file_video_asli).read_bytes() == b"video"
+
+
+@pytest.mark.parametrize("mixed", [True, False])
+def test_worker_hides_output_rejected_by_engine(pipeline, mixed):
+    pipeline.state.clips = [{"rank": 1}, {"rank": 2}] if mixed else [{"rank": 1}]
+    pipeline.state.results = [
+        {"rank": 1, "video_path": "missing.mp4", "video_exists": True, "status": "success"}
+    ]
+    if mixed:
+        pipeline.state.results.append(
+            {"rank": 2, "video_path": "clip #2.mp4", "video_exists": True, "status": "success"}
+        )
+    job = pipeline.run()
+    assert job["status"] == "failed"
+    assert [clip.rank for clip in job["clips"]] == ([2] if mixed else [])
+
+
 def _run_channel(pipeline, monkeypatch, channel):
     """Return status and manifest rows from one of the three public channels."""
     payload = dict(pipeline.payload)

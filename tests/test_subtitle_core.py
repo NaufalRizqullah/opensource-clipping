@@ -24,7 +24,7 @@ def load_module(name, relative):
 
 @pytest.fixture
 def engine(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(ROOT / "extension/agent/starwish/opensource-clipping"))
     monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=object))
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=object))
     return load_module("_subtitle_engine", "clipping/engine.py")

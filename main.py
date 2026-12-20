@@ -15,6 +15,7 @@ import os
 import sys
 import time
 
+from clipping import __version__
 from clipping.config import build_config, _make_url_slug, whisper_runtime_compute_type
 
 
@@ -146,7 +147,9 @@ def _run_single_url(cfg, url, version, idx=None, total=None, whisper_model_insta
     try:
         result = ClippingEngine().run(request, context=context)
     except ClipError as exc:
-        if exc.code not in ("NO_HIGHLIGHTS", "RENDER_FAILED"):
+        # A render exception may carry a partial manifest. It must still fail
+        # the URL and leave the original available for a retry.
+        if exc.code != "NO_HIGHLIGHTS":
             raise
         result = exc.partial_result
     manifest = _rows_from_result(result)
@@ -162,7 +165,7 @@ def _run_single_url(cfg, url, version, idx=None, total=None, whisper_model_insta
 def main():
     cfg = build_config(sys.argv[1:])
 
-    version = "1.15.0"
+    version = __version__
 
     # ── Normal Auto-Clip Mode ────────────────────────────────────────
     from clipping.providers.validation import validate_analysis_config

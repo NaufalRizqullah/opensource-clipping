@@ -1,0 +1,46 @@
+name: Python package
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare tools and populate the isolated installer cache
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install uv==0.8.14 -r requirements/requirements-test.txt
+          uv build --wheel --no-config --out-dir "$RUNNER_TEMP/dist"
+          wheel=$(find "$RUNNER_TEMP/dist" -name '*.whl' -print -quit)
+          uv pip install --only-binary :all: --target "$RUNNER_TEMP/media" \
+            -c requirements/constraints-wheel-test.txt "${wheel}[render]"
+      - name: Verify contracts, compatibility, wheel contents and CPU rendering offline
+        env:
+          UV_OFFLINE: "1"
+          PIP_NO_INDEX: "1"
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          PYTHON_DOTENV_DISABLED: "1"
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+          OSC_TEST_RENDER: "1"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          python -m pytest -q -m "not local_llm" \
+            tests/test_clipping_contracts.py tests/test_clipping_service.py \
+            tests/test_cli_compatibility.py tests/test_channel_equivalence.py \
+            tests/test_studio_notebook.py tests/test_cli_notebook_providers.py tests/test_cli_notebook_cookies.py \
+            tests/test_runner_compatibility.py tests/test_worker.py \
+            tests/test_managed.py tests/test_managed_studio.py tests/test_jobs.py tests/test_store.py \
+            tests/test_managed_billing.py tests/test_managed_ops.py \
+            tests/test_extension_compatibility.py tests/test_upload_launchers.py \
+            tests/test_tracker_migration.py tests/test_starwish_adapter.py tests/test_installed_package.py
+          node --test tests/studio.test.cjs

@@ -13,7 +13,7 @@ from clipping import thumbnail_core as covers
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENT = ROOT / "starwish" / "opensource-clipping"
+AGENT = ROOT / "extension/agent/starwish/opensource-clipping"
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
                                  reason="FFmpeg and ffprobe required")
 

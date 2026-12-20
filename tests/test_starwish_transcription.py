@@ -14,7 +14,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def agent_path(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
 
 
 @pytest.mark.parametrize("settings", [

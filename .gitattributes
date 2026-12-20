@@ -1,5 +1,5 @@
-starwish/opensource-clipping/install_*.sh text eol=lf
-starwish/opensource-clipping/*.sha256 text eol=lf
-starwish/opensource-clipping/*_download.py text eol=lf
-starwish/opensource-clipping/requirements-*.txt text eol=lf
-starwish/requirements-litellm.txt text eol=lf
+extension/agent/starwish/opensource-clipping/install_*.sh text eol=lf
+extension/agent/starwish/opensource-clipping/*.sha256 text eol=lf
+extension/agent/starwish/opensource-clipping/*_download.py text eol=lf
+extension/agent/starwish/opensource-clipping/requirements-*.txt text eol=lf
+extension/agent/starwish/requirements-litellm.txt text eol=lf

@@ -10,7 +10,7 @@ import pytest
 
 @pytest.fixture
 def vo(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
     import voiceover
     return voiceover
 

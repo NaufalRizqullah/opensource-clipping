@@ -8,8 +8,11 @@ The base `requirements.txt` stays at the repository root. Specialized pip profil
 | [requirements-kaggle.txt](requirements-kaggle.txt) | Isolated Kaggle Studio application with the shared constraints |
 | [requirements-kaggle-cpu.txt](requirements-kaggle-cpu.txt) | Kaggle application with the matching CPU Torch packages |
 | [requirements-test.txt](requirements-test.txt) | Lightweight dependencies for offline regression tests |
+| [constraints-wheel-test.txt](constraints-wheel-test.txt) | Python 3.12 CPU renderer verification in an isolated wheel installation |
 | [requirements-vllm-kaggle.txt](requirements-vllm-kaggle.txt) | Pinned vLLM server dependencies, installed in a separate server environment |
 | [constraints-kaggle.txt](constraints-kaggle.txt) | Compatible package versions used by the Kaggle application profiles |
+
+For an application outside this repository, see the [wheel and runtime profiles](../docs/packaging.md). The core wheel omits Studio and the uploader SDKs. A checkout using `requirements.txt` keeps the existing upload tools.
 
 General installation:
 

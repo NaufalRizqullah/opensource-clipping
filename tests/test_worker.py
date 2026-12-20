@@ -62,13 +62,13 @@ def test_missing_cached_json_does_not_silently_spend_an_api_call(pipeline):
 def test_failed_render_is_not_reported_as_a_completed_clip(pipeline):
     pipeline.state.clips = [{"rank": 1}, {"rank": 2}]
     pipeline.state.results = [
-        {"rank": 1, "status": "success", "video_exists": True, "video_path": "one.mp4"},
+        {"rank": 1, "status": "success", "video_exists": True, "video_path": "clip #1.mp4"},
         {"rank": 2, "status": "failed", "video_exists": True, "video_path": "broken.mp4", "error": "FFmpeg failed"},
     ]
     job = pipeline.run()
     assert job["status"] == "failed"
     assert "1/2" in job["error"]
-    assert [clip.filename for clip in job["clips"]] == ["one.mp4"]
+    assert [clip.filename for clip in job["clips"]] == ["clip #1.mp4"]
     manifest = json.loads((pipeline.root / "outputs" / job["id"] / "render_manifest.json").read_text())
     assert len(manifest) == 2
 
@@ -89,7 +89,7 @@ def test_non_mp4_upload_diarization_never_uses_video_as_audio_destination(pipeli
 def test_invalid_renderer_metadata_still_publishes_failed_state(pipeline):
     pipeline.state.results = [{
         "rank": 1, "status": "success", "video_exists": True,
-        "video_path": "one.mp4", "duration": "not-a-duration",
+        "video_path": "clip #1.mp4", "duration": "not-a-duration",
     }]
     job = pipeline.run()
     assert job["status"] == "failed"
@@ -196,13 +196,22 @@ def test_pipeline_trace_marks_failed_stage_with_original_exception(pipeline, mon
 
 def test_pipeline_trace_records_diarization_fallback_then_success(pipeline, monkeypatch, worker_events):
     failure = RuntimeError("private HF response")
+    steps = []
+    update_progress = store.update_progress
+
+    def record_progress(job_id, **fields):
+        steps.append(fields["step_number"])
+        return update_progress(job_id, **fields)
 
     def diarize(*args, **kwargs):
         raise failure
 
+    monkeypatch.setattr(store, "update_progress", record_progress)
     monkeypatch.setattr(clipping.diarization, "run_diarization", diarize)
     job = pipeline.run(use_camera_switch=True, diarization_speakers=2)
     assert job["status"] == "completed"
+    assert 5 in steps and 6 in steps
+    assert steps == sorted(steps)
     fallback = [event for event in worker_events if event["event"] == "stage_fallback"]
     assert len(fallback) == 1
     assert fallback[0]["stage"] == "diarization"

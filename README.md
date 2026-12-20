@@ -47,9 +47,9 @@ Special thanks to our sponsors for supporting this project.
 
 ## Starwish
 
-The experimental Starwish agent accepts an attached MP4 or a public video link from YouTube, Google Drive, TikTok or Instagram. Use Studio's `url` and optional `source` fields or the original `youtube_url`. Local Qwen3-4B GGUF via llama.cpp is the default. Operators can [enable Gemini, NVIDIA NIM, vLLM or LiteLLM](starwish/README.md#pilihan-provider-ai). Without manual ranges, the selected model chooses up to 30 non-overlapping highlights from the full transcript (one by default), subject to time and storage. Clips after the third arrive in `clips_extra.zip`. Each clip includes source audio and subtitles when available. Its metadata records rank, source timestamps, title and selection reason. For manual cuts or silent videos, specify one to three intervals.
+The experimental Starwish agent accepts an attached MP4 or a public video link from YouTube, Google Drive, TikTok or Instagram. Use Studio's `url` and optional `source` fields or the original `youtube_url`. Local Qwen3-4B GGUF via llama.cpp is the default. Operators can [enable Gemini, NVIDIA NIM, vLLM or LiteLLM](extension/agent/starwish/README.md#pilihan-provider-ai). Without manual ranges, the selected model chooses up to 30 non-overlapping highlights from the full transcript (one by default), subject to time and storage. Clips after the third arrive in `clips_extra.zip`. Each clip includes source audio and subtitles when available. Its metadata records rank, source timestamps, title and selection reason. For manual cuts or silent videos, specify one to three intervals.
 
-[Quick start and example requests (Bahasa Indonesia)](starwish/USAGE.md) · [Starwish agent guide](starwish/README.md)
+[Quick start and example requests (Bahasa Indonesia)](extension/agent/starwish/USAGE.md) · [Starwish agent guide](extension/agent/starwish/README.md) · [Python contract and offline checks](extension/agent/starwish/ADAPTER.md)
 
 ---
 
@@ -184,10 +184,37 @@ The **Clipping Studio** is a browser-based dashboard hosted for free on **GitHub
 
 ---
 
+## Managed Studio and HTTP API
+
+Open [Managed Studio](docs/managed-studio.md) at `/studio/` on the managed
+server. Sign in with your operator-issued access key to upload a video or
+submit an approved URL, choose clip settings, track jobs and download private
+results. The browser interface is in Indonesian and serves all assets locally.
+
+For applications that need private jobs, run the [managed API](docs/managed-api.md)
+as a separate process. It accepts MP4 uploads and operator-approved direct URLs,
+returns a job ID before processing, and serves results to their owner. One worker
+uses the shared Python engine and a durable SQLite queue on a single host.
+Existing Studio clients keep using `/api/jobs`.
+
+The optional [credit sandbox](docs/managed-billing.md) reserves source minutes,
+records usage and estimates per-job costs from operator-supplied test rates.
+It is disabled by default. No real payments are processed.
+
+The [single-host operations guide](docs/managed-operations.md) covers local job
+traces, verified backups, restores to a new directory and version rollback.
+Startup preserves pending jobs if their core version differs from the installed one.
+
 ## Python API
 
-From a checkout with the runtime dependencies installed, call the runner once per
-source. The example uses Gemini and reads `GOOGLE_API_KEY` from the process
+To use the engine in another application, build a wheel from this checkout with
+`uv build --wheel`. Install the local wheel with the `runtime` extra in that
+application's environment. The [packaging guide](docs/packaging.md) covers the
+installation commands, FFmpeg, optional assets, and offline tests. Web Studio
+and the extensions are distributed separately from the core wheel.
+
+Call the runner once per source. The example uses Gemini and reads
+`GOOGLE_API_KEY` from the process
 environment. Importing the public types only needs the Python standard library.
 
 ```python
@@ -228,7 +255,7 @@ cd opensource-clipping
 
 # 2. Install dependencies (pick one)
 pip install -r requirements.txt          # pip / Colab
-# uv sync                               # or use uv (reads pyproject.toml)
+# uv sync --extra runtime               # CLI and Python processing dependencies
 
 # 3. Set up API keys
 cp .env.sample .env
@@ -561,7 +588,7 @@ python main.py --url "VIDEO_URL" --hook-v2 --hook-v2-items 4 --hook-v2-style "gl
 
 Enable `--voiceover` to play a narrated introduction after the optional hook. Studio uses the retained transcript to write a script, then sends it to **edge-tts** for speech synthesis. When word timestamps are available, words outside the retained intervals are excluded. Studio skips automatic commentary if no dialogue remains.
 
-The introduction freezes the first retained image and shows a waveform, ambient edge glow and narration captions when enabled. Studio reserves half a second after speech and rounds up to a whole video frame. The main clip then plays with its own dialogue and subtitles. [Starwish narration](starwish/README.md#narasi-pembuka-dengan-ai) uses the same timing rules with local Supertonic 3 speech and its own pause settings.
+The introduction freezes the first retained image and shows a waveform, ambient edge glow and narration captions when enabled. Studio reserves half a second after speech and rounds up to a whole video frame. The main clip then plays with its own dialogue and subtitles. [Starwish narration](extension/agent/starwish/README.md#narasi-pembuka-dengan-ai) uses the same timing rules with local Supertonic 3 speech and its own pause settings.
 
 **Examples**
 ```bash
@@ -728,11 +755,17 @@ opensource-clipping/
 │   ├── metadata.py          # QA metadata normalization
 │   ├── runner.py            # Pipeline orchestrator
 │   └── studio/              # Video render engine modules
-├── facebook_uploader/       # Facebook Pages Reels upload & scheduling
-├── web/                     # Web API and React Dashboard
-├── youtube_tracker/         # YouTube Tracker Web App
-└── youtube_uploader/        # YouTube upload & scheduling logic
+├── extension/
+│   ├── uploader/
+│   │   ├── facebook/
+│   │   └── youtube/
+│   ├── agent/starwish/
+│   ├── compat/
+│   └── other/youtube_tracker/
+└── web/                     # Web Studio
 ```
+
+The [integration guide](extension/README.md) lists the current commands and opt-in legacy imports. Tracker opens an existing database at the old path. New databases live under `extension/other/youtube_tracker/data/`.
 
 ## 📊 Results
 

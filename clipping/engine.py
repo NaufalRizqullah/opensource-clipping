@@ -11,7 +11,6 @@ import re
 import time
 
 from yt_dlp import YoutubeDL
-from faster_whisper import WhisperModel
 from clipping import subtitle_core
 from clipping.config import WHISPER_COMPUTE_TYPE, WHISPER_DEVICE, WHISPER_MODEL, whisper_runtime_compute_type
 
@@ -347,6 +346,8 @@ def transcribe_video(
             " — unduhan pertama kali bisa memakan waktu...",
             flush=True,
         )
+        from faster_whisper import WhisperModel
+
         model = WhisperModel(model_size, device=device, compute_type=whisper_runtime_compute_type(device, compute_type))
 
     print("      ⏳ Mendekode audio & mengekstrak fitur (belum ada output)...", flush=True)

@@ -9,7 +9,7 @@ import pytest
 
 @pytest.fixture
 def timing(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
     import caption_timing
 
     return caption_timing

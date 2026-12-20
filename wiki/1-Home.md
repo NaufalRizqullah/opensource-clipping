@@ -4,9 +4,31 @@ Welcome to the **OpenSource Clipping** wiki! This is the central hub for all doc
 
 **OpenSource Clipping** is an open-source AI-powered content factory that transforms long-form videos into cinematic short-form highlights with hook teasers, karaoke subtitles, and auto-thumbnails.
 
+## Managed jobs
+
+Use [Managed Studio](../docs/managed-studio.md) on the managed server to sign in
+with an access key, view your daily job allowance and history, preview clips
+and download results. The browser uses the same v1 endpoints as other clients.
+
+The [offline credit sandbox](../docs/managed-billing.md) covers reservations,
+settlement, usage estimates and marketplace access. All credit events use
+test units and stay in the managed backend.
+
+The [managed HTTP guide](../docs/managed-api.md) covers authenticated uploads,
+approved direct MP4 URLs, polling, cancellation, downloads and restart recovery.
+Run the single-worker service separately from Studio. Its private files and
+SQLite queue stay outside the standalone Python package.
+
+Operators can [trace a job and restore a snapshot](../docs/managed-operations.md)
+using the local CLI. A worker with the wrong core version now stops at startup
+before it can claim a pending job.
+
 ## Python API
 
-In a repository checkout, import `ClipRequest`, `ExecutionContext` and `ClippingEngine`
+The [Starwish adapter](../extension/agent/starwish/ADAPTER.md) also uses the v1 request,
+result and error types. Its workspace keeps the original metadata, transcript and archive formats.
+
+After [installing the local wheel](../docs/packaging.md) or setting up a checkout, import `ClipRequest`, `ExecutionContext` and `ClippingEngine`
 from `clipping`. Call `ClippingEngine().run(request, context=context)` for one URL
 or a trusted local MP4. Give each job a unique ID under a shared `work_dir`.
 Use `result.clips` for verified files and `result.manifest_path` for the uploader.

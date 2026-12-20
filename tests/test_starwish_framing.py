@@ -14,7 +14,7 @@ def detection(x, size, score):
 
 @pytest.fixture
 def framing(monkeypatch):
-    agent = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
+    agent = Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"
     monkeypatch.syspath_prepend(str(agent))
     import framing
 
@@ -35,7 +35,7 @@ def test_visual_rule_runs_from_studio(framing):
     from studio_core import studio_module
 
     repo = Path(__file__).resolve().parents[1]
-    assert not (repo / "starwish/opensource-clipping/visual_layout.py").exists()
+    assert not (repo / "extension/agent/starwish/opensource-clipping/visual_layout.py").exists()
     assert dynamic_split._layout is studio_module("visual_layout")
     assert Path(dynamic_split._layout.__file__) == repo / "clipping/studio/visual_layout.py"
 

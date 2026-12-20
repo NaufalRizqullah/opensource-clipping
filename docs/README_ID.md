@@ -53,7 +53,7 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 
 Agen eksperimental `opensource-clipping` menerima satu MP4 atau tautan publik YouTube, Google Drive, TikTok, atau Instagram. Qwen memilih satu highlight secara bawaan. Anda bisa meminta hingga 30 klip otomatis atau menentukan sendiri 1–3 rentang waktu.
 
-[Panduan penggunaan dan contoh permintaan](../starwish/USAGE.md) · [Referensi teknis agen](../starwish/README.md)
+[Panduan penggunaan dan contoh permintaan](../extension/agent/starwish/USAGE.md) · [Referensi teknis agen](../extension/agent/starwish/README.md) · [Kontrak adapter dan uji offline](../extension/agent/starwish/ADAPTER.md)
 
 ## ✨ Fitur Utama
 
@@ -186,6 +186,18 @@ Keduanya juga menyediakan pilihan **Gemini atau vLLM**. Sebelum instalasi depend
 
 ---
 
+## Memakai mesin clipping di aplikasi lain
+
+[Studio terkelola](managed-studio.md) tersedia di `/studio/` pada server terkelola. Masuk dengan kunci akses dari pengelola, pilih video, atur klip, lalu pantau progres dan unduh hasil melalui riwayat pribadi. Halaman ini menampilkan kuota harian yang diperiksa server.
+
+Operator dapat mengaktifkan [sandbox kredit](managed-billing.md) untuk menguji saldo per akun, pemisahan akses marketplace dan estimasi biaya tiap job. Fitur ini nonaktif secara default dan tidak memproses pembayaran asli.
+
+[Panduan operasi](managed-operations.md) menjelaskan cara menelusuri job, mengukur waktu dan memori, memeriksa cadangan serta memulihkan hasil ke direktori baru. Jika versi core berbeda dengan antrean, worker menolak mulai agar job tetap bisa dijalankan dengan versi asal.
+
+Untuk integrasi HTTP, jalankan [backend terkelola v1](managed-api.md) di proses terpisah. Aplikasi dapat mengirim MP4 atau URL langsung yang diizinkan, menerima ID job, memantau progres, membatalkan dan mengunduh hasil milik pengguna. Satu worker memakai mesin Python yang sama dengan antrean SQLite pada satu mesin. Studio lama tetap memakai `/api/jobs`.
+
+Bangun wheel dengan `uv build --wheel`, lalu pasang dengan profil `runtime` di lingkungan aplikasi tujuan. Impor `ClipRequest`, `ExecutionContext`, dan `ClippingEngine` dari `clipping`. Lihat [panduan paket](packaging.md) untuk contoh, kebutuhan FFmpeg, lokasi aset, serta tes offline. Web Studio dan extension tetap tersedia di repository.
+
 ## 🚀 Cara Cepat (Lokal)
 
 Dependency dasar tetap di `requirements.txt` pada root proyek. Profil khusus dan constraints dikumpulkan di [requirements/](../requirements/README.md).
@@ -197,7 +209,7 @@ cd opensource-clipping
 
 # 2. Install dependensi (pilih salah satu)
 pip install -r requirements.txt          # pip / Colab
-# uv sync                               # atau pakai uv (baca pyproject.toml)
+# uv sync --extra runtime               # dependensi pemrosesan CLI dan Python
 
 # 3. Setup API key
 cp .env.sample .env
@@ -532,7 +544,7 @@ python main.py --url "URL_VIDEO" --hook-v2 --hook-v2-items 4 --hook-v2-style "gl
 
 Aktifkan `--voiceover` untuk memutar narasi pembuka setelah hook jika ada. Studio menyusun naskah dari dialog yang dipertahankan dan mengirimkannya ke **edge-tts** untuk sintesis suara. Jika tersedia waktu per kata, Studio menyaring kata di luar rentang terpilih. Studio melewati narasi otomatis jika tidak ada dialog yang tersisa.
 
-Pembuka memakai gambar diam dari awal bagian yang dipertahankan, gelombang suara, cahaya tepi, dan subtitle narator bila diaktifkan. Studio menyisakan jeda setengah detik setelah suara narator dan membulatkan durasi ke atas hingga satu frame penuh. Klip utama kemudian diputar dengan dialog dan subtitlenya sendiri. [Narasi Starwish](../starwish/README.md#narasi-pembuka-dengan-ai) memakai perhitungan waktu yang sama dengan suara lokal Supertonic 3 dan jeda tersendiri.
+Pembuka memakai gambar diam dari awal bagian yang dipertahankan, gelombang suara, cahaya tepi, dan subtitle narator bila diaktifkan. Studio menyisakan jeda setengah detik setelah suara narator dan membulatkan durasi ke atas hingga satu frame penuh. Klip utama kemudian diputar dengan dialog dan subtitlenya sendiri. [Narasi Starwish](../extension/agent/starwish/README.md#narasi-pembuka-dengan-ai) memakai perhitungan waktu yang sama dengan suara lokal Supertonic 3 dan jeda tersendiri.
 
 **Contoh penggunaan**
 ```bash
@@ -699,11 +711,17 @@ opensource-clipping/
 │   ├── metadata.py          # Normalisasi & QA metadata
 │   ├── runner.py            # Orkestrator pipeline
 │   └── studio/              # Modul mesin render video
-├── facebook_uploader/       # Upload & penjadwalan Reels Facebook Pages
-├── web/                     # Web API dan React Dashboard
-├── youtube_tracker/         # Aplikasi Web YouTube Tracker
-└── youtube_uploader/        # Logika upload & penjadwalan YouTube
+├── extension/
+│   ├── uploader/
+│   │   ├── facebook/
+│   │   └── youtube/
+│   ├── agent/starwish/
+│   ├── compat/
+│   └── other/youtube_tracker/
+└── web/                     # Web Studio
 ```
+
+Lihat [panduan integrasi](../extension/README.md). Import lama dapat diaktifkan melalui `extension/compat/`. Tracker mengutamakan database lama jika ada. Database baru berada di `extension/other/youtube_tracker/data/`.
 
 ## 📊 Hasil (Results)
 

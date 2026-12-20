@@ -10,6 +10,25 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 
 ## [Unreleased]
 
+- Restored the opt-in default for local vLLM in the [Kaggle Studio notebook](notebooks/kaggle-studio-server.ipynb). Cloud providers and existing endpoints skip local setup. The offline CI job now checks the Studio and CLI notebooks.
+
+- Managed Studio now shows the account's upload duration limit when the credit sandbox is enabled. Limits such as 90 seconds are displayed exactly. Server-side quotas and billing are unchanged.
+
+- Added [managed server operations](docs/managed-operations.md) for per-attempt queue and stage timings, sampled process memory, private job traces and verified offline backup and restore. The single worker refuses to start when pending jobs require another core version. Existing databases gain a separate attempt table on startup.
+
+- Added an opt-in [managed credit sandbox](docs/managed-billing.md). Atomic source-minute reservations, settlement and release share the job database. Owner-scoped reports include measured usage and optional cost scenarios. Marketplace access is separate from Studio credits. No payment provider is connected.
+
+- Added [Managed Studio](docs/managed-studio.md) at `/studio/` on the managed server, with access-key sign-in, account history, a daily job limit, playback and private downloads. The default is 10 accepted jobs per account per UTC day. Operators can set `daily_jobs` in `OSC_MANAGED_LIMITS`. Existing queues migrate on startup. The original Studio keeps its own backend and shares the progress display.
+
+- Added an opt-in [managed HTTP API](docs/managed-api.md) with owner-scoped MP4 uploads, approved direct URLs, a persistent SQLite queue, idempotent job submission, progress, cancellation, private downloads and retention. A single worker reconciles saved renders after restart. Existing Studio routes remain unchanged.
+
+- Starwish now uses the Python v1 clipping contracts for acquired MP4s, manual cuts, automatic highlights and saved edits. The workspace verifies delivered files and archive members. The three package profiles now include checksum-verified contracts alongside the shared media modules.
+
+- Added a local Python wheel for the shared engine and CLI with explicit package contents, a single development version, and separate media and processing extras. Use `[runtime]` for automatic clipping. The full checkout can still use `requirements.txt`. See [packaging](docs/packaging.md).
+
+- Moved Facebook and YouTube uploaders, YouTube Tracker and Starwish into `extension/`. The upload launchers remain in `scripts/`. Update direct script paths and see `extension/README.md` for legacy imports via `extension/compat/`. Tracker keeps existing SQLite files in place and stores new databases inside the extension. Starwish's workspace manifest, checksums and build profiles are unchanged.
+- Fixed the YouTube rescheduler's helper imports and Tracker's two playlist refresh routes. Uploader help and manifest readers work without platform SDKs.
+- CLI render failures preserve the source for retry. Studio lists only verified MP4s, including partial and cancelled jobs, and reports diarization before render progress.
 - The CLI and Studio worker now run the same `ClippingEngine` pipeline. CLI options, uploads, `reuse_job_id`, cookies, caches and Studio paths are carried by channel adapters; Studio keeps its queue, progress, partial results and diagnostics. One download, transcription, analysis and render per clip is covered by offline parity tests.
 - Added the synchronous Python API with validated requests, per-job configuration, progress, cooperative cancellation, and verified local clip artifacts. The existing runner still returns a list of manifest rows.
 - Python API and Studio jobs keep temporary render files and transitions in their own directories. Video scaling now uses the current job's settings without changing the process environment.

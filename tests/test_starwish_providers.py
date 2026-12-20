@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 
-AGENT = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
+AGENT = Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"
 MODELS = {"gemini": ["gemini-flash"], "nvidia": ["org/nim"], "vllm": ["studio"],
           "litellm": ["openai/gpt-4o-mini", "anthropic/claude-test", "groq/example",
                       "deepseek/deepseek-chat", "openrouter/deepseek/deepseek-chat"]}
@@ -29,7 +29,7 @@ def modules(monkeypatch):
 
 @pytest.fixture
 def configured(tmp_path, monkeypatch):
-    from starwish.build_providers import build_providers
+    from extension.agent.starwish.build_providers import build_providers
     import provider_api
 
     directory = tmp_path / "package"
@@ -93,7 +93,7 @@ def test_invalid_settings_rejected_before_media_or_inference(options):
 
 
 def test_provider_build_is_private_and_scoped(configured, tmp_path):
-    from starwish.build_providers import build_providers
+    from extension.agent.starwish.build_providers import build_providers
 
     manifest = yaml.safe_load((configured / "agent.yaml").read_text(encoding="utf-8"))
     keys = manifest["harness"]["credentials"]
@@ -273,7 +273,8 @@ import json, os, subprocess, sys
 from pathlib import Path
 from ai_settings import provenance
 
-def run_job(input_dir, output_dir, job):
+def run(input_dir, output_dir, job, *, job_id):
+    assert job_id == "relay"
     assert job == {"video_id": None, "clips": 1}
     assert "OPENAI_API_KEY" not in os.environ
     root = Path(__file__).parent
@@ -284,7 +285,7 @@ def run_job(input_dir, output_dir, job):
 """, encoding="utf-8")
     workspace = object.__new__(harness.Workspace)
     env = {key: val for key, val in os.environ.items() if "KEY" not in key and "TOKEN" not in key}
-    env.update(PYTHONPATH=os.pathsep.join([str(AGENT), str(AGENT.parents[1]), env.get("PYTHONPATH", "")]),
+    env.update(PYTHONPATH=os.pathsep.join([str(AGENT), str(AGENT.parents[3]), env.get("PYTHONPATH", "")]),
                WORKER=str(AGENT / "qwen_worker.py"))
     packets = []
     def rpc(method, params):

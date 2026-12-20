@@ -1,0 +1,10 @@
+# Reproducible CPU smoke test on Python 3.12. Not application requirements.
+mediapipe==0.10.32
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+Pillow==13.0.0
+requests==2.34.2
+yt-dlp==2026.11.23
+python-dotenv==1.2.4
+pyparsing==3.3.3
+urllib3==2.8.0
