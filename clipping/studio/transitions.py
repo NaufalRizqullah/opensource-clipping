@@ -16,6 +16,7 @@ import subprocess
 from yt_dlp import YoutubeDL
 
 from clipping import video_effects_core
+from clipping.render_context import scratch_path
 
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
@@ -119,12 +120,10 @@ TMP_TRANSITION_POOL = [
 def _get_cache_dir(cfg) -> str:
     """
     Return (and create) the directory where downloaded transition raw
-    files are stored.  Located inside the project base directory under
-    ``transitions_cache/``.
+    files are stored. Scope this to the job when a scratch directory exists.
     """
-    cache_dir = os.path.abspath(
-        os.path.join(getattr(cfg, "base_dir", os.getcwd()), "transitions_cache")
-    )
+    root = getattr(cfg, "scratch_dir", None) or getattr(cfg, "base_dir", ".")
+    cache_dir = os.path.abspath(os.path.join(root, "transitions_cache"))
     os.makedirs(cache_dir, exist_ok=True)
     return cache_dir
 
@@ -291,7 +290,7 @@ def prepare_transition_clip(
     dur = clip_duration or entry.get("duration") or 3.0
 
     video_id = entry["url"].split("v=")[-1].split("&")[0]
-    ts_path = f"transition_{video_id}_{out_w}x{out_h}.ts"
+    ts_path = scratch_path(cfg, f"transition_{video_id}_{out_w}x{out_h}.ts")
 
     if os.path.exists(ts_path):
         return ts_path

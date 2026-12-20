@@ -70,7 +70,7 @@ def main():
         print("   Tambahkan ke file .env atau set sebagai environment variable.")
         sys.exit(1)
 
-    from facebook_uploader import upload_manifest_to_facebook
+    from extension.uploader.facebook import upload_manifest_to_facebook
 
     upload_manifest_to_facebook(
         manifest_file=args.manifest_file,

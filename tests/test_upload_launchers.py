@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("script,package", [
-    ("run_upload.py", "youtube_uploader"),
-    ("run_fb_upload.py", "facebook_uploader"),
+    ("run_upload.py", "extension.uploader.youtube"),
+    ("run_fb_upload.py", "extension.uploader.facebook"),
 ])
 def test_direct_execution_from_another_directory_without_sdks(tmp_path, script, package):
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": "",
@@ -40,7 +40,7 @@ def test_direct_execution_from_another_directory_without_sdks(tmp_path, script, 
          "spec = importlib.util.find_spec(sys.argv[2]); "
          "assert spec is not None; "
          "assert pathlib.Path(spec.origin) == "
-         "pathlib.Path(sys.argv[1]).resolve().parents[1] / sys.argv[2] / '__init__.py'",
+         "pathlib.Path(sys.argv[1]).resolve().parents[1] / pathlib.Path(*sys.argv[2].split('.')) / '__init__.py'",
          str(script_path), package],
         cwd=tmp_path, env=env, capture_output=True, text=True,
         encoding="utf-8", timeout=15,
@@ -54,10 +54,10 @@ def launchers(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     youtube_upload = Mock()
     facebook_upload = Mock()
-    monkeypatch.setitem(sys.modules, "youtube_uploader", SimpleNamespace(
+    monkeypatch.setitem(sys.modules, "extension.uploader.youtube", SimpleNamespace(
         upload_manifest_to_youtube=youtube_upload,
     ))
-    monkeypatch.setitem(sys.modules, "facebook_uploader", SimpleNamespace(
+    monkeypatch.setitem(sys.modules, "extension.uploader.facebook", SimpleNamespace(
         upload_manifest_to_facebook=facebook_upload,
     ))
     monkeypatch.setitem(sys.modules, "dotenv", SimpleNamespace(load_dotenv=Mock()))

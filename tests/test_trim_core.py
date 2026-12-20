@@ -14,7 +14,7 @@ from clipping import trim_core as trim
 
 @pytest.fixture(autouse=True)
 def agent(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
 
 
 def test_fractional_source_range_round_trips_between_worker_studio_and_replay(tmp_path, monkeypatch):

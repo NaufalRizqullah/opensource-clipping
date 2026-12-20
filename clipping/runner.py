@@ -8,13 +8,26 @@ Orchestrates the full clip generation pipeline.
 import glob
 import json
 import os
-import tempfile
+from pathlib import Path
 
-from . import diarization as diarization_mod
-from . import engine, metadata, studio, hook_manager, trim_core, voiceover, voiceover_core
+from .contracts import ClipProgress
+from .render_context import video_scale_algo
 
 
-def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
+class PipelineCancelled(Exception):
+    """Stop at a checkpoint after persisting any finished renders."""
+
+
+def _save_manifest(path, rows):
+    temporary = path.with_suffix(".json.tmp")
+    with temporary.open("w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False, indent=2)
+    temporary.replace(path)
+
+
+def run_pipeline(cfg, whisper_model_instance=None, *, on_progress=None, is_cancelled=None,
+                 on_clip=None, on_event=None, probe_provider=None,
+                 validate_config=True) -> list[dict]:
     """
     Run the full clipping pipeline:
       1. Download YouTube video
@@ -31,6 +44,15 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
         Configuration object from ``config.build_config()``.
     whisper_model_instance : WhisperModel or None
         Optional pre-loaded WhisperModel to reuse across batch runs.
+    on_progress, is_cancelled, on_clip, on_event : callable or None
+        Optional synchronous callbacks. A true cancellation predicate raises
+        PipelineCancelled. on_clip receives a row after the manifest is saved.
+        on_event receives ``(name, **fields)`` diagnostics with no media content.
+    probe_provider : bool or None
+        Override the local inference-server preflight; ``None`` keeps the
+        provider default.
+    validate_config : bool
+        Set to ``False`` only when the caller already ran the shared preflight.
 
     Returns
     -------
@@ -38,15 +60,47 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
         Render manifest (one dict per clip).
     """
 
-    from clipping.providers.validation import validate_analysis_config
+    def checkpoint(stage, message, percent, clip_index=None, clip_rank=None):
+        # Check first: a cancellation raised inside on_progress must not publish
+        # a progress event for a stage that never actually started.
+        if is_cancelled and is_cancelled():
+            raise PipelineCancelled
+        if on_progress:
+            on_progress(ClipProgress(stage, message, percent, clip_index, clip_rank))
+
+    def event(name, **fields):
+        if on_event:
+            on_event(name, **fields)
+
+    token = video_scale_algo.set(getattr(cfg, "video_scale_algo", "lanczos"))
+    try:
+        return _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event,
+                             incremental=on_clip is not None or is_cancelled is not None,
+                             probe_provider=probe_provider, validate_config=validate_config)
+    finally:
+        video_scale_algo.reset(token)
+
+
+def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, incremental,
+                  probe_provider=None, validate_config=True):
     from clipping.providers.metadata import save_run_metadata
 
-    validate_analysis_config(cfg, probe=getattr(cfg, "ai_provider", "gemini") == "vllm")
+    checkpoint("configure", "Memeriksa konfigurasi", 0)
+    if validate_config:
+        from clipping.providers.validation import validate_analysis_config
+
+        probe = (getattr(cfg, "ai_provider", "gemini") == "vllm" if probe_provider is None
+                 else probe_provider)
+        validate_analysis_config(cfg, probe=probe)
 
     # Step 1 — Acquire source
+    checkpoint("download", "Menyiapkan sumber video", 5)
+    from . import engine
+
     source_platform = getattr(cfg, "source_platform", "youtube")
     if getattr(cfg, "reuse_source_video", None):
         print(f"[1/3] Memakai video yang sudah diunduh: {cfg.file_video_asli}")
+        event("download_skipped", status="reuse_source")
     else:
         engine.download_video(
             cfg.url_youtube,
@@ -58,6 +112,7 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
         )
 
     # Step 2 — Transcribe
+    checkpoint("transcribe", "Menyiapkan transkrip", 20)
     transkrip_lengkap = ""
     data_segmen = []
 
@@ -91,13 +146,17 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
             whisper_model_instance=whisper_model_instance,
         )
 
-    # Step 3 — Gemini AI analysis
+    # Step 3 — AI analysis
+    checkpoint("analyze", "Menentukan kandidat klip", 40)
     gemini_output_path = os.path.join(cfg.outputs_dir, "gemini_response.json")
     
-    if getattr(cfg, "load_gemini_json", False) and os.path.exists(gemini_output_path):
+    if getattr(cfg, "load_gemini_json", False):
         print(f"\n🔄 [3/3] Memuat data AI ({cfg.ai_provider}) dari file lokal: {gemini_output_path}")
+        event("analysis_reused")
         with open(gemini_output_path, "r", encoding="utf-8") as f:
             hasil_json = json.load(f)
+        if not isinstance(hasil_json, list) or any(not isinstance(item, dict) for item in hasil_json):
+            raise ValueError("Cache analisis harus berupa daftar klip.")
         save_run_metadata(cfg, cached=True)
     else:
         try:
@@ -106,9 +165,10 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
             if getattr(cfg, "ai_run_meta", None):
                 try:
                     save_run_metadata(cfg)
-                except (OSError, TypeError, ValueError):
+                except (OSError, TypeError, ValueError) as metadata_error:
                     # A diagnostic write must not hide the inference failure.
                     print("[AI] Metadata kegagalan tidak dapat disimpan.")
+                    event("analysis_metadata_failed", error=metadata_error)
             raise
         
         # Save raw gemini json for future loading/reproduction
@@ -118,19 +178,36 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
         save_run_metadata(cfg)
 
     # Step 4 — Metadata normalisation
+    checkpoint("metadata", "Memeriksa metadata klip", 50)
+    from . import metadata
+
     hasil_json = metadata.normalize_and_validate(hasil_json)
+    if getattr(cfg, "max_render_clips", None) is not None:
+        hasil_json = hasil_json[:cfg.max_render_clips]
     metadata.print_preview(hasil_json)
 
     metadata_path = os.path.join(cfg.outputs_dir, "metadata_preview.json")
     metadata.save_metadata_preview(hasil_json, path=metadata_path)
 
+    manifest_path = Path(cfg.outputs_dir) / "render_manifest.json"
+    if not hasil_json:
+        _save_manifest(manifest_path, [])
+        return []
+
     # Step 5 — Diarization (split-screen / camera-switch)
+    checkpoint("prepare", "Menyiapkan media", 55)
+    event("renderer_import")
+    from . import studio
+
     diarization_data = None
     if (
         (getattr(cfg, "use_split_screen", False) and cfg.split_trigger == "diarization")
         or getattr(cfg, "use_camera_switch", False)
     ) and studio._is_vertical_ratio(cfg.pilihan_rasio):
+        event("diarization_started")
         try:
+            from . import diarization as diarization_mod
+
             mode_label = (
                 "Split-Screen"
                 if getattr(cfg, "use_split_screen", False)
@@ -150,8 +227,8 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
                 max_spk = min_spk + 2
                 print(f"   ℹ️ Instruksi Pyannote: {min_spk} hingga {max_spk} speaker.")
 
-            with tempfile.TemporaryDirectory(dir=cfg.outputs_dir) as audio_dir:
-                audio_path = os.path.join(audio_dir, "source.wav")
+            audio_path = os.path.join(cfg.outputs_dir, "diarization_audio.wav")
+            try:
                 diarization_mod.extract_audio(cfg.file_video_asli, audio_path)
                 diarization_data = diarization_mod.run_diarization(
                     audio_path,
@@ -160,15 +237,22 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
                     min_speakers=min_spk,
                     max_speakers=max_spk,
                 )
+            finally:
+                if os.path.exists(audio_path):
+                    os.remove(audio_path)
         except Exception as e:
             print(f"⚠️ Diarization gagal: {e}")
             print("   Fallback ke mode render biasa (tanpa split-screen).")
+            event("diarization_failed", error=e)
             diarization_data = None
+        else:
+            event("diarization_completed")
+    else:
+        event("diarization_skipped")
 
     # Step 6 — Video encoder & glitch
-    os.environ["OSC_VIDEO_SCALE_ALGO"] = str(
-        getattr(cfg, "video_scale_algo", "lanczos")
-    )
+    event("render_prepare")
+    checkpoint("render", "Menyiapkan render", 60)
     
     # Get target dimensions for auto-bitrate calculation
     import cv2
@@ -198,11 +282,15 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
 
     custom_hook_path = None
     if getattr(cfg, "hook_source", None):
+        from . import hook_manager
+
         print("\n🎣 Mengunduh sumber klip Hook kustom...")
         custom_hook_path = hook_manager.download_custom_hook(cfg)
 
     # Step 5.5 — Generate Voice-Over (if enabled)
     if getattr(cfg, "voiceover", False):
+        from . import trim_core, voiceover, voiceover_core
+
         print(f"\n🎙️ Meng-generate Voice-Over untuk {len(hasil_json)} klip...")
         for klip in hasil_json:
             try:
@@ -244,11 +332,13 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
             except Exception as e:
                 print(f"   ⚠️ Gagal generate voice-over untuk Rank {klip['rank']}: {e}")
 
-    for klip in sorted(hasil_json, key=lambda x: x["rank"]):
-        
+    total = len(hasil_json)
+    for index, klip in enumerate(sorted(hasil_json, key=lambda x: x["rank"]), 1):
+        checkpoint("render", f"Merender klip {index}/{total}", 60 + 35 * (index - 1) / total)
         if custom_hook_path:
             klip["custom_hook_info"] = {"file_path": custom_hook_path}
 
+        event("clip_started", clip_index=index, clip_rank=klip["rank"])
         hasil_render = studio.proses_klip(
             klip["rank"],
             klip,
@@ -259,19 +349,27 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
             video_encoder,
             diarization_data=diarization_data,
         )
+        if not hasil_render and incremental:
+            hasil_render = {"rank": klip["rank"], "status": "failed", "video_exists": False}
+        succeeded = (isinstance(hasil_render, dict)
+                     and hasil_render.get("status") == "success"
+                     and hasil_render.get("video_exists") is True)
+        event("clip_completed" if succeeded else "clip_failed",
+              clip_index=index, clip_rank=klip["rank"])
         if hasil_render:
+            if not hasil_render.get("source_url"):
+                hasil_render["source_url"] = getattr(cfg, "url_youtube", None)
             render_manifest.append(hasil_render)
+            if incremental:
+                _save_manifest(manifest_path, render_manifest)
+                if on_clip:
+                    on_clip(hasil_render)
+        checkpoint("render", f"Render klip {index}/{total} selesai",
+                   60 + 35 * index / total, index, klip["rank"])
 
-    # Step 7 — Inject source metadata for attribution & safety tracking
-    for row in render_manifest:
-        # Attach source URL so metadata.py can auto-add source credit
-        if not row.get("source_url"):
-            row["source_url"] = getattr(cfg, "url_youtube", None)
-
-    # Step 8 — Save manifest
-    manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(render_manifest, f, ensure_ascii=False, indent=2)
+    checkpoint("finalize", "Menyelesaikan manifest", 98)
+    if not incremental:
+        _save_manifest(manifest_path, render_manifest)
 
     print(
         f"\n💾 Render manifest disimpan ke {manifest_path} ({len(render_manifest)} item)"

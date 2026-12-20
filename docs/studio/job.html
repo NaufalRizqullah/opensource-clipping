@@ -167,17 +167,9 @@
     </div>
 
     <script src="api.js"></script>
+    <script src="job-ui.js"></script>
     <script>
         lucide.createIcons();
-
-        const STEPS = [
-            { key: 'download' },
-            { key: 'transcribe' },
-            { key: 'analyze' },
-            { key: 'metadata' },
-            { key: 'render' },
-            { key: 'done' },
-        ];
 
         // Get job ID from URL params
         const urlParams = new URLSearchParams(window.location.search);
@@ -225,22 +217,11 @@
             const progressSection = document.getElementById('progress-section');
             if (!isTerminal || job.status === 'cancelled') {
                 progressSection.classList.remove('hidden');
-                const percent = job.progress?.percent || 0;
-                document.getElementById('progress-percent').textContent = `${Math.round(percent)}%`;
-                document.getElementById('progress-bar').style.width = `${percent}%`;
+                renderStudioProgress(job.progress, key => StudioI18n.html(`step.${key}`));
                 const progressMessage = document.getElementById('progress-message');
                 if (job.cancel_requested && !isTerminal) StudioI18n.text(progressMessage, 'job.cancelHelp');
                 else StudioI18n.literal(progressMessage, job.progress?.message || '');
 
-                const currentStep = job.progress?.step || '';
-                document.getElementById('progress-steps').innerHTML = STEPS.map(s => {
-                    const stepIdx = STEPS.findIndex(x => x.key === s.key);
-                    const currentIdx = STEPS.findIndex(x => x.key === currentStep);
-                    let cls = '';
-                    if (stepIdx < currentIdx) cls = 'done';
-                    else if (stepIdx === currentIdx) cls = 'active';
-                    return `<div class="progress-step ${cls}"><span class="step-dot"></span>${StudioI18n.html(`step.${s.key}`)}</div>`;
-                }).join('');
             } else {
                 progressSection.classList.add('hidden');
             }

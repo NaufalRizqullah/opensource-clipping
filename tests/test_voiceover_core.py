@@ -10,7 +10,7 @@ from clipping import hook_core, trim_core, voiceover_core as core
 
 @pytest.fixture
 def agent(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
     import voiceover
     return voiceover
 

@@ -74,10 +74,17 @@ opensource-clipping/
 │   ├── metadata.py          # QA metadata normalization
 │   ├── runner.py            # Pipeline orchestrator
 │   └── studio/              # Video render engine modules
-├── web/                     # Web API and React Dashboard
-├── youtube_tracker/         # YouTube Tracker Web App
-└── youtube_uploader/        # YouTube upload & scheduling logic
+├── extension/
+│   ├── uploader/
+│   │   ├── facebook/
+│   │   └── youtube/
+│   ├── agent/starwish/
+│   ├── compat/
+│   └── other/youtube_tracker/
+└── web/                     # Web Studio
 ```
+
+The [integration guide](../extension/README.md) lists the current commands and opt-in legacy imports. Tracker opens an existing database at the old path. New databases live under `extension/other/youtube_tracker/data/`.
 
 ---
 

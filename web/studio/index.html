@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f7fc">
+  <title>Clipping Studio</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="managed.css">
+  <script defer src="job-ui.js"></script>
+  <script defer src="studio.js"></script>
+</head>
+<body>
+  <main id="welcome">
+    <section class="signin" aria-labelledby="welcome-title">
+      <div class="art" aria-hidden="true">
+        <div class="brand"><img alt="" src="mark.svg">Clipping Studio</div>
+        <div class="frame"><span class="crop"></span><span class="play"></span><span class="crop"></span></div>
+        <div class="time"><span>00:00:12</span><span>9:16</span></div>
+        <div class="track"></div>
+      </div>
+      <form id="login">
+        <div class="brand"><img alt="" src="mark.svg">Clipping Studio</div>
+        <h1 id="welcome-title">Masuk ke Studio</h1>
+        <p class="muted">Buat klip dari video Anda dan temukan kembali hasilnya di satu tempat.</p>
+        <label for="token">Kunci akses</label>
+        <input type="password" id="token" required maxlength="256" autocomplete="current-password" placeholder="Masukkan kunci akses">
+        <button class="primary" type="submit">Masuk <span aria-hidden="true">→</span></button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+        <p class="hint">Gunakan kunci yang diberikan pengelola Studio.</p>
+      </form>
+    </section>
+  </main>
+
+  <div id="workspace" hidden>
+    <header><div class="wrap bar">
+      <div class="brand"><img alt="" src="mark.svg">Clipping Studio</div>
+      <div class="identity">
+        <span id="avatar"></span><b id="account"></b>
+        <button type="button" id="logout" class="quiet">Keluar</button>
+      </div>
+    </div></header>
+    <main class="wrap layout">
+      <div class="main">
+        <p id="notice" class="error" role="alert" hidden></p>
+        <form id="create">
+          <h1>Buat klip</h1>
+          <p class="muted">Pilih sumber video dan atur hasil potongannya.</p>
+          <fieldset id="options" class="panel">
+            <div class="row">
+              <h2>Sumber video</h2>
+              <div class="switcher" role="group" aria-label="Sumber video">
+                <button type="button" id="local" aria-pressed="true">Unggah</button>
+                <button type="button" id="remote" aria-pressed="false">URL</button>
+              </div>
+            </div>
+            <label id="drop">
+              <input type="file" id="file" accept=".mp4,video/mp4" required>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+              <strong id="filename">Pilih atau seret video ke sini</strong><small id="limits"></small>
+            </label>
+            <div id="link" hidden>
+              <label for="url">URL MP4 langsung</label>
+              <input id="url" type="url" placeholder="https://…" disabled autocomplete="off">
+              <small>Gunakan tautan yang disetujui untuk akun Anda.</small>
+            </div>
+            <div class="row settings">
+              <label for="count">Jumlah klip maksimal</label>
+              <div class="stepper">
+                <button type="button" id="minus" aria-label="Kurangi jumlah klip">−</button>
+                <input id="count" type="number" required min="1" value="1" inputmode="numeric">
+                <button type="button" id="plus" aria-label="Tambah jumlah klip">+</button>
+              </div>
+            </div>
+            <fieldset class="ratios">
+              <legend>Rasio video</legend>
+              <div>
+                <label><input type="radio" name="ratio" value="9:16" checked><i></i>9:16</label>
+                <label><input type="radio" name="ratio" value="16:9"><i></i>16:9</label>
+                <label><input type="radio" name="ratio" value="1:1"><i></i>1:1</label>
+                <label><input type="radio" name="ratio" value="4:5"><i></i>4:5</label>
+                <label><input type="radio" name="ratio" value="3:4"><i></i>3:4</label>
+              </div>
+            </fieldset>
+            <div class="toggles">
+              <label>Subtitle<input id="subtitles" type="checkbox" checked></label>
+              <label>Efek karaoke<input id="use_karaoke_effect" type="checkbox" checked></label>
+            </div>
+            <details>
+              <summary>Pengaturan tambahan</summary>
+              <div class="toggles">
+                <label>Musik latar<input id="use_auto_bgm" type="checkbox"></label>
+                <label>B-roll<input id="use_broll" type="checkbox"></label>
+                <label>Efek glitch<input id="use_hook_glitch" type="checkbox"></label>
+              </div>
+            </details>
+            <button type="submit" id="submit" class="primary">Buat klip</button>
+          </fieldset>
+        </form>
+        <section id="detail" hidden>
+          <button type="button" class="quiet" id="back">← Buat klip baru</button>
+          <div class="row"><h1 id="job-title">Hasil klip</h1><span id="badge"></span></div>
+          <p class="muted" id="summary"></p>
+          <div class="panel">
+            <section id="progress" role="status">
+              <div class="row"><b id="stage"></b><b id="progress-percent"></b></div>
+              <div class="progress-bar-bg"><div class="progress-bar-fill" id="progress-bar"></div></div>
+              <div class="progress-steps" id="progress-steps"></div>
+            </section>
+            <p id="problem" class="error" hidden></p>
+            <div id="clips"></div>
+            <div class="row actions">
+              <small id="expiry"></small>
+              <button id="action" type="button" class="quiet"></button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <aside>
+        <div class="panel quota">
+          <div class="row"><h2>Kuota hari ini</h2><b id="usage"></b></div>
+          <progress id="meter" aria-label="Job hari ini"></progress>
+          <small id="reset"></small>
+          <div id="credits" hidden>
+            <div class="row"><b>Kredit uji</b><b id="balance"></b></div>
+            <small id="held"></small>
+            <small id="credit-policy"></small>
+          </div>
+        </div>
+        <section class="panel history">
+          <div class="row"><h2>Riwayat</h2>
+            <button id="refresh" class="quiet" type="button" aria-label="Perbarui riwayat">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4"/></svg>
+            </button>
+          </div>
+          <div id="empty">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 8M3 5v6h6m3-4v6l4 2"/></svg>
+            <b>Belum ada klip</b>
+            <p>Progres dan hasil klip Anda akan tampil di sini.</p>
+          </div>
+          <div id="list"></div>
+          <button class="quiet" type="button" id="more" hidden>Tampilkan lebih banyak</button>
+        </section>
+      </aside>
+    </main>
+  </div>
+</body>
+</html>

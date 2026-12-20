@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def agent(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(ROOT / "extension/agent/starwish/opensource-clipping"))
     import watermark
 
     return watermark

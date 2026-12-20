@@ -8,12 +8,13 @@ import pytest
 
 from web.api.app import app
 from web.api import config_adapter, store, worker
-from web.api.models import ClipDetail, JobStatus
+from web.api.models import ClipDetail, JobCreateRequest, JobStatus
 from web.api.routes import files, jobs
 
 
 @pytest.fixture
 def api(monkeypatch, tmp_path):
+    monkeypatch.setenv("OSC_LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setattr(store, "PERSIST_PATH", str(tmp_path / "jobs.json"))
     monkeypatch.setattr(store, "_jobs", {})
     monkeypatch.setattr(config_adapter, "PROJECT_ROOT", tmp_path)
@@ -37,6 +38,46 @@ def previous_job(root):
     (folder / "gemini_response.json").write_text("[]")
     store.finish_job(job_id)
     return job_id
+
+
+def test_litellm_key_only_reaches_worker_and_is_not_reused(api):
+    client, root, submitted = api
+    marker = "synthetic-job-only-credential"
+    payload = dict(url="https://example.test/video", ai_provider="litellm",
+                   litellm_model="openai/example", litellm_api_key=marker, litellm_max_tokens=2048)
+    response = client.post("/api/jobs", json=payload)
+    assert response.status_code == 201
+    job_id = response.json()["id"]
+    assert submitted[0][0] == job_id and submitted[0][1]["litellm_api_key"] == marker
+    assert "litellm_api_key" not in store.get_job(job_id)["config"]
+    assert marker not in (root / "jobs.json").read_text(encoding="utf-8")
+    store.finish_job(job_id)
+    for reply in (response, client.get(f"/api/jobs/{job_id}"), client.get("/api/jobs"),
+                  client.get(f"/api/jobs/{job_id}/status")):
+        assert reply.is_success
+        assert marker not in reply.text and "litellm_api_key" not in reply.text
+    config = response.json()["config"]
+    assert config["litellm_model"] == payload["litellm_model"]
+    assert config["litellm_max_tokens"] == 2048
+    output = root / "outputs" / job_id
+    output.mkdir(parents=True)
+    (output / "video_asli.mp4").write_bytes(b"video")
+    (output / "gemini_response.json").write_text("[]", encoding="utf-8")
+    reused = client.post("/api/jobs", json={"reuse_job_id": job_id, "ai_provider": "litellm"})
+    assert reused.status_code == 201 and len(submitted) == 2
+    assert not submitted[1][1].get("litellm_api_key")
+    assert marker not in (root / "logs/studio-api.jsonl").read_text(encoding="utf-8")
+    request = JobCreateRequest(**payload)
+    assert marker not in repr(request) and marker not in request.model_dump_json()
+
+
+def test_invalid_litellm_key_is_not_echoed_in_validation_errors(api):
+    client, _, submitted = api
+    marker = "synthetic-invalid-key-" * 60
+    response = client.post("/api/jobs", json={"url": "https://example.test/video",
+                                              "litellm_api_key": marker})
+    assert response.status_code == 422 and not submitted
+    assert "synthetic-invalid-key" not in response.text
 
 
 def test_unready_runtime_does_not_create_or_submit_job(api, monkeypatch):

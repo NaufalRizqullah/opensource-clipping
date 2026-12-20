@@ -15,6 +15,7 @@ import os
 import sys
 import time
 
+from clipping import __version__
 from clipping.config import build_config, _make_url_slug, whisper_runtime_compute_type
 
 
@@ -88,17 +89,70 @@ def _cleanup_source_video(cfg):
         os.remove(audio_path)
 
 
-def _run_single_url(cfg, url, version, idx=None, total=None):
-    """
-    Run the full pipeline for a single URL.
+def _job_inputs(cfg, url, job_id, whisper_model_instance=None):
+    """Map legacy CLI options onto the shared request and trusted context.
 
-    Returns the render manifest list on success, or None on failure.
+    The complete, already-validated config stays on the context so channel
+    options (cookies, cleanup, voice-over, watermarks, per-URL folders, ...)
+    survive without becoming part of the serializable request.
     """
-    from clipping.runner import run_pipeline
+    from clipping import ClipRequest, ExecutionContext
+
+    request = ClipRequest(
+        source=url,
+        source_platform=getattr(cfg, "source_platform", "youtube"),
+        max_clips=cfg.jumlah_clip,
+        aspect_ratio=cfg.pilihan_rasio,
+        subtitles=not cfg.no_subs,
+        use_dlp_subs=getattr(cfg, "use_dlp_subs", False),
+        use_hook_glitch=cfg.use_hook_glitch,
+        use_auto_bgm=cfg.use_auto_bgm,
+        use_broll=cfg.use_broll,
+        use_karaoke_effect=cfg.use_karaoke_effect,
+        video_scale_algo=getattr(cfg, "video_scale_algo", "lanczos"),
+    )
+    context = ExecutionContext(
+        job_id=job_id,
+        work_dir=cfg.base_dir,
+        ai_provider=getattr(cfg, "ai_provider", "gemini"),
+        environ=dict(os.environ),
+        use_cached_analysis=bool(getattr(cfg, "load_gemini_json", False)),
+        whisper_device=cfg.whisper_device,
+        whisper_model=cfg.whisper_model,
+        whisper_compute_type=cfg.whisper_compute_type,
+        whisper_model_instance=whisper_model_instance,
+        config_override=cfg,
+        probe_provider=getattr(cfg, "ai_provider", "gemini") == "vllm",
+    )
+    return request, context
+
+
+def _rows_from_result(result):
+    """Return the legacy manifest rows produced by the shared runner."""
+    path = getattr(result, "manifest_path", None)
+    if path and os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+
+def _run_single_url(cfg, url, version, idx=None, total=None, whisper_model_instance=None):
+    """Run the shared engine for one URL and return its render manifest rows."""
+    from clipping import ClipError, ClippingEngine
 
     _print_banner(cfg, version, url, idx, total)
 
-    manifest = run_pipeline(cfg)
+    job_id = _make_url_slug(url, 0 if idx is None else idx - 1)
+    request, context = _job_inputs(cfg, url, job_id, whisper_model_instance)
+    try:
+        result = ClippingEngine().run(request, context=context)
+    except ClipError as exc:
+        # A render exception may carry a partial manifest. It must still fail
+        # the URL and leave the original available for a retry.
+        if exc.code != "NO_HIGHLIGHTS":
+            raise
+        result = exc.partial_result
+    manifest = _rows_from_result(result)
 
     # Cleanup source video if requested
     if getattr(cfg, "cleanup_source", False):
@@ -111,7 +165,7 @@ def _run_single_url(cfg, url, version, idx=None, total=None):
 def main():
     cfg = build_config(sys.argv[1:])
 
-    version = "1.15.0"
+    version = __version__
 
     # ── Normal Auto-Clip Mode ────────────────────────────────────────
     from clipping.providers.validation import validate_analysis_config
@@ -184,15 +238,10 @@ def main():
         print(f"{'━' * 70}")
 
         try:
-            from clipping.runner import run_pipeline
-            _print_banner(url_cfg, version, url, idx + 1, total)
-            
-            manifest = run_pipeline(url_cfg, whisper_model_instance=global_whisper_model)
-            
-            # Cleanup source video if requested
-            if getattr(url_cfg, "cleanup_source", False):
-                print("\n🧹 Cleaning up source video...")
-                _cleanup_source_video(url_cfg)
+            manifest = _run_single_url(
+                url_cfg, url, version, idx + 1, total,
+                whisper_model_instance=global_whisper_model,
+            )
 
             elapsed = time.time() - t_start
             clip_count = len(manifest) if manifest else 0

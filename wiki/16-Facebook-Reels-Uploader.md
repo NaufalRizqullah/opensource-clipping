@@ -4,6 +4,8 @@ OpenSource Clipping includes a standalone Facebook Pages Reels auto-uploader and
 
 ---
 
+The implementation lives in `extension/uploader/facebook/`. The launcher and `facebook_uploader` import remain available. Relative paths start at the directory where you run the command.
+
 ## Prerequisites
 
 To use the Facebook Uploader, you need:

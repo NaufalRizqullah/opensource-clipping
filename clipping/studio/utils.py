@@ -24,6 +24,7 @@ from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
 from clipping import framing_core, render_layout_core
+from clipping.render_context import video_scale_algo
 
 FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"
 
@@ -104,7 +105,9 @@ def _get_cv2_interpolation(cfg=None):
         OpenCV interpolation constant.
     """
     algo = str(
-        getattr(cfg, "video_scale_algo", os.environ.get("OSC_VIDEO_SCALE_ALGO", "lanczos"))
+        getattr(cfg, "video_scale_algo", None)
+        or video_scale_algo.get()
+        or os.environ.get("OSC_VIDEO_SCALE_ALGO", "lanczos")
     ).lower()
     mapping = {
         "lanczos": cv2.INTER_LANCZOS4,

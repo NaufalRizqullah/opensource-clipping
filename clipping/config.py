@@ -5,18 +5,22 @@ Menyimpan semua default value dan membangun config dari CLI args.
 """
 
 import argparse
+from copy import deepcopy
 import hashlib
 import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
 
-try:
-    from dotenv import load_dotenv
 
+def load_cli_environment():
+    """Legacy CLI and Studio entry points opt in to reading .env."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
     load_dotenv()
-except ImportError:
-    pass
+
 
 # ==============================================================================
 # DEFAULT VALUES  (sama persis dengan Cell 0 notebook)
@@ -225,6 +229,107 @@ def _parse_download_height(val: str) -> str | int:
         raise argparse.ArgumentTypeError("Download source height must be a positive integer.")
     return parsed
 
+
+# The Python API uses these same defaults without constructing a parser.
+_RUNTIME_DEFAULTS = dict(
+    yt_cookies=None,
+    source=SOURCE_PLATFORM,
+    tiktok=False,
+    clips=JUMLAH_CLIP,
+    ratio=PILIHAN_RASIO,
+    source_height=DOWNLOAD_SOURCE_HEIGHT,
+    render_height=str(RENDER_OUTPUT_HEIGHT),
+    words_per_sub=MAX_KATA_PER_SUBTITLE,
+    hook_duration=DURASI_HOOK,
+    hook_source=None,
+    hook_source_start=0.0,
+    no_broll=False,
+    no_hook=False,
+    cleanup_source=False,
+    no_bgm=False,
+    bgm_mode=BGM_MODE,
+    no_karaoke=False,
+    split_screen=USE_SPLIT_SCREEN,
+    diarization_speakers=DIARIZATION_NUM_SPEAKERS,
+    camera_switch=USE_CAMERA_SWITCH,
+    switch_hold_duration=SWITCH_HOLD_DURATION,
+    switch_blend_duration=SWITCH_BLEND_DURATION,
+    no_subs=False,
+    dynamic_split=False,
+    split_trigger="diarization",
+    split_zoom=1.0,
+    split_v_align=0.5,
+    split_auto_zoom=False,
+    split_max_zoom=2.5,
+    font_style=GAYA_FONT_AKTIF,
+    advanced_text=USE_ADVANCED_TEXT,
+    advanced_text_hook=USE_ADVANCED_TEXT_ON_HOOK,
+    use_dlp_subs=False,
+    whisper_model=WHISPER_MODEL,
+    whisper_device=WHISPER_DEVICE,
+    whisper_compute_type=WHISPER_COMPUTE_TYPE,
+    face_detector="mediapipe",
+    yolo_size="8m",
+    ai_provider=AI_PROVIDER,
+    nvidia_model=NVIDIA_MODEL,
+    gemini_model=GEMINI_MODEL,
+    litellm_model=None,
+    vllm_model=None,
+    vllm_chunk_transcript=False,
+    vllm_shortlist=False,
+    vllm_base_url=None,
+    local_max_tokens=None,
+    vllm_context_limit=None,
+    vllm_timeout=None,
+    gemini_fallback_model=GEMINI_FALLBACK_MODEL,
+    load_gemini_json=False,
+    box_face_detection=False,
+    dev_mode=False,
+    dev_mode_with_output=False,
+    dev_mode_with_output_merge=False,
+    track_lines=False,
+    static_crop=False,
+    track_step=None,
+    track_deadzone=None,
+    track_smooth=None,
+    track_jitter=None,
+    track_snap=None,
+    track_conf=0.55,
+    track_smooth_window=12,
+    scene_cut_threshold=18,
+    track_iou_threshold=0.2,
+    video_bitrate="auto",
+    video_sharpen=False,
+    video_cq=VIDEO_QUALITY_CQ,
+    video_crf=VIDEO_QUALITY_CRF,
+    video_preset=VIDEO_PRESET,
+    video_scale_algo=VIDEO_SCALE_ALGO,
+    hook_v2=False,
+    hook_v2_items=3,
+    hook_v2_style="controversial_fast_glitch",
+    white_flash_duration=0.12,
+    no_segment_trim=False,
+    silence_trim=False,
+    voiceover=False,
+    voiceover_voice="en-GB-MaisieNeural",
+    voiceover_lang="en",
+    voiceover_style="analysis",
+    voiceover_length="short",
+    voiceover_volume=1.0,
+    original_volume=0.15,
+    edge_glow=False,
+    edge_glow_mode="smooth",
+    watermark=False,
+    text=None,
+    image=None,
+    opacity=70,
+    position="center-right",
+    padding=0,
+    watermark_font_size=0,
+    watermark_scale=15,
+)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="🎬 OpenSource Clipping — AI Auto-Clipper & Teaser Generator",
@@ -233,7 +338,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # --- Pengaturan utama ---
     p.add_argument(
-        "--url", "-u", required=False, default=None, nargs="+",
+        "--url", "-u", required=False, nargs="+",
         help="One or more video URLs to process (space-separated). Supports YouTube, TikTok, Instagram, Google Drive.",
     )
     p.add_argument(
@@ -241,44 +346,38 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Read an existing MP4 instead of downloading --url. With --use-dlp-subs, also read adjacent YouTube JSON3 subtitles.",
     )
     p.add_argument(
-        "--yt-cookies", type=str, default=None,
+        "--yt-cookies", type=str,
         help="Cookies from browser (e.g. 'chrome', 'firefox') or path to cookies.txt for yt-dlp",
     )
     p.add_argument(
         "--source",
         choices=["youtube", "tiktok", "instagram", "gdrive"],
-        default=SOURCE_PLATFORM,
         help="Video source platform. Determines download behavior and subtitle availability.",
     )
     p.add_argument(
         "--tiktok",
         action="store_true",
-        default=False,
         help="[DEPRECATED] Use --source tiktok instead.",
     )
     p.add_argument(
         "--clips",
         "-n",
         type=int,
-        default=JUMLAH_CLIP,
         help="Number of highlight clips to generate",
     )
     p.add_argument(
         "--ratio",
         "-r",
-        default=PILIHAN_RASIO,
         choices=["9:16", "16:9", "1:1", "3:4", "4:5"],
         help="Output aspect ratio",
     )
     p.add_argument(
         "--source-height",
         type=_parse_download_height,
-        default=DOWNLOAD_SOURCE_HEIGHT,
         help="Preferred source download max height. Use 'max' to fetch highest available quality.",
     )
     p.add_argument(
         "--render-height",
-        default=str(RENDER_OUTPUT_HEIGHT),
         help="Target output height for the render. Use 'source' to match the source video height, or a number (e.g. 1080, 1440).",
     )
 
@@ -286,24 +385,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--words-per-sub",
         type=int,
-        default=MAX_KATA_PER_SUBTITLE,
         help="Max words per karaoke subtitle group",
     )
     p.add_argument(
         "--hook-duration",
         type=int,
-        default=DURASI_HOOK,
         help="Hook teaser duration in seconds",
     )
     p.add_argument(
         "--hook-source",
-        default=None,
         help="Google Drive URL or local path for a single custom hook video (.mp4)",
     )
     p.add_argument(
         "--hook-source-start",
         type=float,
-        default=0.0,
         help="Start time in seconds for the custom hook video",
     )
     p.add_argument("--no-broll", action="store_true", help="Disable B-roll footage")
@@ -311,14 +406,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--cleanup-source",
         action="store_true",
-        default=False,
         help="Auto-delete the downloaded source video after rendering to save disk space (useful for batch runs).",
     )
     p.add_argument("--no-bgm", action="store_true", help="Disable background music")
     p.add_argument(
         "--bgm-mode",
         choices=["ducking", "background"],
-        default=BGM_MODE,
         help="BGM mixing mode: 'ducking' (sidechain compress — BGM auto-lowers during speech) or 'background' (constant low volume mix)",
     )
     p.add_argument(
@@ -329,32 +422,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--split-screen",
         action="store_true",
-        default=USE_SPLIT_SCREEN,
         help="Enable split-screen mode for podcast with 2 speakers (9:16 only, requires HF_TOKEN for Pyannote)",
     )
     p.add_argument(
         "--diarization-speakers",
         type=_parse_speakers,
-        default=DIARIZATION_NUM_SPEAKERS,
         help="Number of speakers for diarization, or 'auto' to auto-detect visually (used with --split-screen or --camera-switch)",
     )
     p.add_argument(
         "--camera-switch",
         action="store_true",
-        default=USE_CAMERA_SWITCH,
         help="Enable camera-switch mode for podcast (9:16 only, requires HF_TOKEN). "
         "Mutually exclusive with --split-screen; split-screen takes precedence if both are set.",
     )
     p.add_argument(
         "--switch-hold-duration",
         type=float,
-        default=SWITCH_HOLD_DURATION,
         help="Minimum seconds to hold on the current speaker before switching cameras (camera-switch mode only)",
     )
     p.add_argument(
         "--switch-blend-duration",
         type=float,
-        default=SWITCH_BLEND_DURATION,
         help="Blend duration when switching speakers (0 = instant snap, 0.2 = smooth 200ms transition). Default is 0 (instant snap).",
     )
     p.add_argument(
@@ -370,7 +458,6 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--split-trigger",
         choices=["diarization", "face"],
-        default="diarization",
         help="The trigger used to decide when to split the screen. 'diarization' uses audio (who is talking), 'face' uses video (how many faces are visible).",
     )
 
@@ -379,13 +466,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--split-zoom",
         type=float,
-        default=1.0,
         help="Zoom factor for split-screen panels (e.g. 1.2, 1.5). Default is 1.0 (no zoom).",
     )
     p.add_argument(
         "--split-v-align",
         type=float,
-        default=0.5,
         help="Vertical alignment for split-screen panels (0.0=top, 0.5=center, 1.0=bottom). Default is 0.5 (center).",
     )
     p.add_argument(
@@ -396,7 +481,6 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--split-max-zoom",
         type=float,
-        default=2.5,
         help="Maximum zoom factor allowed for auto-zoom (default: 2.5).",
     )
 
@@ -404,20 +488,17 @@ def _build_parser() -> argparse.ArgumentParser:
     # --- Subtitle & Tipografi ---
     p.add_argument(
         "--font-style",
-        default=GAYA_FONT_AKTIF,
         choices=["DEFAULT", "STORYTELLER", "HORMOZI", "CINEMATIC"],
         help="Font style preset",
     )
     p.add_argument(
         "--advanced-text",
         action="store_true",
-        default=USE_ADVANCED_TEXT,
         help="Enable advanced kinetic typography",
     )
     p.add_argument(
         "--advanced-text-hook",
         action="store_true",
-        default=USE_ADVANCED_TEXT_ON_HOOK,
         help="Enable advanced typography on hook",
     )
 
@@ -428,17 +509,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Use yt-dlp to download auto/manual subtitles to speed up process (skipping Whisper if found)",
     )
     p.add_argument(
-        "--whisper-model", default=WHISPER_MODEL, help="Faster-Whisper model size"
+        "--whisper-model", help="Faster-Whisper model size"
     )
     p.add_argument(
         "--whisper-device",
-        default=WHISPER_DEVICE,
         choices=["cuda", "cpu", "auto"],
         help="Device for Whisper inference",
     )
     p.add_argument(
         "--whisper-compute-type",
-        default=WHISPER_COMPUTE_TYPE,
         help="Compute type for Whisper (float16, int8, etc.)",
     )
 
@@ -446,41 +525,36 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--face-detector",
         choices=["mediapipe", "yolo"],
-        default="mediapipe",
         help="AI model for face tracking (mediapipe is CPU, yolo uses GPU if available)",
     )
     p.add_argument(
         "--yolo-size",
         choices=["8n", "8s", "8m", "8n_v2", "9c"],
-        default="8m",
         help="YOLO face model version/size (8n, 8s, 8m, 8n_v2, 9c). Only active if --face-detector yolo",
     )
     p.add_argument(
         "--ai-provider",
         choices=["gemini", "nvidia", "vllm", "litellm"],
-        default=AI_PROVIDER,
         help="AI provider for video analysis (gemini, nvidia, self-hosted vllm, or litellm).",
     )
     p.add_argument(
         "--nvidia-model",
-        default=NVIDIA_MODEL,
         help="Model name for NVIDIA NIM API (e.g. deepseek-ai/deepseek-v3).",
     )
-    p.add_argument("--gemini-model", default=GEMINI_MODEL, help="Gemini model name")
-    p.add_argument("--litellm-model", default=None,
+    p.add_argument("--gemini-model", help="Gemini model name")
+    p.add_argument("--litellm-model",
                    help="LiteLLM model with provider prefix, e.g. anthropic/claude-sonnet-4-5 (default: LITELLM_MODEL).")
-    p.add_argument("--vllm-model", default=None, help="vLLM served model/alias (default: VLLM_MODEL or Gemma 4 E2B QAT 4-bit).")
+    p.add_argument("--vllm-model", help="vLLM served model/alias (default: VLLM_MODEL or Gemma 4 E2B QAT 4-bit).")
     p.add_argument("--vllm-chunk-transcript", action="store_true",
                    help="Analyze the full transcript in sections if it exceeds the vLLM context limit.")
     p.add_argument("--vllm-shortlist", action="store_true",
                    help="Score candidates across the full transcript, then generate metadata for one winning clip.")
-    p.add_argument("--local-base-url", dest="vllm_base_url", default=None, help="vLLM service URL, with optional /v1 (default: VLLM_BASE_URL or http://127.0.0.1:8001).")
-    p.add_argument("--local-max-tokens", type=int, default=None, help="vLLM output token budget (default: VLLM_MAX_TOKENS or 4096).")
-    p.add_argument("--local-context-limit", dest="vllm_context_limit", type=int, default=None, help="Optional vLLM client context ceiling; cannot increase server capacity.")
-    p.add_argument("--local-timeout", dest="vllm_timeout", type=float, default=None, help="vLLM request/retry deadline in seconds (default: VLLM_TIMEOUT or 900).")
+    p.add_argument("--local-base-url", dest="vllm_base_url", help="vLLM service URL, with optional /v1 (default: VLLM_BASE_URL or http://127.0.0.1:8001).")
+    p.add_argument("--local-max-tokens", type=int, help="vLLM output token budget (default: VLLM_MAX_TOKENS or 4096).")
+    p.add_argument("--local-context-limit", dest="vllm_context_limit", type=int, help="Optional vLLM client context ceiling; cannot increase server capacity.")
+    p.add_argument("--local-timeout", dest="vllm_timeout", type=float, help="vLLM request/retry deadline in seconds (default: VLLM_TIMEOUT or 900).")
     p.add_argument(
         "--gemini-fallback-model",
-        default=GEMINI_FALLBACK_MODEL,
         help="Gemini fallback model name if main model fails",
     )
     p.add_argument(
@@ -523,60 +597,50 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--track-step",
         type=float,
-        default=None,
         help="Face detection frequency in seconds (default: 0.25)",
     )
     p.add_argument(
         "--track-deadzone",
         type=float,
-        default=None,
         help="Camera deadzone ratio (default: 0.15)",
     )
     p.add_argument(
         "--track-smooth",
         type=float,
-        default=None,
         help="Camera smoothing speed (default: 0.30)",
     )
     p.add_argument(
         "--track-jitter",
         type=int,
-        default=None,
         help="Pixel jitter threshold (default: 5)",
     )
     p.add_argument(
         "--track-snap",
         type=float,
-        default=None,
         help="Face jump snap threshold (default: 0.25)",
     )
     p.add_argument(
         "--track-conf",
         type=float,
-        default=0.55,
         help="[Experimental] Higher confidence threshold for face detection to prevent ghosts (default: 0.55)",
     )
     p.add_argument(
         "--track-smooth-window",
         type=int,
-        default=12,
         help="[Experimental] Majority-vote window for layout stability (default: 12 frames)",
     )
     p.add_argument(
         "--scene-cut-threshold",
         type=int,
-        default=18,
         help="[Experimental] Visibility change threshold to detect camera cuts and reset layout history (default: 18)",
     )
     p.add_argument(
         "--track-iou-threshold",
         type=float,
-        default=0.2,
         help="[Experimental] Box overlap threshold to merge duplicate detections (default: 0.2)",
     )
     p.add_argument(
         "--video-bitrate",
-        default="auto",
         help="Target video bitrate (e.g. 8M, 12M, auto). 'auto' scales based on resolution.",
     )
     p.add_argument(
@@ -587,24 +651,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--video-cq",
         type=int,
-        default=VIDEO_QUALITY_CQ,
         help="NVENC constant quality value (lower is sharper, bigger file).",
     )
     p.add_argument(
         "--video-crf",
         type=int,
-        default=VIDEO_QUALITY_CRF,
         help="libx264 CRF value (lower is sharper, bigger file).",
     )
     p.add_argument(
         "--video-preset",
-        default=VIDEO_PRESET,
         help="Override encoder preset for NVENC/libx264, or 'auto' to keep defaults.",
     )
     p.add_argument(
         "--video-scale-algo",
         choices=["lanczos", "bicubic", "bilinear", "area"],
-        default=VIDEO_SCALE_ALGO,
         help="Resize algorithm for OpenCV scaling steps during rendering.",
     )
 
@@ -613,36 +673,30 @@ def _build_parser() -> argparse.ArgumentParser:
     hook_v2_group.add_argument(
         "--hook-v2",
         action="store_true",
-        default=False,
         help="Enable Multi-Hook Intro V2 mode (3-4 micro-hook clips with flash/glitch transitions).",
     )
     hook_v2_group.add_argument(
         "--hook-v2-items",
         type=int,
-        default=3,
         help="Number of micro-hooks to generate in V2 mode.",
     )
     hook_v2_group.add_argument(
         "--hook-v2-style",
-        default="controversial_fast_glitch",
         help="Style prompt hint for AI to pick the hook style.",
     )
     hook_v2_group.add_argument(
         "--white-flash-duration",
         type=float,
-        default=0.12,
         help="Duration of white flash transition between hooks (seconds).",
     )
     hook_v2_group.add_argument(
         "--no-segment-trim",
         action="store_true",
-        default=False,
         help="Disable AI segment trimming (render full start-to-end instead of keep_segments).",
     )
     hook_v2_group.add_argument(
         "--silence-trim",
         action="store_true",
-        default=False,
         help="Instruct AI to aggressively trim silence/dead air from clips.",
     )
 
@@ -651,54 +705,45 @@ def _build_parser() -> argparse.ArgumentParser:
     vo_group.add_argument(
         "--voiceover",
         action="store_true",
-        default=False,
         help="Enable AI voice-over commentary mode using Gemini and edge-tts.",
     )
     vo_group.add_argument(
         "--voiceover-voice",
-        default="en-GB-MaisieNeural",
         help="TTS voice for edge-tts (e.g. id-ID-ArdiNeural, en-US-AvaNeural).",
     )
     vo_group.add_argument(
         "--voiceover-lang",
         choices=["id", "en"],
-        default="en",
         help="Language for the commentary script generation.",
     )
     vo_group.add_argument(
         "--voiceover-style",
         choices=["analysis", "reaction", "lesson", "summary"],
-        default="analysis",
         help="Style of the generated commentary.",
     )
     vo_group.add_argument(
         "--voiceover-length",
         choices=["short", "normal", "long"],
-        default="short",
         help="Length of the generated commentary (short: ~10s, normal: ~30s, long: ~50s).",
     )
     vo_group.add_argument(
         "--voiceover-volume",
         type=float,
-        default=1.0,
         help="Volume of the voice-over audio (0.0 to 1.0+).",
     )
     vo_group.add_argument(
         "--original-volume",
         type=float,
-        default=0.15,
         help="Volume of the original video audio when voice-over is active.",
     )
     vo_group.add_argument(
         "--edge-glow",
         action="store_true",
-        default=False,
         help="Enable ambient edge glow effect on the entire clip (hook, clip, broll, voiceover). Without this flag, glow only appears on voice-over intro.",
     )
     vo_group.add_argument(
         "--edge-glow-mode",
         choices=["default", "smooth", "full"],
-        default="smooth",
         help=(
             "Edge glow rendering strategy. "
             "'default': 10s loop (original, may stutter at loop point). "
@@ -713,28 +758,23 @@ def _build_parser() -> argparse.ArgumentParser:
     wm_group.add_argument(
         "--watermark",
         action="store_true",
-        default=False,
         help="Enable watermark overlay on rendered clips.",
     )
     wm_group.add_argument(
         "--text",
-        default=None,
         help="Watermark text to overlay (e.g. 'Channel Name').",
     )
     wm_group.add_argument(
         "--image",
-        default=None,
         help="Path to watermark image file (supports PNG, JPG, JPEG, WEBP). PNG with transparency recommended.",
     )
     wm_group.add_argument(
         "--opacity",
         type=int,
-        default=70,
         help="Watermark opacity in percent (1-100). Default: 70.",
     )
     wm_group.add_argument(
         "--position",
-        default="center-right",
         choices=[
             "top-left", "top-center", "top-right",
             "center-left", "center", "center-right",
@@ -745,22 +785,20 @@ def _build_parser() -> argparse.ArgumentParser:
     wm_group.add_argument(
         "--padding",
         type=int,
-        default=0,
         help="Watermark padding from the nearest edge in pixels.",
     )
     wm_group.add_argument(
         "--watermark-font-size",
         type=int,
-        default=0,
         help="Watermark font size in pixels. 0 = auto (3%% of frame height).",
     )
     wm_group.add_argument(
         "--watermark-scale",
         type=int,
-        default=15,
         help="Watermark image height as %% of frame height (1-100). Default: 15.",
     )
 
+    p.set_defaults(**_RUNTIME_DEFAULTS)
     return p
 
 
@@ -777,6 +815,7 @@ def whisper_runtime_compute_type(device: str, compute_type: str) -> str:
 
 def build_config(argv: list[str] | None = None) -> SimpleNamespace:
     """Parse CLI args and merge with defaults into a config namespace."""
+    load_cli_environment()
     parser = _build_parser()
     args = parser.parse_args(argv)
 
@@ -820,7 +859,16 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
                     f"Format yang didukung: {', '.join(valid_exts)}"
                 )
 
-    base_dir = os.getcwd()
+    return build_runtime_config(
+        base_dir=os.getcwd(), url_list=url_list, reuse_source=reuse_source, options=vars(args)
+    )
+
+
+def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
+                         reuse_source: Path | None = None, environ=None) -> SimpleNamespace:
+    """Build a runner namespace from validated, typed inputs, independent of argv."""
+    args = SimpleNamespace(**{**_RUNTIME_DEFAULTS, **options})
+    env = os.environ if environ is None else environ
     outputs_dir = os.path.abspath(os.path.join(base_dir, "outputs"))
     os.makedirs(outputs_dir, exist_ok=True)
     font_dir = os.path.abspath(os.path.join(base_dir, "custom_fonts"))
@@ -847,12 +895,12 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
             os.path.join(base_dir, f"face_yolov{args.yolo_size}.pt")
         ),
         # API keys (from env)
-        api_key_gemini=os.environ.get("GOOGLE_API_KEY", ""),
-        hf_token=os.environ.get("HF_TOKEN", ""),
-        pexels_api_key=os.environ.get("PEXELS_API_KEY", ""),
+        api_key_gemini=env.get("GOOGLE_API_KEY", ""),
+        hf_token=env.get("HF_TOKEN", ""),
+        pexels_api_key=env.get("PEXELS_API_KEY", ""),
         # Pengaturan utama
         source_platform="tiktok" if args.tiktok else args.source,
-        url_youtube=url_list[0] if len(url_list) == 1 else url_list,
+        url_youtube=url_list[0] if len(url_list) == 1 else url_list or None,
         url_list=url_list,
         yt_cookies=args.yt_cookies,
         cleanup_source=args.cleanup_source,
@@ -890,7 +938,7 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
         # Subtitle & Tipografi
         no_subs=args.no_subs,
         gaya_font_aktif=args.font_style,
-        daftar_font=DAFTAR_FONT,
+        daftar_font=deepcopy(DAFTAR_FONT),
         use_advanced_text=args.advanced_text,
         use_advanced_text_on_hook=args.advanced_text_hook,
         # ASS position values
@@ -910,7 +958,7 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
         # BGM
         bgm_base_volume=BGM_BASE_VOLUME,
         bgm_mode=args.bgm_mode,
-        bgm_moods=BGM_MOODS,
+        bgm_moods=BGM_MOODS.copy(),
         bgm_dir=BGM_DIR,
         # Whisper
         use_dlp_subs=args.use_dlp_subs,
@@ -921,7 +969,7 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
         ai_provider=args.ai_provider,
         vllm_chunk_transcript=args.vllm_chunk_transcript or args.vllm_shortlist,
         vllm_shortlist=args.vllm_shortlist,
-        api_key_nvidia=os.environ.get("NVIDIA_API_KEY", ""),
+        api_key_nvidia=env.get("NVIDIA_API_KEY", ""),
         nvidia_model=args.nvidia_model,
         gemini_model=args.gemini_model,
         gemini_fallback_model=args.gemini_fallback_model,
@@ -972,8 +1020,10 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
     # Cache-only reruns need neither a live endpoint nor its former settings.
     if cfg.ai_provider == "vllm" and (not cfg.load_gemini_json or cfg.voiceover):
         from clipping.providers.config import vllm_config_values
-        vars(cfg).update(vllm_config_values(vars(args)))
+        vars(cfg).update(vllm_config_values(vars(args), environ=env))
     if cfg.ai_provider == "litellm" and (not cfg.load_gemini_json or cfg.voiceover):
         from clipping.providers.config import litellm_config_values
-        vars(cfg).update(litellm_config_values(vars(args)))
+        vars(cfg).update(litellm_config_values(vars(args), environ=env))
+        if environ is not None:
+            cfg.litellm_api_key = env.get("LITELLM_API_KEY", "")
     return cfg

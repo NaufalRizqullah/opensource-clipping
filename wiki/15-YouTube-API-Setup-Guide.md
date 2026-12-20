@@ -144,7 +144,7 @@ Before creating OAuth credentials, Google requires you to configure a consent sc
    opensource-clipping/
    ├── .credentials/
    │   └── client_secret.json       ← Your OAuth Client JSON
-   ├── youtube_uploader/
+   ├── extension/uploader/youtube/
    │   ├── generate_youtube_token.py
    │   └── uploader.py
    └── ...
@@ -187,7 +187,7 @@ This is important because an expired token with `invalid_grant` status cannot be
 Run the token generator from the **project root directory**:
 
 ```bash
-python youtube_uploader/generate_youtube_token.py
+python extension/uploader/youtube/generate_youtube_token.py
 ```
 
 > **Path note:** The script looks for `.credentials/client_secret.json` relative to the **current working directory**, so always run from the project root.
@@ -253,7 +253,7 @@ Open `youtube_token.json` and verify it contains these essential fields:
 Run the test script included in the project:
 
 ```bash
-python youtube_uploader/test_youtube_refresh.py
+python extension/uploader/youtube/test_youtube_refresh.py
 ```
 
 **Expected output:**
@@ -391,9 +391,9 @@ After completing the setup, the **Publish App** button should appear.
  6. Place at .credentials/client_secret.json
  7. pip install google-auth google-auth-oauthlib google-api-python-client
  8. Delete old .credentials/youtube_token.json (if any)
- 9. Run: python youtube_uploader/generate_youtube_token.py
+ 9. Run: python extension/uploader/youtube/generate_youtube_token.py
 10. Login & authorize YouTube access in browser
-11. Verify: python youtube_uploader/test_youtube_refresh.py
+11. Verify: python extension/uploader/youtube/test_youtube_refresh.py
 12. Upload: python scripts/run_upload.py --test-mode
 ```
 

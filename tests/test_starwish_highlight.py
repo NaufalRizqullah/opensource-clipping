@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 
-AGENT = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
+AGENT = Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"
 
 
 @pytest.fixture(autouse=True)

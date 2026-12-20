@@ -9,9 +9,9 @@ from jsonschema import Draft202012Validator
 import pytest
 import yaml
 
-from starwish.build_manual import build_manual
-from starwish.build_providers import build_providers
-from starwish.prepare_core import GENERATED, SOURCE, TOOLS, build_full, check_package
+from extension.agent.starwish.build_manual import build_manual
+from extension.agent.starwish.build_providers import build_providers
+from extension.agent.starwish.prepare_core import GENERATED, SOURCE, TOOLS, build_full, check_package
 
 
 @pytest.fixture(scope="module", params=("full", "manual", "providers"))

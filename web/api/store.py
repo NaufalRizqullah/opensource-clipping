@@ -47,6 +47,39 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _stored_config(config: dict | None) -> dict:
+    """Keep runtime credentials out of both in-memory and persisted history."""
+    return {
+        key: value for key, value in (config or {}).items()
+        if key != "litellm_api_key" and not key.startswith("litellm_env_")
+    }
+
+
+def _clean_legacy_credentials(entry: dict) -> bool:
+    """Clean earlier snapshots, including SDK messages copied into job history."""
+    config = entry.get("config")
+    if not isinstance(config, dict):
+        return False
+    clean = _stored_config(config)
+    if clean == config:
+        return False
+    entry["config"] = clean
+    for name in config.keys() - clean.keys():
+        key = config[name]
+        if not isinstance(key, str) or not key:
+            continue
+        progress = entry.get("progress")
+        for record, field in ((entry, "error"), (progress, "message")):
+            if isinstance(record, dict) and isinstance(record.get(field), str):
+                record[field] = record[field].replace(key, "[redacted]")
+        if isinstance(entry.get("log"), list):
+            entry["log"] = [
+                line.replace(key, "[redacted]") if isinstance(line, str) else line
+                for line in entry["log"]
+            ]
+    return True
+
+
 def _persist() -> None:
     """Atomically replace the snapshot; callers hold the store lock."""
     temporary_path = None
@@ -99,6 +132,9 @@ def _load() -> None:
             data = json.load(f)
         recovered = False
         for jid, entry in data.items():
+            # Earlier releases saved the entire request, even for terminal jobs.
+            if _clean_legacy_credentials(entry):
+                recovered = True
             for key in ("created_at", "updated_at"):
                 if isinstance(entry.get(key), str):
                     entry[key] = datetime.fromisoformat(entry[key])
@@ -150,7 +186,7 @@ def create_job(
             "url": url,
             "upload_filename": upload_filename,
             "source": source,
-            "config": config or {},
+            "config": _stored_config(config),
             "progress": None,
             "clips": [],
             "error": None,
@@ -183,6 +219,8 @@ def update_job(job_id: str, **kwargs) -> None:
         job = _jobs.get(job_id)
         if job is None:
             return
+        if "config" in kwargs:
+            kwargs["config"] = _stored_config(kwargs["config"])
         job.update(kwargs)
         job["updated_at"] = _now()
         _persist()

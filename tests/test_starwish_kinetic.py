@@ -7,7 +7,7 @@ import re
 import pytest
 
 
-AGENT = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
+AGENT = Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"
 POP = dict(kata_utama="rsud", style="khusus", scale_level=2, animasi="bounce_pop")
 RISE = dict(kata_utama="UGD", style="utama", scale_level=1, animasi="stagger_up")
 

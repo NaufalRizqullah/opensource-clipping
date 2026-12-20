@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from starwish.build_manual import SOURCE, build_manual
+from extension.agent.starwish.build_manual import SOURCE, build_manual
 
 
 @pytest.fixture
@@ -106,12 +106,12 @@ def test_manual_build_has_only_render_dependencies(package):
 def test_music_catalog_matches_pinned_studio_assets_and_both_packages(package):
     import hashlib
     import yaml
-    from starwish.build_manual import SOURCE
+    from extension.agent.starwish.build_manual import SOURCE
 
     tracks = {}
     for line in (SOURCE / "bgm_tracks.sha256").read_text(encoding="ascii").splitlines():
         digest, name = line.split()
-        mp3 = SOURCE.parents[1] / "assets" / "bgm" / name
+        mp3 = SOURCE.parents[3] / "assets" / "bgm" / name
         assert mp3.name not in tracks and mp3.suffix == ".mp3"
         assert hashlib.sha256(mp3.read_bytes()).hexdigest() == digest
         tracks[mp3.name] = mp3.parent.name

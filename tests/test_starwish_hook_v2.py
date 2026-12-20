@@ -10,7 +10,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def agent_path(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
 
 
 def test_candidates_use_whole_cues_or_words_and_keep_to_the_clip():
@@ -32,7 +32,7 @@ def test_agent_limits_match_workspace_defaults():
     from hook_v2 import DEFAULT_HOOK_V2_ITEMS
     from caption_timing import DEFAULT_WORDS_PER_SUB
 
-    manifest = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping" / "agent.yaml"
+    manifest = Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping" / "agent.yaml"
     fields = yaml.safe_load(manifest.read_text(encoding="utf-8"))["inputs"]["params"]["properties"]
     assert fields["hook_v2"]["default"] is False
     for key, low, default, high in [("words_per_sub", 1, DEFAULT_WORDS_PER_SUB, 15),

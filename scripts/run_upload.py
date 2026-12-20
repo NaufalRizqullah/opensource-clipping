@@ -80,7 +80,7 @@ def main():
         print(f"   Mohon tempatkan file 'youtube_token.json' di dalam folder '{creds_dir}'.")
         sys.exit(1)
 
-    from youtube_uploader import upload_manifest_to_youtube
+    from extension.uploader.youtube import upload_manifest_to_youtube
 
     upload_manifest_to_youtube(
         token_file=args.token_file,

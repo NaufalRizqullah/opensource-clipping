@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from starwish.preview_pause import preview_pause, retime_srt
+from extension.agent.starwish.preview_pause import preview_pause, retime_srt
 
 
 def test_cues_before_inside_across_and_after_the_cut():

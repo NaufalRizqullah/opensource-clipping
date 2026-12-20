@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 
-AGENT = Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"
+AGENT = Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"
 LINKS = {
     "gdrive": "https://drive.google.com/file/d/Ab_c-123/view?usp=sharing",
     "tiktok": "https://www.tiktok.com/@example/video/1234567891234567890?share=abc",

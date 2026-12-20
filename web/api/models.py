@@ -130,7 +130,7 @@ class JobCreateRequest(BaseModel):
         description="LiteLLM model with provider prefix (e.g., anthropic/claude-sonnet-4-5)",
     )
     litellm_api_key: Optional[str] = Field(
-        None, min_length=1, max_length=1024,
+        None, min_length=1, max_length=1024, exclude=True, repr=False,
         description="API key for LiteLLM provider (not stored, per-job only)",
     )
     litellm_max_tokens: Optional[int] = Field(

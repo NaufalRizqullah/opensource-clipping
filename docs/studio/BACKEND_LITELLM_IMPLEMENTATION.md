@@ -1,16 +1,22 @@
 # Backend LiteLLM Implementation
 
-## Overview
+## Current credential flow
 
-This document describes the **complete backend implementation** for LiteLLM support in OpenSource Clipping Studio.
+Studio jobs run in a shared process. The request model excludes `litellm_api_key`
+from serialization and the job route adds the key only to the worker payload for
+uncached LiteLLM inference. The config adapter passes the value to
+`LiteLLMProvider`, which supplies `api_key` on each completion call.
+When no key is supplied, the SDK uses its normal credential lookup.
 
-## Implementation Date
+The job store strips credentials on create, update and reload. The worker keeps
+raw provider failures out of job history when using a per-job key. See the
+[upgrade and key rotation notes](../providers.md#studio-usage).
 
-2024-12-09
+The original implementation notes below describe a superseded design.
+Do not use the environment injection examples for new jobs.
 
-## Status
-
-✅ **COMPLETE** - Backend now fully supports LiteLLM provider with per-job API keys.
+<details>
+<summary>Historical design from 2024-12-09</summary>
 
 ---
 
@@ -409,3 +415,5 @@ The implementation follows OpenSource Clipping's architecture patterns:
 - Comprehensive documentation
 
 Users can now use 100+ LLM providers through Studio's intuitive interface! 🚀
+
+</details>

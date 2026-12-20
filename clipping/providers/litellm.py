@@ -33,9 +33,6 @@ class LiteLLMProvider:
         self.max_tokens = options["litellm_max_tokens"]
         self.timeout = options["litellm_timeout"]
         
-        # Inject per-job API key into environment if provided
-        self._inject_api_key_to_env(cfg)
-        
         if completion is None:
             try:
                 import litellm
@@ -47,21 +44,14 @@ class LiteLLMProvider:
             completion = litellm.completion
         self._completion_fn = completion
 
-    def _inject_api_key_to_env(self, cfg):
-        """Inject provider-specific API key into os.environ for LiteLLM SDK."""
-        import os
-        
-        # Check for litellm_env_* fields in config
-        for key, value in vars(cfg).items():
-            if key.startswith("litellm_env_") and value:
-                env_var_name = key.replace("litellm_env_", "")
-                os.environ[env_var_name] = value
-
     @classmethod
     def from_cfg(cls, cfg):
         return cls(cfg)
 
     def _complete(self, messages, *, max_tokens, temperature, top_p, **extra):
+        # Leave the SDK's normal operator credential lookup intact for CLI jobs.
+        if api_key := getattr(self.cfg, "litellm_api_key", None):
+            extra["api_key"] = api_key
         response = self._completion_fn(
             model=self.model, messages=messages, max_tokens=max_tokens,
             temperature=temperature, top_p=top_p, timeout=self.timeout,

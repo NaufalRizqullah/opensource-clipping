@@ -69,6 +69,7 @@ function createHarness(fetchImpl = async () => json({ status: 'ok' }), options =
   });
   vm.runInContext(i18nSource, context, { filename: 'i18n.js' });
   vm.runInContext(apiSource, context, { filename: 'api.js' });
+  vm.runInContext(fs.readFileSync(path.join(studioPath, 'job-ui.js'), 'utf8'), context, { filename: 'job-ui.js' });
   vm.runInContext(sponsorsSource, context, { filename: 'sponsors.js' });
   function runPage(filename) {
     const html = fs.readFileSync(path.join(studioPath, filename), 'utf8');

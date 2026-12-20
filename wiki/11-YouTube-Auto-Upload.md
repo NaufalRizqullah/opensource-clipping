@@ -4,6 +4,8 @@ OpenSource Clipping includes a standalone YouTube auto-uploader with scheduling 
 
 ---
 
+The uploader lives in `extension/uploader/youtube/`. The `scripts/run_upload.py` launcher, legacy `youtube_uploader` imports and relative paths still work. Use the previous updated manifest as input to retry failed clips.
+
 ## Prerequisites
 
 1. A Google Cloud project with the **YouTube Data API v3** enabled
@@ -21,7 +23,7 @@ OpenSource Clipping includes a standalone YouTube auto-uploader with scheduling 
 Run the token generator to authenticate your YouTube account:
 
 ```bash
-python youtube_uploader/generate_youtube_token.py
+python extension/uploader/youtube/generate_youtube_token.py
 ```
 
 This will open a browser window for Google OAuth. After authorizing, a `youtube_token.json` file will be created.
@@ -89,7 +91,7 @@ The uploader uses the AI-generated metadata from `metadata_preview.json`:
 Need to reschedule already-uploaded videos?
 
 ```bash
-python youtube_uploader/reschedule_youtube.py
+python extension/uploader/youtube/reschedule_youtube.py
 ```
 
 This tool can reschedule videos that are still in `scheduled` or `private` status.

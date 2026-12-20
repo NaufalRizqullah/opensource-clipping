@@ -9,7 +9,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def agent(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
 
 
 def test_qwen_can_preserve_some_pauses_across_batches():

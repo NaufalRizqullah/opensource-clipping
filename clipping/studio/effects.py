@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
 
 from clipping import hook_core, video_effects_core
+from clipping.render_context import scratch_path
 
 FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"
 
@@ -73,12 +74,12 @@ def siapkan_glitch_video(rasio, cfg, video_encoder, source_h=1080, custom_dims=N
         out_w, out_h = _get_render_dims(cfg, rasio, source_h=source_h)
 
     # Use dimensions in filename to allow multiple cached versions
-    glitch_ts = f"glitch_ready_{out_w}x{out_h}.ts"
+    glitch_ts = scratch_path(cfg, f"glitch_ready_{out_w}x{out_h}.ts")
     if os.path.exists(glitch_ts):
         return glitch_ts
 
     # --- Primary: download glitch video from YouTube ---
-    glitch_raw = "glitch_raw.mp4"
+    glitch_raw = scratch_path(cfg, "glitch_raw.mp4")
     use_downloaded = False
     if not os.path.exists(glitch_raw):
         try:

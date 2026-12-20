@@ -87,7 +87,7 @@ def test_studio_position_and_boxes_do_not_cross_a_shot_boundary(studio):
 
 
 def test_agent_routes_single_and_split_motion_through_shared_core(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(motion.__file__).parents[1] / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(motion.__file__).parents[1] / "extension/agent/starwish/opensource-clipping"))
     import dynamic_split
     import framing
     from studio_core import framing_module

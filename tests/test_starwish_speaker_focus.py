@@ -8,7 +8,7 @@ import pytest
 
 @pytest.fixture
 def focus(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish" / "opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
     import speaker_focus
     return speaker_focus
 

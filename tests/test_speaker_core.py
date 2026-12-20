@@ -48,7 +48,7 @@ def test_conflicting_face_assignments_are_ambiguous_until_one_turn_ends():
 
 @pytest.mark.parametrize("mode", ["switch", "dim"])
 def test_automatic_and_manual_focus_agree_through_nested_and_adjacent_turns(monkeypatch, mode):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "starwish/opensource-clipping"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extension/agent/starwish/opensource-clipping"))
     from dynamic_split import Layout, focus_layout, layout_at
     from speaker_focus import candidate_spans
 

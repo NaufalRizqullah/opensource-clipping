@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import clipping
-from web.api import config_adapter, store, worker
+from web.api import store, worker
 
 
 @pytest.fixture
@@ -19,70 +19,6 @@ def worker_events(monkeypatch):
     events = []
     monkeypatch.setattr(worker, "log_event", lambda event, **fields: events.append({"event": event, **fields}))
     return events
-
-
-@pytest.fixture
-def pipeline(monkeypatch, tmp_path):
-    monkeypatch.setattr(store, "PERSIST_PATH", str(tmp_path / "jobs.json"))
-    monkeypatch.setattr(store, "_jobs", {})
-    monkeypatch.setattr(config_adapter, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(worker, "_settings_env", {"GOOGLE_API_KEY": "test-key", "NVIDIA_API_KEY": ""})
-    calls = SimpleNamespace(download=[], transcribe=[], analyze=[], render=[], extract=[])
-    state = SimpleNamespace(clips=[{"rank": 1}], results=None, on_download=None, on_render=None)
-
-    def download(url, destination, *args, **kwargs):
-        calls.download.append(kwargs)
-        Path(destination).write_bytes(b"video")
-        if state.on_download:
-            state.on_download()
-
-    def transcribe(*args, **kwargs):
-        calls.transcribe.append(args)
-        return "transcript", [{"text": "hello"}]
-
-    def analyze(*args):
-        calls.analyze.append(args)
-        return state.clips
-
-    def render(rank, clip, ratio, glitch, segments, cfg, encoder, **kwargs):
-        calls.render.append(rank)
-        path = Path(cfg.outputs_dir) / f"clip #{rank}.mp4"
-        path.write_bytes(b"clip")
-        result = {"rank": rank, "status": "success", "video_exists": True, "video_path": str(path)}
-        if state.results is not None:
-            result = state.results[len(calls.render) - 1]
-        if state.on_render:
-            state.on_render()
-        return result
-
-    def extract(video, audio):
-        calls.extract.append((video, audio))
-        Path(audio).write_bytes(b"audio")
-
-    substitutes = {
-        "engine": SimpleNamespace(download_video=download, transcribe_video=transcribe, analyze_with_ai=analyze),
-        "metadata": SimpleNamespace(normalize_and_validate=lambda data: data, save_metadata_preview=lambda *a, **k: None),
-        "studio": SimpleNamespace(
-            _is_vertical_ratio=lambda ratio: ratio == "9:16", _get_render_dims=lambda *a, **k: (1080, 1920),
-            detect_video_encoder=lambda *a, **k: "libx264", proses_klip=render,
-        ),
-        "diarization": SimpleNamespace(extract_audio=extract, run_diarization=lambda *a, **k: []),
-        "hook_manager": SimpleNamespace(),
-    }
-    for name, module in substitutes.items():
-        monkeypatch.setattr(clipping, name, module, raising=False)
-        monkeypatch.setitem(sys.modules, f"clipping.{name}", module)
-    cap = SimpleNamespace(get=lambda *a: 1080, release=lambda: None)
-    monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace(VideoCapture=lambda *a: cap, CAP_PROP_FRAME_HEIGHT=4))
-    payload = {"url": "https://example.test/video", "use_hook_glitch": False}
-
-    def run(**overrides):
-        data = dict(payload, **overrides)
-        job_id = store.create_job(config=data)
-        worker._run_pipeline_sync(job_id, data)
-        return store.get_job(job_id)
-
-    return SimpleNamespace(root=tmp_path, calls=calls, state=state, run=run, payload=payload)
 
 
 def test_passes_detected_cookie_file_to_downloader(pipeline, monkeypatch):
@@ -126,13 +62,13 @@ def test_missing_cached_json_does_not_silently_spend_an_api_call(pipeline):
 def test_failed_render_is_not_reported_as_a_completed_clip(pipeline):
     pipeline.state.clips = [{"rank": 1}, {"rank": 2}]
     pipeline.state.results = [
-        {"rank": 1, "status": "success", "video_exists": True, "video_path": "one.mp4"},
+        {"rank": 1, "status": "success", "video_exists": True, "video_path": "clip #1.mp4"},
         {"rank": 2, "status": "failed", "video_exists": True, "video_path": "broken.mp4", "error": "FFmpeg failed"},
     ]
     job = pipeline.run()
     assert job["status"] == "failed"
     assert "1/2" in job["error"]
-    assert [clip.filename for clip in job["clips"]] == ["one.mp4"]
+    assert [clip.filename for clip in job["clips"]] == ["clip #1.mp4"]
     manifest = json.loads((pipeline.root / "outputs" / job["id"] / "render_manifest.json").read_text())
     assert len(manifest) == 2
 
@@ -153,7 +89,7 @@ def test_non_mp4_upload_diarization_never_uses_video_as_audio_destination(pipeli
 def test_invalid_renderer_metadata_still_publishes_failed_state(pipeline):
     pipeline.state.results = [{
         "rank": 1, "status": "success", "video_exists": True,
-        "video_path": "one.mp4", "duration": "not-a-duration",
+        "video_path": "clip #1.mp4", "duration": "not-a-duration",
     }]
     job = pipeline.run()
     assert job["status"] == "failed"
@@ -260,13 +196,22 @@ def test_pipeline_trace_marks_failed_stage_with_original_exception(pipeline, mon
 
 def test_pipeline_trace_records_diarization_fallback_then_success(pipeline, monkeypatch, worker_events):
     failure = RuntimeError("private HF response")
+    steps = []
+    update_progress = store.update_progress
+
+    def record_progress(job_id, **fields):
+        steps.append(fields["step_number"])
+        return update_progress(job_id, **fields)
 
     def diarize(*args, **kwargs):
         raise failure
 
+    monkeypatch.setattr(store, "update_progress", record_progress)
     monkeypatch.setattr(clipping.diarization, "run_diarization", diarize)
     job = pipeline.run(use_camera_switch=True, diarization_speakers=2)
     assert job["status"] == "completed"
+    assert 5 in steps and 6 in steps
+    assert steps == sorted(steps)
     fallback = [event for event in worker_events if event["event"] == "stage_fallback"]
     assert len(fallback) == 1
     assert fallback[0]["stage"] == "diarization"
@@ -342,3 +287,28 @@ def test_failed_worker_writes_traceable_jsonl_without_private_values(pipeline, m
     assert any(frame["function"] == "provider_failure" and frame["line"] > 0 for frame in failed["error"]["traceback"])
     assert all(event["run_id"] == "a" * 32 for event in events)
     assert private not in text and "test-key" not in text and "https://example.test/video" not in text
+
+
+def test_provider_error_cannot_publish_litellm_key(pipeline, monkeypatch, tmp_path):
+    from scripts import studio_logging
+
+    marker = "synthetic-worker-credential"
+    monkeypatch.setenv("OSC_LOG_DIR", str(tmp_path / "diagnostics"))
+    path = studio_logging.configure_logging("api")
+    monkeypatch.setattr(worker, "_validate_analysis_config", lambda cfg: None)
+    received = []
+
+    def provider_failure(transcript, cfg):
+        received.append(cfg.litellm_api_key)
+        raise RuntimeError(f"Provider rejected {cfg.litellm_api_key}")
+
+    monkeypatch.setattr(clipping.engine, "analyze_with_ai", provider_failure)
+    try:
+        job = pipeline.run(ai_provider="litellm", litellm_model="openai/example", litellm_api_key=marker)
+        assert received == [marker]
+        assert job["status"] == "failed" and job["error"]
+        assert marker not in str(job)
+        assert marker not in (tmp_path / "jobs.json").read_text(encoding="utf-8")
+        assert marker not in path.read_text(encoding="utf-8")
+    finally:
+        studio_logging.close_logging()
