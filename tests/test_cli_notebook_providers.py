@@ -263,6 +263,10 @@ def test_pipeline_passes_provider_cookies_and_correct_whisper_mode(notebook, mon
     assert cfg.whisper_device == ("cpu" if local else "cuda")
     assert cfg.whisper_compute_type == ("int8" if local else "float16")
     assert cfg.vllm_chunk_transcript is (provider == "vllm")
+    assert cfg.use_replay_heatmap is True
+    scope["USE_REPLAY_HEATMAP"] = False
+    execute(notebook, RUN, scope)
+    assert "--no-replay-heatmap" in calls[-1][0]
     assert argv[0] == scope["APP_PYTHON"]
     assert kwargs["check"] is True
     assert "synthetic-google-key" not in argv

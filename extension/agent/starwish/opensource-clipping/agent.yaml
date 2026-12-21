@@ -15,10 +15,11 @@ tools:
     actions:
       - name: download
         description: Download one public video by ID. Use a language code, auto for preferred captions, or skip for Whisper.
-        args: ["{video_id}", "{language}", "{source_height}", "{height_mode}"]
+        args: ["{video_id}", "{language}", "{source_height}", "{height_mode}", "{replay_mode}"]
     install: |
       set -eu
       sha256sum --check subtitle_core.sha256
+      sha256sum --check replay_core.sha256
       chmod 755 youtube_download.py
       apt-get install -y --no-install-recommends ffmpeg ca-certificates curl
       python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes --target .ytdeps -r requirements-youtube.txt
@@ -31,7 +32,7 @@ tools:
       python3 -m zipfile -e "$deno_zip" .ytdeps/bin
       chmod 755 .ytdeps/bin/deno
       .ytdeps/bin/deno --version | grep -E '^deno 2\.9\.8( |$)'
-      cp caption_sources.py studio_core.py subtitle_core.py media_parts.py .ytdeps/
+      cp caption_sources.py studio_core.py subtitle_core.py replay_core.py media_parts.py .ytdeps/
       curl -fsSL --retry 3 'https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/5235b34327fb459310770e9a800b9247d843bd20/web/api/youtube_cookies.py' -o .ytdeps/youtube_cookies.py
       echo '31e7b52079fe1efceaff7da7d5365c8349d29aa028256976602f0c982062e22e  .ytdeps/youtube_cookies.py' | sha256sum --check -
   - name: public-source
@@ -85,6 +86,9 @@ inputs:
         enum: [qwen]
         default: qwen
         description: Use local Qwen. Omit analysis settings on reuse.
+      use_replay_heatmap:
+        type: boolean
+        description: Use available YouTube replay peaks alongside the transcript for automatic highlight selection. Enabled by default. Omit on reuse.
       social_metadata:
         type: boolean
         description: Draft YouTube and TikTok metadata for review. Enabled for automatic highlights and disabled for manual intervals by default. Omit on reuse to preserve saved drafts. Never publishes.

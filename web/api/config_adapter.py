@@ -261,6 +261,7 @@ def build_config_from_payload(
         bgm_dir=BGM_DIR,
         # Whisper
         use_dlp_subs=payload.get("use_dlp_subs", False),
+        use_replay_heatmap=payload.get("use_replay_heatmap", True),
         whisper_model=payload.get("whisper_model", "large-v3"),
         whisper_device=payload.get("whisper_device", "cuda"),
         whisper_compute_type=payload.get("whisper_compute_type", "float16"),
@@ -344,6 +345,7 @@ def build_job_inputs(payload: dict, job_id: str, *, cfg=None, env_overrides=None
         game_crop=getattr(cfg, "game_crop", "1:1"),
         subtitles=not bool(getattr(cfg, "no_subs", False)),
         use_dlp_subs=use_dlp_subs,
+        use_replay_heatmap=getattr(cfg, "use_replay_heatmap", True),
         use_hook_glitch=bool(getattr(cfg, "use_hook_glitch", True)),
         use_auto_bgm=bool(getattr(cfg, "use_auto_bgm", True)),
         use_broll=bool(getattr(cfg, "use_broll", True)),

@@ -10,6 +10,8 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 
 ## [v1.18.0]
 
+- Added optional YouTube replay peaks to AI highlight selection across all layouts. The AI uses the transcript alone when replay data is unavailable. Disable hints with `--no-replay-heatmap` or the matching Web Studio, notebook, Python or Starwish setting.
+
 - Added [Gaming Mode](README.md#gaming-mode) to the CLI, Python API, Web Studio and Managed Studio. The `gaming-split` layout places the webcam above centered gameplay in a 9:16 clip.
   - Detect a stable webcam on either side with MediaPipe or YOLO, or select the area manually with the [crop preview](docs/studio/gaming-crop.html). If detection is inconclusive, the clip uses a centered 9:16 crop.
   - Start with 35% webcam, 65% gameplay and a 1:1 game crop. Adjust the split with `--top-ratio`, match the webcam's aspect ratio with `--auto-facecam-height`, or use `--game-crop 3:4` for a tighter view.

@@ -1,6 +1,7 @@
 set -eu
 sha256sum --check contracts.sha256
 sha256sum --check subtitle_core.sha256
+sha256sum --check replay_core.sha256
 sha256sum --check hook_core.sha256
 sha256sum --check trim_core.sha256
 sha256sum --check broll_core.sha256
@@ -108,7 +109,7 @@ install -d "$lib/clipping"
 install -m 644 voiceover.py video_sources.py ai_settings.py clip_batch.py "$lib/"
 install -m 644 subtitle_core.py hook_core.py trim_core.py broll_core.py voiceover_core.py "$lib/"
 install -m 644 thumbnail_core.py framing_core.py watermark_core.py render_layout_core.py video_effects_core.py "$lib/"
-install -m 644 typography_core.py speaker_core.py contracts.py agent_adapter.py "$lib/"
+install -m 644 typography_core.py speaker_core.py replay_core.py contracts.py agent_adapter.py "$lib/"
 install -m 644 media_parts.py clip_ranges.py caption_timing.py caption_sources.py kinetic.py render.py framing.py dynamic_split.py speaker_focus.py studio_core.py watermark.py bgm.py video_effects.py video_quality.py silence_trim.py hook_v2.py broll_placement.py reuse.py social_metadata.py workspace_job.py "$lib/"
 touch "$lib/clipping/__init__.py"
 project_url=https://raw.githubusercontent.com/NaufalRizqullah/opensource-clipping/ef8567dc4a0e03f31e940dc8159d097f9064e188/clipping

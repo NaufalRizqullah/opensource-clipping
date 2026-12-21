@@ -87,6 +87,7 @@ class ClipRequest:
     top_ratio: float = DEFAULT_TOP_RATIO
     game_crop: str = "1:1"
     auto_facecam_height: bool = False
+    use_replay_heatmap: bool = True
 
     def __post_init__(self):
         if type(self.schema_version) is not int or self.schema_version != SCHEMA_VERSION:
@@ -105,7 +106,7 @@ class ClipRequest:
         if self.video_scale_algo not in ("lanczos", "bicubic", "bilinear", "area"):
             raise ClipError("INVALID_REQUEST", "configure", "video_scale_algo tidak didukung.")
         for name in ("subtitles", "use_dlp_subs", "use_hook_glitch", "use_auto_bgm",
-                     "use_broll", "use_karaoke_effect"):
+                     "use_broll", "use_karaoke_effect", "use_replay_heatmap"):
             if type(getattr(self, name)) is not bool:
                 raise ClipError("INVALID_REQUEST", "configure", f"{name} harus boolean.")
         if self.use_dlp_subs and self.source_platform != "youtube":

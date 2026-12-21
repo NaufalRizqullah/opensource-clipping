@@ -2,7 +2,7 @@
 
 from contextlib import nullcontext
 from dataclasses import asdict
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import re
@@ -224,6 +224,10 @@ def test_automatic_ranked_outputs_and_shortfall(video_id, requested, source_leng
 
         def complete(self, messages, schema, budget):
             fields = schema["properties"]["clips"]["items"]["properties"]
+            if "score_1" in fields or "choice" in fields:
+                expected_hint = bool(video_id) and "cue_0 " in messages[-1]["content"]
+                assert ("10.00-20.00s" in messages[0]["content"]) == expected_hint
+                assert "replay heatmap" not in messages[-1]["content"]
             if "score_1" in fields:
                 self.windows += 1
                 self.seen.update(re.findall(r"cue_\d+", messages[-1]["content"]))
@@ -243,7 +247,9 @@ def test_automatic_ranked_outputs_and_shortfall(video_id, requested, source_leng
     directory.mkdir(parents=True)
     cues = [Cue(t, t+5, f"cue_{t} PAYOFF") for t in range(0, source_length, 5)]
     if video_id:
-        (directory / f"{video_id}.mp4").touch()
+        from media_parts import split_stream
+        split_stream(BytesIO(b"mp4"), directory, video_id)
+        (directory / "replay.json").write_text(json.dumps([dict(start=10, end=20, score=.8)]))
         (directory / "captions.json").write_text(json.dumps({"cues": [asdict(c) for c in cues],
                                                            "language": "en", "source": "youtube_auto"}))
         monkeypatch.setattr(job, "TOOL_OUTPUT", directory.parent)

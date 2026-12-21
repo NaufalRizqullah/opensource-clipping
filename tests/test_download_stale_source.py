@@ -76,3 +76,18 @@ def test_first_download_without_leftovers_is_unchanged(engine_and_calls, tmp_pat
 
     assert calls == ["video"]
     assert destination.read_text() == "new video"
+
+
+@pytest.mark.parametrize("platform,enabled", [("youtube", True), ("youtube", False), ("tiktok", True)])
+def test_existing_probe_supplies_replay_without_a_second_request(engine_and_calls, monkeypatch, platform, enabled):
+    engine, destination, calls = engine_and_calls
+
+    def probe(self, url, *, download):
+        assert url == URL and not download
+        calls.append("probe")
+        return {"heatmap": [dict(start_time=20, end_time=30, value=1)]}
+
+    monkeypatch.setattr(engine.YoutubeDL, "extract_info", probe)
+    peaks = engine.download_video(URL, str(destination), source_platform=platform, use_replay_heatmap=enabled)
+    assert calls == ["probe", "video"]
+    assert bool(peaks) == (enabled and platform == "youtube")

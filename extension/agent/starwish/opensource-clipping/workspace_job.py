@@ -3,6 +3,7 @@
 import json
 import math
 import os
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -69,6 +70,11 @@ def tool_media(video_id, stage):
         captions = source.with_name("captions.json")
         if not public and captions.is_file() and not captions.is_symlink():
             shutil.copyfile(captions, stage / "captions.json")
+        replay = source.with_name("replay.json")
+        if not public and replay.is_file() and not replay.is_symlink():
+            with suppress(OSError):
+                if replay.stat().st_size <= 4096:
+                    shutil.copyfile(replay, stage / replay.name)
         return assembled
     return source
 

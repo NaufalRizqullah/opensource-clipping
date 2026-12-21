@@ -272,6 +272,7 @@ _RUNTIME_DEFAULTS = dict(
     advanced_text=USE_ADVANCED_TEXT,
     advanced_text_hook=USE_ADVANCED_TEXT_ON_HOOK,
     use_dlp_subs=False,
+    use_replay_heatmap=True,
     whisper_model=WHISPER_MODEL,
     whisper_device=WHISPER_DEVICE,
     whisper_compute_type=WHISPER_COMPUTE_TYPE,
@@ -521,6 +522,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--advanced-text-hook",
         action="store_true",
         help="Enable advanced typography on hook",
+    )
+
+    p.add_argument(
+        "--no-replay-heatmap",
+        dest="use_replay_heatmap",
+        action="store_false",
+        help="Disable YouTube replay hints for AI clip selection (enabled when available).",
     )
 
     # --- Whisper ---
@@ -999,6 +1007,7 @@ def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
         bgm_dir=BGM_DIR,
         # Whisper
         use_dlp_subs=args.use_dlp_subs,
+        use_replay_heatmap=args.use_replay_heatmap,
         whisper_model=args.whisper_model,
         whisper_device=args.whisper_device,
         whisper_compute_type=args.whisper_compute_type,

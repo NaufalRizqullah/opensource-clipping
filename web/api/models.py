@@ -122,6 +122,7 @@ class JobCreateRequest(BaseModel):
     use_dlp_subs: bool = False
 
     # AI
+    use_replay_heatmap: bool = Field(True, strict=True)
     ai_provider: AIProvider = AIProvider.GEMINI
     gemini_model: str = "gemini-3-flash-preview"
     vllm_model: Optional[str] = Field(

@@ -98,18 +98,24 @@ def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, in
     from . import engine
 
     source_platform = getattr(cfg, "source_platform", "youtube")
+    cfg.replay_peaks = []
+    use_replay = (source_platform == "youtube" and getattr(cfg, "use_replay_heatmap", True)
+                  and not getattr(cfg, "load_gemini_json", False))
     if getattr(cfg, "reuse_source_video", None):
         print(f"[1/3] Memakai video yang sudah diunduh: {cfg.file_video_asli}")
         event("download_skipped", status="reuse_source")
     else:
-        engine.download_video(
+        peaks = engine.download_video(
             cfg.url_youtube,
             cfg.file_video_asli,
             getattr(cfg, "use_dlp_subs", False),
             getattr(cfg, "download_source_height", "max"),
             source_platform=source_platform,
             yt_cookies=getattr(cfg, "yt_cookies", None),
+            use_replay_heatmap=use_replay,
         )
+        if use_replay and peaks:
+            cfg.replay_peaks = peaks
 
     # Fail before transcription/AI if the manual rectangle does not fit the download.
     if getattr(cfg, "layout", "standard") == "gaming-split" and cfg.facecam_roi != "auto":
@@ -174,6 +180,12 @@ def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, in
             raise ValueError("Cache analisis harus berupa daftar klip.")
         save_run_metadata(cfg, cached=True)
     else:
+        if source_platform == "youtube" and not getattr(cfg, "reuse_source_video", None):
+            if cfg.replay_peaks:
+                print(f"[AI] Heatmap YouTube: {len(cfg.replay_peaks)} rentang replay sebagai konteks tambahan.")
+            else:
+                reason = "tidak tersedia" if use_replay else "dinonaktifkan"
+                print(f"[AI] Heatmap YouTube {reason}. Menggunakan transkrip saja.")
         try:
             hasil_json = engine.analyze_with_ai(transkrip_lengkap, cfg)
         except Exception:

@@ -12,6 +12,7 @@ import time
 
 from yt_dlp import YoutubeDL
 from clipping import subtitle_core
+from clipping.replay_core import configured_peaks, extract_with_replay, replay_context
 from clipping.config import WHISPER_COMPUTE_TYPE, WHISPER_DEVICE, WHISPER_MODEL, whisper_runtime_compute_type
 
 
@@ -164,9 +165,10 @@ def download_video(
     download_source_height: str | int = "max",
     source_platform: str = "youtube",
     yt_cookies: str | bytes | None = None,
-) -> None:
+    use_replay_heatmap: bool = True,
+) -> list[dict]:
     """
-    Download a video to *output_path* with configurable source height.
+    Download a video and return any YouTube replay peaks from its metadata.
 
     Parameters
     ----------
@@ -192,7 +194,7 @@ def download_video(
                 f"❌ Download dari Google Drive gagal — file tidak ditemukan di {output_path}"
             )
         print(f"      ✅ Video berhasil didownload dari Google Drive.", flush=True)
-        return
+        return []
 
     # --- Build yt-dlp options per platform ---
     if uses_youtube_format:
@@ -249,10 +251,14 @@ def download_video(
 
     # Jalankan download video terpisah dari urusan subtitle
     _apply_cookies(ydl_opts, yt_cookies)
+    peaks = []
     with YoutubeDL(ydl_opts) as ydl:
         # Extra step to verify resolution before downloading
         try:
-            info = ydl.extract_info(url, download=False)
+            if uses_youtube_format and use_replay_heatmap:
+                info, peaks = extract_with_replay(ydl, url)
+            else:
+                info = ydl.extract_info(url, download=False)
             best_h = info.get("height", "unknown")
             v_codec = info.get("vcodec", "unknown")
             print(f"      ✅ Mendownload: {best_h}p (Codec: {v_codec})", flush=True)
@@ -267,6 +273,7 @@ def download_video(
             f"❌ Download dari {platform_label} gagal — file video tidak ditemukan di {output_path}.\n"
             "      Pastikan URL valid dan bisa diakses secara publik."
         )
+    return peaks
 
 
 # ==============================================================================
@@ -523,7 +530,8 @@ MIN_CLIP_DURATION = 20
 MAX_CLIP_DURATION = 179
 
 def get_analysis_prompt(transkrip_lengkap: str, jumlah_clip: int, durasi_hook: int, cfg=None) -> str:
-    """Centralized prompt for both Gemini and NVIDIA providers."""
+    """Shared clip-selection prompt. Keep the transcript suffix unchanged."""
+    replay = replay_context(configured_peaks(cfg))
     # Build optional Hook V2 prompt section
     _hook_v2_prompt = ""
     if cfg and getattr(cfg, "hook_v2", False):
@@ -849,7 +857,7 @@ STRUKTUR JSON WAJIB (Ikuti nama field ini secara kaku):
     }}
   }}
 ]
-
+{replay}
 Transkrip:
 {transkrip_lengkap}
 """

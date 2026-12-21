@@ -64,6 +64,24 @@ def cfg():
     )
 
 
+def test_replay_hints_are_separate_from_transcript_and_optional(engine, cfg):
+    from clipping.providers.vllm import _local_prompt
+    from clipping.replay_core import replay_context
+
+    transcript = "[0 - 20] Before\n[20 - 40] After\nTranskrip:\n[40 - 60] More"
+    plain = engine.get_analysis_prompt(transcript, 1, 5, cfg)
+    assert "replay heatmap" not in plain
+    cfg.replay_peaks = [dict(start=20, end=30, score=.91, marked=True)]
+    enriched = engine.get_analysis_prompt(transcript, 1, 5, cfg)
+    assert enriched.replace(replay_context(cfg.replay_peaks), "") == plain
+    for prompt in (enriched, _local_prompt(enriched)):
+        rules, _, body = prompt.partition("\nTranskrip:\n")
+        assert "20.00-30.00s (0.910 Most replayed)" in rules
+        assert body == transcript + "\n"
+    cfg.use_replay_heatmap = False
+    assert engine.get_analysis_prompt(transcript, 1, 5, cfg) == plain
+
+
 @pytest.mark.parametrize(
     ("provider", "builder"),
     [("gemini", build_gemini_schema), ("nvidia", build_clips_schema)],

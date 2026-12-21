@@ -15,7 +15,7 @@ PROJECT_ROOT = SOURCE.parents[3]
 CORE = PROJECT_ROOT / "clipping"
 MODULES = ("contracts", "subtitle_core", "hook_core", "trim_core", "broll_core", "voiceover_core",
            "thumbnail_core", "framing_core", "watermark_core", "render_layout_core", "video_effects_core",
-           "typography_core", "speaker_core")
+           "typography_core", "speaker_core", "replay_core")
 GENERATED = tuple(f"{name}.{ext}" for name in MODULES for ext in ("py", "sha256"))
 TOOLS = ("youtube_download.py", "public_download.py")
 FIXTURE = "fixtures/color-bars.mp4"

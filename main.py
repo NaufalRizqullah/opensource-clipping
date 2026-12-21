@@ -113,6 +113,7 @@ def _job_inputs(cfg, url, job_id, whisper_model_instance=None):
         game_crop=cfg.game_crop,
         subtitles=not cfg.no_subs,
         use_dlp_subs=getattr(cfg, "use_dlp_subs", False),
+        use_replay_heatmap=getattr(cfg, "use_replay_heatmap", True),
         use_hook_glitch=cfg.use_hook_glitch,
         use_auto_bgm=cfg.use_auto_bgm,
         use_broll=cfg.use_broll,

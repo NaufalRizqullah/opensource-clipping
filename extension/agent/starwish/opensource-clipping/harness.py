@@ -56,7 +56,7 @@ def requested_video(params):
                  "font_style", "ratio", "watermark", "render_height", "bgm_mode", "bgm_track", "bgm_volume_percent", "bgm_mood",
                  "bgm_normalize", "hook", "face_tracking", "dynamic_split", "speaker_focus", "voiceover",
                  "track_deadzone", "subtitle_mode", "words_per_sub", "silence_trim", "hook_v2", "hook_v2_items",
-                 "broll", "reuse", "social_metadata",
+                 "broll", "reuse", "social_metadata", "use_replay_heatmap",
                  *TEXT_SETTINGS, *EFFECT_SETTINGS, *QUALITY_SETTINGS, *AI_FIELDS}
     if not isinstance(params, dict) or params.keys() - supported:
         raise ValueError("Unsupported parameter. Supported: " + ", ".join(sorted(supported)))
@@ -75,6 +75,8 @@ def requested_video(params):
     quality_overrides(params)
     if "social_metadata" in params and type(params["social_metadata"]) is not bool:
         raise ValueError("social_metadata must be a boolean.")
+    if type(params.get("use_replay_heatmap", True)) is not bool:
+        raise ValueError("use_replay_heatmap must be a boolean.")
     if "clips" in params:
         validate_clip_count(params["clips"])
         if "ranges" in params:
@@ -231,7 +233,8 @@ class Workspace:
                hook_v2=None, broll=None, reuse=False, social_metadata=None, text_settings=None, effects=None,
                quality=None, bgm_track=None, bgm_volume_percent=None, bgm_mood=None, bgm_normalize=None,
                speaker_focus=None, voiceover=None, words_per_sub=None, hook_v2_items=None,
-               subtitle_source=None, whisper_model=None, whisper_device=None, public_video=None, provider=None):
+               subtitle_source=None, whisper_model=None, whisper_device=None, public_video=None, provider=None,
+               use_replay_heatmap=True):
         # One GPU job clock covers MCP setup, source acquisition, AI, render and delivery.
         self.deadline = time.monotonic() + WORKSPACE_TIMEOUT
         init = self.rpc("initialize", {
@@ -314,7 +317,8 @@ class Workspace:
             track_language = "skip" if subtitle_source == "whisper" else (subtitle_language or "auto")
             arguments = {"action": "download", "params": {
                 "video_id": video_id, "language": track_language, "source_height": str(source_height),
-                "height_mode": "exact" if exact_source_height else "up-to"}}
+                "height_mode": "exact" if exact_source_height else "up-to",
+                "replay_mode": "auto" if ranges is None and use_replay_heatmap else "off"}}
             download = self.rpc("tools/call", {"name": tool["name"], "arguments": arguments})
             if download.get("isError"):
                 raise RuntimeError("The private YouTube download failed. Check the tool's status in the job log.")
@@ -396,6 +400,7 @@ def main(*, manual_only=False):
                        bgm_normalize=params.get("bgm_normalize"), speaker_focus=params.get("speaker_focus"),
                        voiceover=params.get("voiceover"), words_per_sub=params.get("words_per_sub"),
                        hook_v2_items=params.get("hook_v2_items"), subtitle_source=subtitle_source_option(params),
+                       use_replay_heatmap=params.get("use_replay_heatmap", True),
                        whisper_model=params.get("whisper_model"), whisper_device=params.get("whisper_device"),
                        public_video=public_video, provider=provider)
 

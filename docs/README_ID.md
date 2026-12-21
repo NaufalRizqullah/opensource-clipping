@@ -60,6 +60,7 @@ Agen eksperimental `opensource-clipping` menerima satu MP4 atau tautan publik Yo
 | Fitur | Deskripsi |
 |---|---|
 | **[Mode Gaming](#mode-gaming)** | Tampilkan webcam di atas gameplay. Atur persentase layar atau ikuti rasio webcam secara otomatis. |
+| **[Heatmap replay YouTube](#heatmap-replay-youtube)** | Bantu AI menemukan bagian yang sering diputar ulang di semua mode. Bisa memakai subtitle YouTube maupun transkrip Whisper. |
 | **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (medium multibahasa) |
 | **AI Content Curator** | Menganalisis transkrip video, memilih momen highlight, dan membuat metadata menggunakan Google Gemini, NVIDIA NIM, vLLM self-hosted, atau LiteLLM. |
 | **Smart Auto-Framing** | Pelacakan wajah via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** dengan algoritma Smooth Pan, Deadzone & anti-jitter |
@@ -417,6 +418,7 @@ python main.py --help
 | `--advanced-text` | `False` | Aktifkan typografi kinetik (skala kata & animasi pop) |
 | `--advanced-text-hook` | `False` | Aktifkan typografi kinetik khusus untuk hook teaser |
 | `--use-dlp-subs` | — | Unduh dan gunakan subtitle bawaan YouTube untuk mempercepat proses (melewati Whisper) |
+| `--no-replay-heatmap` | — | Matikan petunjuk replay YouTube agar AI memilih momen hanya dari transkrip. |
 | `--face-detector` | `mediapipe` | Model AI untuk crop wajah (`mediapipe` atau `yolo`) |
 | `--box-face-detection` | `False` | Tampilkan kotak kuning deteksi wajah (debug) |
 | `--dev-mode` | `False` | Lihat pelacakan 9:16 pada video sumber. Di [Mode Gaming](#mode-gaming), periksa deteksi wajah dan kedua area crop. |
@@ -469,6 +471,18 @@ OpenSource Clipping mendukung **5 rasio aspek output**. Semua rasio vertikal/kot
 
 > [!NOTE]
 > Jika menggunakan output `16:9` dengan source yang bukan 16:9 (misal video vertikal), sistem akan menerapkan **letterboxing** (bar hitam) untuk menjaga proporsi asli tanpa men-stretch gambar.
+
+## Heatmap replay YouTube
+
+Saat mengunduh video YouTube, aplikasi memberi AI hingga delapan rentang yang sering diputar ulang sebagai konteks tambahan untuk transkrip. Rentang berlabel **Most replayed** mendapat prioritas jika tersedia. Skornya menunjukkan intensitas replay relatif dalam video yang sama. AI tetap menentukan awal dan akhir klip dari konteks percakapan.
+
+Fitur ini aktif di semua mode, termasuk saat memakai `--no-subs`. Jika heatmap tidak ada atau tidak valid, AI otomatis menggunakan transkrip saja. Hal yang sama berlaku untuk MP4 lokal, video yang dipakai ulang lewat `--reuse-source-video`, dan platform lain. Memuat hasil AI dari cache melewati tahap pemilihan klip.
+
+Untuk menonaktifkannya, matikan **Heatmap replay YouTube** di Web Studio, atur `USE_REPLAY_HEATMAP = False` di notebook, atau gunakan `ClipRequest(..., use_replay_heatmap=False)` di Python. Di CLI, jalankan perintah berikut.
+
+```bash
+python main.py --url "https://www.youtube.com/watch?v=xn62VNS-IsM" --no-replay-heatmap
+```
 
 ## Mode Gaming
 

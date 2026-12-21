@@ -23,6 +23,7 @@ Complete reference for all command-line arguments. Run `python main.py --help` f
 | Argument | Default | Description |
 |---|---|---|
 | `--ai-provider` | `gemini` | AI provider for analysis: `gemini`, `nvidia`, or `vllm` |
+| `--no-replay-heatmap` | off | Disable replay hints for AI selection. All layouts use YouTube replay peaks when available and fall back to the transcript alone. |
 | `--gemini-model` | `gemini-3-flash-preview` | Gemini model name |
 | `--gemini-fallback-model` | `gemini-2.5-flash` | Fallback model if main model fails |
 | `--nvidia-model` | `deepseek-ai/deepseek-v4-pro` | Model name for NVIDIA NIM API |

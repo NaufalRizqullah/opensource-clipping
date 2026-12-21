@@ -414,7 +414,8 @@ def report_source_cause(exc):
         print(f"  caused by {detail}", file=sys.stderr)
 
 
-def fetch(video_id, language, output, source_height=1080, formats_only=False, verify_fit=False, exact=False):
+def fetch(video_id, language, output, source_height=1080, formats_only=False, verify_fit=False, exact=False,
+          use_replay_heatmap=True):
     from media_parts import split_file
     from caption_sources import read_youtube_track
     from youtube_cookies import for_download
@@ -462,7 +463,12 @@ def fetch(video_id, language, output, source_height=1080, formats_only=False, ve
             cookie_status = "present" if ydl.cookiejar.get_cookie_header(url) else "absent"
             print(f"YouTube watch URL cookie header: {cookie_status}", file=sys.__stderr__, flush=True)
             try:
-                info = ydl.extract_info(url, download=not (formats_only or exact))
+                peaks = []
+                if use_replay_heatmap and not (formats_only or verify_fit):
+                    from studio_core import replay_module
+                    info, peaks = replay_module().extract_with_replay(ydl, url, download=not exact)
+                else:
+                    info = ydl.extract_info(url, download=not (formats_only or exact))
             except Exception:
                 report_scratch_media(root)
                 raise
@@ -496,6 +502,10 @@ def fetch(video_id, language, output, source_height=1080, formats_only=False, ve
                 finally:
                     moved.unlink(missing_ok=True)
                 return [format_summary(t) for t in info.get("requested_formats") or [info]]
+            if peaks:
+                # Keep cookies, URLs and arbitrary extractor metadata in this tool.
+                with contextlib.suppress(OSError):
+                    (output / "replay.json").write_text(json.dumps(peaks), encoding="utf-8")
             if language != "skip":
                 cues, lang, source = read_youtube_track(ydl, info, None if language == "auto" else language)
                 if cues:
@@ -522,7 +532,13 @@ def main(argv):
     verify_fit = argv[0] == "--verify-fit"
     if formats_only or verify_fit:
         argv = argv[1:]
+    options = {}
+    if len(argv) == 5 and argv[-1] in ("auto", "off"):
+        options["use_replay_heatmap"] = argv[-1] == "auto"
+        argv = argv[:-1]
     exact = len(argv) == 4 and argv[-1] == "exact"
+    if exact:
+        options["exact"] = True
     if len(argv) == 4 and argv[-1] in ("exact", "up-to"):
         argv = argv[:-1]
     if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] not in ("1080", "1440", "2160")):
@@ -531,7 +547,7 @@ def main(argv):
     try:
         with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
             tracks = fetch(argv[0], argv[1], Path(os.environ["STARWISH_OUTPUT_DIR"]),
-                           int(argv[2]) if len(argv) == 3 else 1080, formats_only, verify_fit, **({"exact": True} if exact else {}))
+                           int(argv[2]) if len(argv) == 3 else 1080, formats_only, verify_fit, **options)
     except Exception as exc:
         msg = str(exc).lower()
         if isinstance(exc, DownloadFailure):

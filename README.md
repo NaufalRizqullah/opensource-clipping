@@ -58,6 +58,7 @@ The experimental Starwish agent accepts an attached MP4 or a public video link f
 | Feature | Description |
 |---|---|
 | **[Gaming Mode](#gaming-mode)** | Place the full webcam above a centered gameplay crop. Use a fixed split or match the panel height to the webcam. |
+| **[YouTube replay heatmap](#youtube-replay-heatmap)** | Help the AI spot moments viewers replayed in any layout. Works with YouTube captions and Whisper. |
 | **AI Transcriber** | Word-level transcription using **Faster-Whisper** (multilingual medium) |
 | **AI Content Curator** | Analyzes video transcripts, selects highlights, and generates metadata using Google Gemini, NVIDIA NIM, self-hosted vLLM, or LiteLLM. |
 | **Smart Auto-Framing** | Face-tracking via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** with Smooth Pan, Deadzone & anti-jitter algorithms |
@@ -459,6 +460,7 @@ python main.py --help
 | `--advanced-text` | `False` | Enable kinetic typography (word scaling & animation) |
 | `--advanced-text-hook` | `False` | Enable kinetic typography specifically on the hook teaser |
 | `--use-dlp-subs` | — | Use YouTube's built-in subtitles to speed up process (skips Whisper if found) |
+| `--no-replay-heatmap` | — | Disable YouTube replay hints and select highlights from the transcript alone. |
 | `--face-detector` | `mediapipe` | AI model for face tracking (`mediapipe` or `yolo`) |
 | `--box-face-detection` | `False` | Draw yellow bounding boxes for tracking debug |
 | `--dev-mode` | `False` | Preview 9:16 tracking on the source. In [Gaming Mode](#gaming-mode), inspect face detections and both crops. |
@@ -513,6 +515,18 @@ OpenSource Clipping supports **5 output aspect ratios**. All vertical/square rat
 
 > [!NOTE]
 > When using `16:9` output with a non-16:9 source (e.g., vertical video), the system applies **letterboxing** (black bars) to preserve the original proportions instead of stretching.
+
+## YouTube replay heatmap
+
+When you download a YouTube video, the AI gets up to eight replay peaks alongside the transcript. YouTube's **Most replayed** labels take priority when available. The scores show relative replay intensity within that video. The AI still chooses the start and end of each clip using the surrounding dialogue.
+
+This works in every layout, even with `--no-subs`. Missing or invalid heatmaps, local or reused MP4s and other platforms keep the transcript-only workflow. Reusing cached AI results skips selection entirely.
+
+To disable replay hints, turn off **YouTube replay heatmap** in Web Studio, set `USE_REPLAY_HEATMAP = False` in the notebook, or pass `use_replay_heatmap=False` to `ClipRequest`. The equivalent CLI command is
+
+```bash
+python main.py --url "https://www.youtube.com/watch?v=xn62VNS-IsM" --no-replay-heatmap
+```
 
 ## Gaming Mode
 

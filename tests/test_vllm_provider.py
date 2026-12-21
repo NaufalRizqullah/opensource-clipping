@@ -20,6 +20,7 @@ from clipping.providers.base import (
 from clipping.providers.config import DEFAULT_VLLM_MODEL
 from clipping.providers.schema import build_clips_schema
 from clipping.providers.vllm import VllmProvider
+from clipping.replay_core import replay_context
 
 
 TRANSCRIPT = "[0.00 - 30.00] Pembuka.\n[30.00 - 120.00] Pembahasan utama."
@@ -252,7 +253,9 @@ def test_long_source_uses_model_tokenizer_and_commits_only_complete_analysis(
     )
     state.cfg.vllm_chunk_transcript = True
     transcript = "".join(f"[{120*i} - {120*(i+1)}] caption-{i}\n" for i in range(50))
-    args = (f"Select one highlight.\nTranskrip:\n{transcript}\n", schema)
+    state.cfg.replay_peaks = [dict(start=5890, end=5910, score=.9)]
+    hints = replay_context(state.cfg.replay_peaks)
+    args = (f"Select one highlight.{hints}\nTranskrip:\n{transcript}\n", schema)
     kwargs = dict(transcript=transcript, requested_clips=1)
     if fail_second_window:
         with pytest.raises(ProviderConfigError, match="Autentikasi"):
@@ -270,6 +273,7 @@ def test_long_source_uses_model_tokenizer_and_commits_only_complete_analysis(
         assert measured["messages"] == sent["messages"]
         assert measured["chat_template_kwargs"] == sent["chat_template_kwargs"]
         assert token_count(measured["messages"]) + sent["max_tokens"] <= 16384
+        assert sent["messages"][1]["content"].count("5890.00-5910.00s") == int(49 in source_ids(sent["messages"]))
         covered.update(source_ids(sent["messages"]))
 
     meta = state.cfg.ai_run_meta
@@ -354,6 +358,7 @@ def test_shortlist_reviews_entire_video_then_details_only_the_winner(shortlist_r
         assert 512 + 1000 * len(ids) + body["max_tokens"] <= 8192
         if "choice" in fields:
             assert set(fields) == {"choice", "viral_score"}
+            assert ("515.00-530.00s" in body["messages"][0]["content"]) == (17 in ids)
             assert body["max_tokens"] <= 128
             assert not detail_requests
             reviewed_cues.update(ids)
@@ -376,6 +381,7 @@ def test_shortlist_reviews_entire_video_then_details_only_the_winner(shortlist_r
         return completion(json.dumps({"clips": [item]}), finish_reason="length" if truncated else "stop")
 
     state, run = shortlist_run(answer)
+    state.cfg.replay_peaks = [dict(start=515, end=530, score=.9)]
     if failure:
         error = InvalidOutputError if failure == "hook-outside" else ContextOverflowError
         with pytest.raises(error):

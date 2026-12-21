@@ -14,6 +14,7 @@ from .base import (
 from .config import normalize_base_url, vllm_config_values
 from .parsing import clean_text, parse_clips
 from .validation import ClipDurationError, transcript_end, validate_clips
+from ..replay_core import configured_peaks, replay_context
 
 
 MAX_ATTEMPTS = 3
@@ -334,13 +335,19 @@ class VllmProvider:
             self._messages_fit(full_messages, self.max_tokens, stage, probe=True)
             meta["full_prompt_tokens"] = meta["prompt_tokens"]
             choice_budget = min(128, self.max_tokens)
+            peaks = configured_peaks(self.cfg)
+
+            def selection_for(window, options):
+                messages = selection_messages(window, options)
+                messages[0]["content"] += replay_context(peaks, window.start, window.end)
+                return messages
 
             def fits(window):
                 options = choices_for(window, min_duration, max_duration)
                 if not options:
                     # The planner can probe a short cue before extending it.
                     return window.end - window.start < min_duration
-                return self._messages_fit(selection_messages(window, options), choice_budget, stage)
+                return self._messages_fit(selection_for(window, options), choice_budget, stage)
 
             windows = plan_windows(transcript, fits, min_duration=min_duration, overlap_seconds=max_duration)
             meta["chunks_total"] = len(windows)
@@ -352,7 +359,7 @@ class VllmProvider:
                 options = choices_for(window, min_duration, max_duration)
                 if not options:
                     raise ProviderConfigError("Bagian transkrip tidak dapat dibagi menjadi klip dengan durasi yang valid.")
-                messages = selection_messages(window, options)
+                messages = selection_for(window, options)
                 schema = one_clip_schema({
                     "choice": {"type": "integer", "enum": list(range(1, len(options) + 1))},
                     "viral_score": {"type": "integer", "enum": list(range(1, 101))},
@@ -421,6 +428,9 @@ class VllmProvider:
                     "Chunking memerlukan template prompt dengan transkrip lengkap pada bagian Transkrip."
                 )
             suffix = tail[len(transcript):]
+            # Replace only our own hints, never text from a caption.
+            peaks = configured_peaks(self.cfg)
+            instruction = instruction.removesuffix(replay_context(peaks))
 
             def messages_for(window, *, repair=False, endings=None):
                 # Replace only the verified transcript suffix. Source text may
@@ -429,7 +439,8 @@ class VllmProvider:
                 rules = instruction
                 if endings:
                     rules = rules.partition("\nSTRUKTUR JSON WAJIB (Ikuti nama field ini secara kaku):")[0]
-                chunk_prompt = rules + separator + window.text + suffix
+                hints = replay_context(peaks, window.start, window.end)
+                chunk_prompt = rules + hints + separator + window.text + suffix
                 bounds = (
                     f" Analyze only source interval [{window.start}, {window.end}] seconds."
                     " Every clip and its nested segments must stay inside this interval."

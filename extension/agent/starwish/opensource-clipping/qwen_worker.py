@@ -143,6 +143,12 @@ def main():
             if "OSC_SELECTION_DEADLINE" in os.environ:
                 limits = {"selection_deadline": float(os.environ["OSC_SELECTION_DEADLINE"]),
                           "calls_per_clip": int(os.environ["OSC_CALLS_PER_CLIP"])}
+            # Only the YouTube tool can populate this file in the fresh selection directory.
+            replay = Path(sys.argv[1]).with_name("replay.json")
+            try:
+                limits["replay_peaks"] = json.loads(replay.read_text(encoding="utf-8"))
+            except (OSError, ValueError, RecursionError):
+                pass
             selected = select_highlights(transcript, model, int(sys.argv[2]),
                                          social_metadata=sys.argv[3:4] == ["--social"],
                                          video_id=sys.argv[4] if len(sys.argv) == 5 else None, **limits)
