@@ -7,21 +7,21 @@
 <style>
   * { box-sizing: border-box }
   body { margin: 0; background: #f6f7fc; color: #181d35; font: 15px/1.5 "Segoe UI", system-ui, sans-serif }
-  main { width: min(1100px, 94%); margin: 4vh auto }
+  main { width: min(1100px, 94%); margin: 3vh auto }
   header, .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
   h1, h2, p { margin: 0 }
   h1 { font-size: 30px; letter-spacing: -.04em }
   h2, label { font-size: 15px; font-weight: 600 }
   p, small { color: #595f77 }
-  header { margin-bottom: 22px }
+  header { margin-bottom: 18px }
   button, select, input { font: inherit; color: inherit; accent-color: #5c46d8 }
   select, button, input[type=text] { padding: 9px 14px; border: 1px solid #cdd2e0; border-radius: 9px; background: white }
   button { cursor: pointer; font-weight: 600; color: #503bcc }
   button:hover { background: #f3f1ff }
   button:disabled { opacity: .55; cursor: default }
   #open { background: #5c46d8; color: white; border: 0; padding: 12px 20px }
-  section { display: grid; grid-template-columns: minmax(0, 2.5fr) minmax(230px, 1fr); gap: 20px }
-  article { background: white; border: 1px solid #e1e4ef; padding: 20px; border-radius: 16px }
+  section { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(240px, 1fr); gap: 20px }
+  article { min-width: 0; background: white; border: 1px solid #e1e4ef; padding: 20px; border-radius: 16px }
   canvas { display: block; width: 100%; background: #15192d; border-radius: 10px; margin: 14px 0 }
   #source { cursor: crosshair; touch-action: none }
   #output { max-width: 315px; margin-inline: auto }
@@ -36,38 +36,80 @@
     section { grid-template-columns: minmax(0,1fr) }
     article { padding: 14px }
   }
+  .tools, .legend { display: flex; gap: 10px; align-items: center; flex-wrap: wrap }
+  button[aria-pressed=true] { color: #4331b5; background: #ece9ff; border-color: #826df0 }
+  .legend { gap: 16px; margin-bottom: 10px; color: #38425b; font-size: 14px }
+  .legend span::before { content: ""; display: inline-block; width: 22px; border-top: 3px solid #00855f; vertical-align: middle; margin-right: 6px }
+  .legend .first::before { border-top: 3px dashed #b47700 }
+  .legend .final::before { border-color: #057baf }
+  .choice { display: block; margin-top: 9px }
+  .choice[hidden] { display: none }
+  input[type=checkbox] { margin: 0 6px 0 0; width: 16px; height: 16px; vertical-align: middle }
+  #dimensions { display: block; margin: 12px 0; font-size: 16px; font-variant-numeric: tabular-nums }
+  #flags { display: block; margin-top: 12px; font-size: 14px; background: #f2f4fa; padding: 12px; border-radius: 8px; overflow-wrap: anywhere; user-select: all }
+  #language { font-size: 13px; padding: 8px 10px }
+  @media(max-width: 740px) {
+    .tools { gap: 7px }
+    .tools button, #open { padding: 8px 10px }
+    .controls { margin-block: 12px }
+    .legend { gap: 8px }
+  }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div><h1>Gaming Split</h1><p>Pilih rekaman lokal. Video tetap di perangkat ini.</p></div>
-    <input hidden type="file" id="file" accept="video/*"><button id="open">Pilih video</button>
+    <div>
+      <h1>Gaming Split</h1>
+      <p data-en="Try a sample or choose a video. Your recording stays on this device.">Pilih contoh atau buka video. Rekaman tetap di perangkat ini.</p>
+    </div>
+    <div class="tools">
+      <button data-sample="ishowspeed" aria-pressed="false">iShowSpeed</button>
+      <button data-sample="miawaug" aria-pressed="false">MiawAug</button>
+      <input hidden type="file" id="file" accept="video/*">
+      <button id="open" data-en="Open video">Pilih video</button>
+      <button id="language" data-en="ID" aria-label="Change language / Ganti bahasa">EN</button>
+    </div>
   </header>
   <section>
     <article>
-      <div class="row"><h2>Video sumber</h2><small id="size"></small></div>
+      <div class="row"><h2 data-en="Source video">Video sumber</h2><small id="size"></small></div>
       <video hidden muted playsinline id="video"></video>
-      <canvas id="source" width="960" height="540" aria-label="Pilih area facecam"></canvas>
-      <input id="seek" type="range" aria-label="Posisi video" min="0" value="0" step="0.01" disabled>
-      <p>Seret kotak di sekeliling webcam. Garis hijau menandai bagian game yang terlihat di hasil akhir.</p>
-      <label><input type="checkbox" id="auto-height"> Sesuaikan tinggi panel dengan rasio webcam</label>
+      <canvas id="source" width="960" height="540" aria-label="Pilih area webcam" data-label="Select the webcam area"></canvas>
+      <input id="seek" type="range" aria-label="Posisi video" data-label="Video position" min="0" value="0" step="0.01" disabled>
+      <div class="legend">
+        <span class="first" data-en="Initial crop">Crop awal</span>
+        <span class="final" data-en="Visible gameplay">Gameplay terlihat</span>
+        <span>Webcam</span>
+      </div>
+      <p data-en="Drag a box around the webcam. Select the sample again to restore its saved detection.">Seret kotak mengelilingi webcam. Pilih ulang contoh untuk memulihkan hasil deteksi yang tersimpan.</p>
+      <label class="choice"><input type="checkbox" id="auto-height"><span data-en="Match the panel height to the webcam">Sesuaikan tinggi panel dengan rasio webcam</span></label>
+      <label class="choice" id="manual-option" hidden><input type="checkbox" id="manual"><span data-en="Use the detected coordinates as a manual crop">Gunakan koordinat hasil deteksi sebagai crop manual</span></label>
+      <label class="choice"><input type="checkbox" id="subtitles" checked><span data-en="Subtitles (sample text)">Subtitle (teks contoh)</span></label>
       <div class="controls">
         <label for="height"><output id="percent" for="height"></output>
-          <input type="range" id="height" aria-label="Tinggi facecam (%)" min="1" max="99" value="35">
+          <input type="range" id="height" aria-label="Tinggi webcam (%)" data-label="Webcam height (%)" min="1" max="99" value="35">
         </label>
-        <label>Crop tengah game <select id="crop"><option>1:1</option><option>3:4</option></select></label>
+        <label><span data-en="Game crop">Crop game</span> <select id="crop"><option>1:1</option><option>3:4</option></select></label>
       </div>
       <div class="row">
-        <input id="roi" type="text" aria-label="Area facecam" placeholder="x:y:lebar:tinggi" readonly>
-        <button id="copy" disabled>Salin area</button>
+        <input id="roi" type="text" aria-label="Area webcam" data-label="Webcam area" readonly>
+        <button id="copy" disabled data-en="Copy area">Salin area</button>
       </div>
-      <p id="status" role="status">Tempel koordinat di kolom facecam Studio atau gunakan opsi --facecam-roi.</p>
+      <p id="status" role="status"></p>
     </article>
     <article>
-      <div class="row"><h2>Pratinjau</h2><small>9:16</small></div>
-      <canvas id="output" width="540" height="960" aria-label="Pratinjau Gaming Split"></canvas>
-      <small>Gunakan resolusi sumber yang sama saat membuat klip. Crop akan menyesuaikan ukuran panel.</small>
+      <div class="row"><h2 data-en="Preview">Pratinjau</h2><small>9:16</small></div>
+      <canvas id="output" width="540" height="960" aria-label="Pratinjau Gaming Split" data-label="Gaming Split preview"></canvas>
+      <small data-en="Gameplay in source pixels">Gameplay dalam piksel sumber</small>
+      <strong id="dimensions">—</strong>
+      <small data-en="Use the same source resolution when rendering.">Gunakan resolusi sumber yang sama saat membuat klip.</small>
+      <div class="row" style="margin-top:12px">
+        <h2 data-en="CLI options">Opsi CLI</h2>
+        <button id="copy-flags" data-en="Copy options">Salin opsi</button>
+      </div>
+      <code id="flags"></code>
+      <p id="copy-result" role="status"></p>
     </article>
   </section>
 </main>
@@ -75,10 +117,36 @@
   const el = id => document.getElementById(id);
   const video = el('video'), source = el('source'), output = el('output');
   const src = source.getContext('2d'), dest = output.getContext('2d');
-  let box, anchor;
+  const params = new URLSearchParams(location.search);
+  let english = params.get('lang') === 'en';
+  const tr = (en, id) => english ? en : id;
+  function translate() {
+    document.documentElement.lang = tr('en', 'id');
+    for (const node of document.querySelectorAll('[data-en]')) {
+      node.dataset.id ??= node.textContent;
+      node.textContent = tr(node.dataset.en, node.dataset.id);
+    }
+    for (const node of document.querySelectorAll('[data-label]')) {
+      node.dataset.idLabel ??= node.getAttribute('aria-label');
+      node.setAttribute('aria-label', tr(node.dataset.label, node.dataset.idLabel));
+    }
+    el('roi').placeholder = tr('x:y:width:height', 'x:y:lebar:tinggi');
+  }
+
+  // MediaPipe detections from the example highlights. Local files use a hand-drawn box.
+  const examples = new Map([
+    ['ishowspeed', [0, 461, 388, 241]],
+    ['miawaug', [1299, 653, 621, 427]],
+  ]);
+  let media, box, anchor, savedDetection = false;
+  // Use the same rounding as Rect.center_crop and plan in clipping/gaming_split.py.
+  function round(value) {
+    const lo = Math.floor(value);
+    return value - lo === 0.5 ? lo + lo % 2 : Math.round(value);
+  }
   function cover([x, y, w, h], width, height) {
-    const cw = Math.min(w, Math.max(1, Math.round(h * width / height)));
-    const ch = Math.min(h, Math.max(1, Math.round(w * height / width)));
+    const cw = Math.min(w, Math.max(1, round(h * width / height)));
+    const ch = Math.min(h, Math.max(1, round(w * height / width)));
     return [x + Math.floor((w - cw) / 2), y + Math.floor((h - ch) / 2), cw, ch];
   }
   function placeholder(ctx, text, y, h, color) {
@@ -91,49 +159,93 @@
     ctx.fillText(text, ctx.canvas.width / 2, y + h / 2 + 8);
   }
   function draw() {
+    el('copy-result').textContent = '';
     const auto = el('auto-height').checked;
+    const detected = savedDetection && !el('manual').checked;
+    el('manual-option').hidden = !savedDetection;
     el('height').disabled = auto;
-    const natural = box && Math.round(output.width * box[3] / box[2]);
+    const natural = box && round(output.width * box[3] / box[2]);
     const fit = auto && natural > 0 && natural < output.height;
-    const top = fit ? natural : Math.round(output.height * el('height').value / 100);
+    const top = fit ? natural : round(output.height * el('height').value / 100);
     const bottom = output.height - top;
     const percent = fit ? Math.round(top / output.height * 1000) / 10 : el('height').valueAsNumber;
-    el('percent').value = auto && !box ? 'Pilih area webcam'
-      : auto && !fit ? 'Area terlalu tinggi atau lebar. Memakai persentase manual.'
-      : `Facecam ${percent}% · Gameplay ${+(100 - percent).toFixed(1)}%`;
+    const fmt = n => n.toLocaleString(tr('en', 'id'), {maximumFractionDigits: 1});
+    el('percent').value = auto && !box ? tr('Select a webcam area', 'Pilih area webcam')
+      : auto && !fit ? tr('Area too tall or wide. Using the manual split.', 'Area terlalu tinggi atau lebar. Memakai persentase manual.')
+      : 'Webcam ' + fmt(percent) + '% · Gameplay ' + fmt(100 - percent) + '%';
     el('roi').value = box ? box.join(':') : '';
     el('copy').disabled = !box;
-    placeholder(dest, 'Facecam', 0, top, '#483aa0');
-    if (video.readyState < 2) {
-      placeholder(src, 'Pilih video untuk mulai', 0, source.height, '#191d35');
+    const heightFlag = auto ? '--auto-facecam-height' : '--top-ratio ' + (el('height').value / 100).toFixed(2);
+    el('flags').textContent = '--layout gaming-split --facecam-roi ' + (detected || !box ? 'auto' : box.join(':'))
+      + ' ' + heightFlag + ' --game-crop ' + el('crop').value
+      + (el('subtitles').checked ? '' : ' --no-subs');
+    placeholder(dest, 'Webcam', 0, top, '#483aa0');
+    if (!media) {
+      placeholder(src, tr('Choose a sample or video', 'Pilih contoh atau video'), 0, source.height, '#191d35');
       placeholder(dest, 'Gameplay', top, bottom, '#19564e');
+      el('dimensions').textContent = '—';
       return;
     }
-    const frame = [0, 0, video.videoWidth, video.videoHeight];
-    const game = cover(cover(frame, ...el('crop').value.split(':')), output.width, bottom);
-    src.drawImage(video, 0, 0, source.width, source.height);
-    dest.drawImage(video, ...game, 0, top, output.width, bottom);
+    const frame = [0, 0, media.videoWidth || media.naturalWidth, media.videoHeight || media.naturalHeight];
+    const initial = cover(frame, ...el('crop').value.split(':'));
+    const game = cover(initial, output.width, bottom);
+    const size = rect => rect[2] + ' × ' + rect[3];
+    el('dimensions').textContent = size(initial) + ' → ' + size(game);
+    src.drawImage(media, 0, 0, source.width, source.height);
     src.save();
-    src.scale(source.width / video.videoWidth, source.height / video.videoHeight);
-    src.lineWidth = 3 * video.videoWidth / source.width;
-    src.strokeStyle = '#50f5ae';
+    src.scale(source.width / frame[2], source.height / frame[3]);
+    const unit = frame[2] / source.width;
+    src.lineWidth = 4 * unit;
+    src.strokeStyle = '#23bdfc';
     src.strokeRect(...game);
+    src.lineWidth = 2.5 * unit;
+    src.setLineDash([10 * unit, 7 * unit]);
+    src.strokeStyle = '#ffda55';
+    src.strokeRect(...initial);
+    src.setLineDash([]);
     if (box) {
-      src.strokeStyle = '#fff';
-      src.strokeRect(...box);
-      const camera = fit ? box : cover(box, output.width, top);
-      dest.drawImage(video, ...camera, 0, 0, output.width, top);
+      const camera = fit || detected ? box : cover(box, output.width, top);
+      src.strokeStyle = '#50f5ae';
+      src.lineWidth = 3 * unit;
+      src.strokeRect(...camera);
+      if (detected && !fit) {
+        const target = cover([0, 0, output.width, top], box[2], box[3]);
+        dest.save();
+        dest.filter = 'blur(14px)';
+        dest.drawImage(media, ...box, -32, -32, output.width + 64, top + 64);
+        dest.restore();
+        dest.drawImage(media, ...box, ...target);
+      } else {
+        dest.drawImage(media, ...camera, 0, 0, output.width, top);
+      }
     }
     src.restore();
+    dest.drawImage(media, ...game, 0, top, output.width, bottom);
+    if (box && el('subtitles').checked) {
+      const caption = tr('SAMPLE SUBTITLE', 'CONTOH SUBTITLE');
+      const center = Math.max(23, Math.min(output.height - 23, top));
+      dest.save();
+      dest.font = '900 36px "Segoe UI", system-ui, sans-serif';
+      dest.textAlign = 'center';
+      dest.textBaseline = 'middle';
+      dest.lineJoin = 'round';
+      dest.lineWidth = 6;
+      dest.strokeStyle = '#080d18';
+      dest.fillStyle = '#fff';
+      dest.strokeText(caption, output.width / 2, center);
+      dest.fillText(caption, output.width / 2, center);
+      dest.restore();
+    }
   }
   function point(event) {
     const rect = source.getBoundingClientRect();
     const unit = n => Math.min(1, Math.max(0, n));
-    return [Math.round(unit((event.clientX - rect.left) / rect.width) * video.videoWidth),
-            Math.round(unit((event.clientY - rect.top) / rect.height) * video.videoHeight)];
+    const w = media.videoWidth || media.naturalWidth, h = media.videoHeight || media.naturalHeight;
+    return [Math.round(unit((event.clientX - rect.left) / rect.width) * w),
+            Math.round(unit((event.clientY - rect.top) / rect.height) * h)];
   }
   source.onpointerdown = event => {
-    if (video.readyState < 2 || !event.isPrimary) return;
+    if (!media || !event.isPrimary) return;
     source.setPointerCapture(event.pointerId);
     anchor = point(event);
   };
@@ -142,43 +254,96 @@
     const [x, y] = point(event), [a, b] = anchor;
     const w = Math.abs(a - x), h = Math.abs(b - y);
     if (w < 2 || h < 2) return;
+    savedDetection = false;
     box = [Math.min(x, a), Math.min(y, b), w, h];
-    el('status').textContent = 'Salin koordinat ini ke pengaturan Gaming Split di Studio.';
+    el('status').textContent = tr('Copy these coordinates into Studio.', 'Salin koordinat ini ke pengaturan Gaming Split di Studio.');
     draw();
   };
   source.onlostpointercapture = () => { anchor = null; };
+
+  const buttons = document.querySelectorAll('[data-sample]');
+  let selected = '';
+  function reset(name) {
+    if (video.src) {
+      URL.revokeObjectURL(video.src);
+      video.removeAttribute('src');
+      video.load();
+    }
+    selected = name;
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.sample === name));
+    media = box = anchor = null;
+    savedDetection = el('manual').checked = false;
+    el('status').textContent = el('size').textContent = '';
+    el('seek').disabled = true;
+    el('seek').hidden = Boolean(name);
+    draw();
+  }
+  function show(item) {
+    media = item;
+    const w = item.videoWidth || item.naturalWidth, h = item.videoHeight || item.naturalHeight;
+    el('size').textContent = w + ' × ' + h;
+    source.height = Math.round(source.width * h / w);
+    draw();
+  }
+  function sample(name) {
+    if (!examples.has(name)) return;
+    reset(name);
+    const image = new Image();
+    image.onload = () => {
+      if (selected !== name) return;
+      box = examples.get(name);
+      savedDetection = true;
+      el('auto-height').checked = true;
+      show(image);
+    };
+    image.onerror = () => {
+      if (selected === name) el('status').textContent = tr('Sample unavailable. Choose a video.', 'Contoh tidak tersedia. Pilih video.');
+    };
+    image.src = '../assets/gaming/' + name + '.webp';
+  }
+  for (const button of buttons) button.onclick = () => sample(button.dataset.sample);
+  el('language').onclick = () => {
+    english = !english;
+    el('status').textContent = '';
+    translate();
+    draw();
+  };
   el('open').onclick = () => el('file').click();
   el('file').onchange = event => {
     const file = event.target.files[0];
     if (!file) return;
-    if (video.src) URL.revokeObjectURL(video.src);
-    box = anchor = null;
-    el('status').textContent = el('size').textContent = '';
-    el('seek').disabled = true;
+    reset('');
     video.src = URL.createObjectURL(file);
-    draw();
+    event.target.value = '';
   };
   video.onloadeddata = () => {
-    el('size').textContent = video.videoWidth + ' × ' + video.videoHeight;
-    source.height = Math.round(source.width * video.videoHeight / video.videoWidth);
+    if (selected) return;
     el('seek').max = video.duration;
     el('seek').value = 0;
     el('seek').disabled = false;
-    draw();
+    show(video);
   };
-  video.onerror = () => { el('status').textContent = 'Video tidak terbaca. Coba MP4 dengan codec H.264.'; };
+  video.onerror = () => {
+    if (!selected) el('status').textContent = tr('Cannot read the video. Try an H.264 MP4.', 'Video tidak terbaca. Coba MP4 dengan codec H.264.');
+  };
   el('seek').oninput = event => { video.currentTime = Number(event.target.value); };
-  video.onseeked = el('height').oninput = el('auto-height').onchange = el('crop').onchange = draw;
-  el('copy').onclick = async () => {
+  video.onseeked = el('height').oninput = el('auto-height').onchange = el('manual').onchange = el('crop').onchange = draw;
+  el('subtitles').onchange = draw;
+  async function copyText(field, status, message) {
     try {
-      await navigator.clipboard.writeText(el('roi').value);
-      el('status').textContent = 'Koordinat disalin.';
+      await navigator.clipboard.writeText(field.value ?? field.textContent);
+      status.textContent = message;
     } catch {
-      el('roi').select();
-      el('status').textContent = 'Tekan Ctrl+C atau ⌘C untuk menyalin.';
+      if (field.select) field.select();
+      else window.getSelection().selectAllChildren(field);
+      status.textContent = tr('Press Ctrl+C or ⌘C to copy.', 'Tekan Ctrl+C atau ⌘C untuk menyalin.');
     }
-  };
+  }
+  el('copy').onclick = () => copyText(el('roi'), el('status'), tr('Coordinates copied.', 'Koordinat disalin.'));
+  el('copy-flags').onclick = () => copyText(el('flags'), el('copy-result'), tr('Options copied.', 'Opsi disalin.'));
+  translate();
   draw();
+  sample(params.get('sample'));
 </script>
 </body>
 </html>

@@ -65,6 +65,58 @@ def _draw_facecam(panel, camera, target, cfg):
     target.pixels(panel)[:] = _resize_frame(camera, (target.width, target.height), cfg)
 
 
+def _gaming_preview(frame, plan, output_height, cfg, samples, source_time):
+    """Show the exact source crops and the nearest sampled detections, without re-running inference."""
+    face, camera, game = (65, 210, 255), (155, 236, 65), (255, 192, 67)
+    h, w = frame.shape[:2]
+    scale = min(1920 / w, 1008 / h)
+    width, height = round(w * scale), round(h * scale)
+    left, top = (1920 - width) // 2, (1008 - height) // 2
+    preview = np.full((1080, 1920, 3), (27, 19, 14), dtype=np.uint8)
+    canvas = preview[top:top + height, left:left + width]
+    source = cv2.resize(frame, (width, height))
+    cv2.convertScaleAbs(source, dst=canvas, alpha=0.32)
+
+    def bounds(box):
+        x, y, bw, bh = box
+        return (max(0, round(x * scale)), max(0, round(y * scale)),
+                min(width, round((x + bw) * scale)), min(height, round((y + bh) * scale)))
+
+    regions = [(plan.game, game)]
+    if plan.camera:
+        regions.append((plan.camera, camera))
+    for rect, color in regions:
+        x, y, right, bottom = bounds(rect)
+        canvas[y:bottom, x:right] = source[y:bottom, x:right]
+        cv2.rectangle(canvas, (x, y), (right - 1, bottom - 1), color, 6)
+
+    detector = "Manual" if cfg.facecam_roi != "auto" else (
+        "YOLO" if cfg.face_detector == "yolo" else "MediaPipe")
+    if samples:
+        timestamp, boxes = min(samples, key=lambda sample: abs(source_time - sample[0]))
+        detector += f"   {timestamp:.2f}s"
+        for box in boxes:
+            x, y, right, bottom = bounds(box)
+            cv2.rectangle(canvas, (x, y), (right - 1, bottom - 1), face, 4)
+
+    share = plan.top / output_height
+    roi = ":".join(map(str, plan.camera)) if plan.camera else "--"
+    crop = cfg.game_crop if plan.camera else "9:16"
+    for x, color, text in (
+        (76, face, detector),
+        (595, camera, f"Facecam  {share:.1%}    {roi}"),
+        (1390, game, f"Gameplay  {1 - share:.1%}    {crop}"),
+    ):
+        cv2.rectangle(preview, (x, 1031), (x + 8, 1057), color, -1)
+        cv2.putText(preview, text, (x + 25, 1055), cv2.FONT_HERSHEY_SIMPLEX, 0.96, color, 2, cv2.LINE_AA)
+    return preview
+
+
+def dev_video_path(path):
+    stem, ext = os.path.splitext(path)
+    return stem + "_dev" + ext
+
+
 def buat_video_hybrid(
     input_video,
     output_video,
@@ -76,6 +128,7 @@ def buat_video_hybrid(
     label="Hybrid",
     *,
     gaming_plan=None,
+    gaming_samples=None,
     video_encoder=None,
 ):
     """
@@ -224,12 +277,16 @@ def buat_video_hybrid(
     base_out_w, base_out_h = _get_render_dims(cfg, rasio, source_h=height)
     
     # DEV MODE: Force 16:9 to show context or 2648 ultrawide for merge
-    dev_visualize = cfg.dev_mode and _is_vertical_ratio(rasio)
+    gaming = getattr(cfg, "layout", "standard") == "gaming-split"
+    dual_output = gaming and getattr(cfg, "dev_mode_with_output", False)
+    dev_visualize = _is_vertical_ratio(rasio) and (
+        cfg.dev_mode or dual_output or (gaming and getattr(cfg, "dev_mode_with_output_merge", False))
+    )
     merge_output = dev_visualize and getattr(cfg, "dev_mode_with_output_merge", False)
     
     if merge_output:
         writer_w, writer_h = 2648, 1220
-    elif dev_visualize:
+    elif dev_visualize and not dual_output:
         writer_w, writer_h = 1920, 1080
     else:
         writer_w, writer_h = base_out_w, base_out_h
@@ -238,8 +295,13 @@ def buat_video_hybrid(
         output_video, writer_w, writer_h, orig_fps, video_encoder
     )
 
+    dev_writer = None
     broll_caps = []
     try:
+        if dual_output:
+            dev_writer = open_ffmpeg_video_writer(
+                dev_video_path(output_video), 1920, 1080, orig_fps, video_encoder
+            )
         broll_caps.extend(broll.open_overlays(broll_data, start_clip, end_clip))
         cap.set(cv2.CAP_PROP_POS_MSEC, start_clip * 1000)
         frame_count = 0
@@ -309,7 +371,11 @@ def buat_video_hybrid(
 
             # --- 2. CREATE DEV CONTEXT FRAME IF ACTIVE ---
             frame_dev = None
-            if dev_visualize and _is_vertical_ratio(rasio):
+            if dev_visualize and gaming_plan is not None:
+                frame_dev = _gaming_preview(
+                    frame_utama, gaming_plan, base_out_h, cfg, gaming_samples, start_clip + t,
+                )
+            elif dev_visualize:
                 frame_base = _resize_frame(frame_utama, (1920, 1080))
                 frame_dev = (frame_base * 0.35).astype(np.uint8)
                 
@@ -370,12 +436,17 @@ def buat_video_hybrid(
                 frame_terpilih = _wm_mod.apply_watermark(frame_terpilih, cfg)
 
             # --- 5. OUTPUT WRITING AND MERGING ---
-            if merge_output:
+            if dual_output:
+                writer.stdin.write(frame_terpilih.tobytes())
+                dev_writer.stdin.write(frame_dev.tobytes())
+            elif merge_output:
                 frm_normal_small = _resize_frame(frame_terpilih, (608, 1080))
                 frm_merged = np.full((1220, 2648, 3), 30, dtype=np.uint8)
                 
-                cv2.putText(frm_merged, "DIRECTOR'S CONSOLE (16:9 RAW)", (40, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3)
-                cv2.putText(frm_merged, "FINAL OUTPUT (9:16 CROP)", (2000, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3)
+                title = "GAMING SPLIT   /   SOURCE" if gaming else "DIRECTOR'S CONSOLE (16:9 RAW)"
+                result = "OUTPUT   /   9:16" if gaming else "FINAL OUTPUT (9:16 CROP)"
+                cv2.putText(frm_merged, title, (40, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3)
+                cv2.putText(frm_merged, result, (2000, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3)
                 
                 cv2.rectangle(frm_merged, (38, 98), (40+1920+2, 100+1080+2), (255, 255, 255), 4)
                 cv2.rectangle(frm_merged, (1998, 98), (2000+608+2, 100+1080+2), (255, 255, 255), 4)
@@ -401,17 +472,21 @@ def buat_video_hybrid(
                 )
                 last_render_percent = render_percent
 
-        writer.stdin.close()
-        stderr_data = writer.stderr.read().decode("utf-8", errors="ignore")
-        return_code = writer.wait()
-
-        if return_code != 0:
-            raise RuntimeError(f"FFmpeg writer gagal: {stderr_data[-1000:]}")
+        for stream in (writer, dev_writer):
+            if stream is not None:
+                stream.stdin.close()
+                stderr_data = stream.stderr.read().decode("utf-8", errors="ignore")
+                if stream.wait() != 0:
+                    raise RuntimeError(f"FFmpeg writer gagal: {stderr_data[-1000:]}")
 
         print(f"✅ {label} selesai.", flush=True)
 
     finally:
         cap.release()
+        for stream in (writer, dev_writer):
+            if stream is not None and stream.poll() is None:
+                stream.kill()
+                stream.wait()
         for _, capture in broll_caps:
             capture.release()
             

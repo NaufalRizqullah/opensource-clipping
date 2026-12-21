@@ -190,7 +190,7 @@ def refine_facecam(roi, frames):
     return roi
 
 
-def locate_facecam(cfg, source, start, end):
+def locate_facecam(cfg, source, start, end, *, debug_samples=None):
     """Estimate once per highlight, so a later highlight can use a new overlay."""
     detector = load_yolo(cfg) if cfg.face_detector == "yolo" else get_face_detector(cfg)
     cap = cv2.VideoCapture(cfg.file_video_asli)
@@ -210,6 +210,9 @@ def locate_facecam(cfg, source, start, end):
                     for x, y, w, h in face_boxes(window.pixels(frame), detector, cfg.face_detector):
                         boxes.append((window.x + x, window.y + y, w, h))
             samples.append(boxes)
+            if debug_samples is not None:
+                # Keep only the boxes from the real detector pass, in source time.
+                debug_samples.append((t, boxes))
     finally:
         cap.release()
     return refine_facecam(gaming_split.stable_facecam(samples, source), boundaries)

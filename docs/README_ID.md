@@ -419,7 +419,7 @@ python main.py --help
 | `--use-dlp-subs` | — | Unduh dan gunakan subtitle bawaan YouTube untuk mempercepat proses (melewati Whisper) |
 | `--face-detector` | `mediapipe` | Model AI untuk crop wajah (`mediapipe` atau `yolo`) |
 | `--box-face-detection` | `False` | Tampilkan kotak kuning deteksi wajah (debug) |
-| `--dev-mode` | `False` | **[Eksperimental]** Aktifkan visualisasi konteks 16:9 untuk proses tracking/stabilisasi 9:16 |
+| `--dev-mode` | `False` | Lihat pelacakan 9:16 pada video sumber. Di [Mode Gaming](#mode-gaming), periksa deteksi wajah dan kedua area crop. |
 | `--dev-mode-with-output` | `False` | **[Eksperimental]** Menghasilkan video final dan video "Director's Console" secara bersamaan di file terpisah. |
 | `--dev-mode-with-output-merge` | `False` | **[Eksperimental]** Menghasilkan satu video side-by-side (2648x1220) dengan bingkai kotak (boxed) dan legend (v0.9.3). |
 | `--track-lines` | `False` | Tampilkan garis crosshair kuning dari kotak wajah ke batas window tracking |
@@ -472,44 +472,15 @@ OpenSource Clipping mendukung **5 rasio aspek output**. Semua rasio vertikal/kot
 
 ## Mode Gaming
 
-**Gaming Split** mengubah rekaman yang sudah memuat webcam menjadi klip vertikal 9:16. Webcam tampil di atas dan potongan tengah gameplay mengisi sisa layar. Anda bisa mengatur area webcam, tinggi panel, dan crop gameplay secara terpisah.
-
-### Deteksi webcam dan tinggi otomatis
-
-Di Web Studio, pilih **Rasio Aspek → 9:16 · Gaming Split**. Di Managed Studio, pilih **9:16 → Tata letak → Gaming Split**. Kosongkan kolom area facecam, lalu pilih **Tinggi facecam → Otomatis · Ikuti rasio webcam**. Gunakan **Crop game 1:1** untuk tampilan lebih luas.
-
-Untuk membuat satu klip dengan audio asli tanpa tambahan teks atau efek, ganti `URL_VIDEO` dengan tautan video Anda. Jalankan perintah ini dari folder utama proyek.
+**Gaming Split** menghasilkan klip 9:16 dengan webcam di atas dan gameplay di bawah. Secara bawaan, posisi webcam terdeteksi otomatis, tinggi layar dibagi **35/65**, dan crop awal gameplay **1:1**. Perintah ini menyesuaikan tinggi panel atas dengan rasio webcam.
 
 ```bash
-python main.py --url "URL_VIDEO" --clips 1 --source-height 1080 --render-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi auto --auto-facecam-height --game-crop 1:1 --no-broll --no-hook --no-bgm --no-subs
+python main.py --url "URL_VIDEO" --clips 1 --layout gaming-split --auto-facecam-height
 ```
 
-`--source-height 1080` meminta video hingga 1080p. Resolusi yang tersedia bisa lebih rendah. Untuk rasio 9:16, `--render-height 1080` menghasilkan klip **1080×1920**.
+**[Panduan lengkap Mode Gaming](GAMING_MODE_ID.md)** · [Notebook Kaggle](../notebooks/opensource-clipping-gaming.ipynb)
 
-### Pengaturan panel
-
-| Pengaturan | Bawaan Gaming Split | Cara mengubah |
-|---|---|---|
-| Area webcam | Deteksi otomatis | Gunakan `--facecam-roi auto` atau masukkan `x:y:lebar:tinggi` dalam piksel video sumber. |
-| Tinggi panel | Manual, 35% webcam dan 65% gameplay | Aktifkan `--auto-facecam-height` agar webcam tampil utuh tanpa tepi buram. Pilih **Manual** lagi di Studio untuk memakai persentase sebelumnya. |
-| Persentase manual | `--top-ratio 0.35` | Isi `50` di Studio atau gunakan `--top-ratio 0.5` untuk pembagian 50/50. Hilangkan `--auto-facecam-height` agar nilai ini berlaku. |
-| Crop gameplay | `--game-crop 1:1` | Pilih `3:4` untuk tampilan lebih sempit. Renderer menyesuaikan crop tengah agar memenuhi panel. Makin tinggi panel gameplay, makin banyak bagian samping yang bisa terpotong. |
-
-Contohnya, webcam **440×376** diperbesar hingga lebarnya 1080 piksel. Setelah pembulatan ke bilangan genap terdekat, tinggi panel menjadi **922 piksel**. Gameplay mendapat sisa **998 piksel**. Pada pembagian manual 35/65, tinggi kedua panel menjadi 672 dan 1248 piksel. Dalam mode manual, webcam hasil deteksi bisa memiliki tepi buram. Jika Anda memilih area webcam sendiri, renderer memangkasnya agar memenuhi panel.
-
-### Crop manual dan pemecahan masalah
-
-Buka [pratinjau crop lokal](studio/gaming-crop.html) dan pilih video dengan resolusi yang sama seperti sumber render. Seret kotak di sekeliling webcam, lalu salin koordinatnya. Contoh ini memilih webcam 400×240 mulai dari titik (24, 480) dan memberinya 40% tinggi layar.
-
-```bash
-python main.py --url "URL_VIDEO" --source-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi 24:480:400:240 --top-ratio 0.40 --game-crop 3:4 --no-broll
-```
-
-- MediaPipe mencari wajah yang posisinya stabil di sisi kiri atau kanan. Untuk memakai YOLO, pasang paket tambahan `yolo` dan gunakan `--face-detector yolo`. Area webcam tetap sama selama satu klip, termasuk pada potongan dan hook dari sumber yang sama.
-- Jika deteksi gagal atau ada dua kandidat yang sama kuat, hasilnya berupa crop tengah 9:16. Gunakan koordinat manual untuk webcam di tengah, kamera grup, atau latar transparan. Tinggi otomatis tetap bisa digunakan. Jika area webcam tidak menyisakan ruang untuk gameplay, renderer memakai persentase manual.
-- Nonaktifkan mode split podcast, perpindahan kamera, dan mode pratinjau Director. Jika B-roll aktif, hanya panel gameplay yang tertutup.
-
-Untuk Python, gunakan `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True`, dan `game_crop="1:1"` pada `ClipRequest`. Atur `auto_facecam_height=False` untuk memakai `top_ratio`.
+Bandingkan crop **1:1 dan 3:4** pada klip MiawAug dan iShowSpeed, coba pembagian manual, dan periksa deteksi wajah di Dev Mode.
 
 ## 🎙️ Perbedaan Mode Podcast
 

@@ -112,10 +112,24 @@ def test_facecam_requires_consensus_across_frames_and_rejects_competing_faces():
     ["--facecam-roi", "a:b:c:d"], ["--facecam-roi", "1:2:0:50"],
     ["--facecam-roi", "-1:2:100:50"], ["--ratio", "3:4"], ["--game-crop", "16:9"],
     ["--top-ratio", "1"], ["--top-ratio", "nan"], ["--split-screen"], ["--camera-switch"],
+    ["--dynamic-split"], ["--dev-mode", "--dev-mode-with-output"],
+    ["--dev-mode-with-output", "--dev-mode-with-output-merge"],
 ])
 def test_cli_invalid_combinations(extra):
     with pytest.raises(SystemExit):
         build_config(["--url", URL, "--layout", "gaming-split", *extra])
+
+
+@pytest.mark.parametrize("flag", ["--dev-mode", "--dev-mode-with-output", "--dev-mode-with-output-merge"])
+def test_gaming_debug_flag_survives_cli_job_setup(flag, tmp_path, monkeypatch):
+    from main import _job_inputs
+
+    monkeypatch.chdir(tmp_path)
+    cfg = build_config(["--url", URL, "--layout", "gaming-split", "--auto-facecam-height", flag])
+    request, context = _job_inputs(cfg, URL, "preview")
+    runtime = service._configure(request, context)
+    assert runtime.auto_facecam_height and runtime.layout == "gaming-split"
+    assert getattr(runtime, flag[2:].replace("-", "_"))
 
 
 def test_gaming_defaults_across_interfaces(tmp_path, monkeypatch):
@@ -257,10 +271,18 @@ def test_auto_camera_preserves_all_four_corners_and_fills_padding(studio):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
-@pytest.mark.parametrize("mode", ["manual", "auto-trim", "auto-height", "hook", "hook-v2", "fallback"])
+@pytest.mark.parametrize("mode", [
+    "manual", "auto-trim", "auto-height", "hook", "hook-v2", "fallback",
+    "dev", "dev-fallback", "dev-dual", "dev-dual-trim", "dev-merge",
+    "captions-trim-hook", "captions-fallback",
+])
 def test_real_mp4_has_two_crops_and_synchronized_audio(studio, tmp_path, monkeypatch, mode):
     import cv2
 
+    captions = mode.startswith("captions-")
+    fallback = mode in ("fallback", "dev-fallback", "captions-fallback")
+    if captions and b" subtitles " not in subprocess.check_output(["ffmpeg", "-hide_banner", "-filters"]):
+        pytest.skip("FFmpeg with libass required")
     monkeypatch.chdir(tmp_path)
     source = tmp_path / "stream.mp4"
     # The yellow stripe lies inside the square crop only. The corner webcam is red.
@@ -272,57 +294,110 @@ def test_real_mp4_has_two_crops_and_synchronized_audio(studio, tmp_path, monkeyp
         "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-c:a", "aac", str(source)
     ], check=True, timeout=30)
     encoder = {"name": "CPU", "args": ["-c:v", "libx264", "-threads", "1", "-preset", "ultrafast"]}
-    monkeypatch.setattr(studio, "siapkan_font_tipografi", lambda cfg: None)
+    if captions:
+        monkeypatch.setattr(studio, "siapkan_font_tipografi", lambda cfg: None)
+    else:
+        def unexpected_subtitles(*args, **kwargs):
+            pytest.fail("--no-subs must skip font setup and subtitle generation")
+        monkeypatch.setattr(studio, "siapkan_font_tipografi", unexpected_subtitles)
+        monkeypatch.setattr(studio, "buat_file_ass", unexpected_subtitles)
     monkeypatch.setattr(studio, "buat_thumbnail", lambda *args: None)
     monkeypatch.setattr(studio, "siapkan_glitch_video", lambda *args, **kwargs: None)
     calls = []
 
-    def locate(*args):
+    def locate(*args, debug_samples=None):
         calls.append(args)
-        return None if mode == "fallback" else (24, 480, 400, 240)
+        if debug_samples is not None:
+            debug_samples.extend([(0.4, [(140, 525, 110, 110)]), (1.3, [])])
+        return None if fallback else (24, 480, 400, 240)
 
     monkeypatch.setattr(studio.face_detection, "locate_facecam", locate)
-    manual = mode == "manual"
+    manual = mode in ("manual", "dev-merge")
+    dual = mode in ("dev-dual", "dev-dual-trim")
     cfg = build_runtime_config(base_dir=str(tmp_path), url_list=[URL], reuse_source=source, options=dict(
         layout="gaming-split", facecam_roi="24:480:400:240" if manual else "auto",
-        auto_facecam_height=mode in ("auto-height", "fallback"),
+        auto_facecam_height=captions or mode in ("auto-height", "fallback"),
+        top_ratio=0.50 if captions else 0.35,
         game_crop="1:1" if manual else "3:4", render_height="1080" if manual else "360",
-        no_bgm=True, no_broll=True, no_subs=True, no_hook=mode != "hook",
+        no_bgm=True, no_broll=True, no_subs=not captions,
+        no_hook=mode not in ("hook", "dev-dual", "captions-trim-hook"),
+        dev_mode=mode in ("dev", "dev-fallback"), dev_mode_with_output=dual,
+        dev_mode_with_output_merge=mode == "dev-merge",
     ))
     clip = dict(start_time=0.25, end_time=1.65)
-    if mode == "hook":
+    if mode in ("hook", "dev-dual", "captions-trim-hook"):
         clip.update(hook_start_time=0.25, hook_end_time=0.75)
-    if mode == "hook-v2":
+    if mode in ("hook-v2", "dev-dual-trim"):
         cfg.hook_v2 = True
         clip["hook_v2"] = {"items": [dict(start_time=t, end_time=t+0.5) for t in (1.0, 0.25)]}
-    if mode == "auto-trim":
+    if mode in ("auto-trim", "dev-dual-trim", "captions-trim-hook"):
         clip["keep_segments"] = [dict(start_time=0.25, end_time=0.75), dict(start_time=1.15, end_time=1.65)]
-    result = studio.proses_klip(1, clip, "9:16", None, [], cfg, encoder)
+    word = dict(word="TEST", start=0.25, end=1.65)
+    dialogue = [dict(start=0.25, end=1.65, words=[word])]
+    result = studio.proses_klip(1, clip, "9:16", None, dialogue, cfg, encoder)
     assert result["status"] == "success", result.get("error")
     assert len(calls) == (0 if manual else 1)
     if mode == "auto-height":
         assert result["effective_top_ratio"] == 216 / 640
         assert result["top_ratio"] == cfg.top_ratio == 0.35
-    if mode == "fallback":
+    if fallback:
         assert result["effective_top_ratio"] == 0
     video, audio = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-of", "json", "-show_entries",
         "stream=width,height,codec_type,start_time,duration", result["video_path"]
     ]))["streams"]
     assert audio["codec_type"] == "audio"
-    assert (video["width"], video["height"]) == (OUTPUT if manual else (360, 640))
+    dims = OUTPUT if manual else (360, 640)
+    if cfg.dev_mode:
+        assert result["video_path"].endswith("_dev_mode_ready.mp4")
+        dims = (1920, 1080)
+    if cfg.dev_mode_with_output_merge:
+        dims = (2648, 1220)
+    assert (video["width"], video["height"]) == dims
     intro = 1 + 2 * hook_core.transition_frames(cfg.white_flash_duration) / hook_core.FPS
-    expected = {"auto-trim": 1.0, "hook": 1.9, "hook-v2": 1.4 + intro}.get(mode, 1.4)
+    expected = {"auto-trim": 1.0, "hook": 1.9, "hook-v2": 1.4 + intro,
+                "dev-dual": 1.9, "dev-dual-trim": 1.0 + intro, "captions-trim-hook": 1.5}.get(mode, 1.4)
     assert float(video["duration"]) == pytest.approx(expected, abs=.001)
     ends = [float(s["start_time"]) + float(s["duration"]) for s in (video, audio)]
     assert abs(ends[0] - ends[1]) < 1 / 30
+    if dual:
+        preview, sound = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-of", "json", "-show_entries",
+            "stream=width,height,codec_type,start_time,duration", result["dev_video_path"]
+        ]))["streams"]
+        assert (preview["width"], preview["height"]) == (1920, 1080)
+        assert float(preview["duration"]) == pytest.approx(expected, abs=.001)
+        assert sound["codec_type"] == "audio"
+        assert float(sound["duration"]) == pytest.approx(float(audio["duration"]), abs=1/30)
+        assert not list(tmp_path.rglob("*_dev.mp4"))
     capture = cv2.VideoCapture(result["video_path"])
     try:
-        for t in (100, 800):
+        for t in (100, 800, 1200) if captions else (100, 800):
             capture.set(cv2.CAP_PROP_POS_MSEC, t)
             ok, frame = capture.read()
             assert ok
+            if cfg.dev_mode:
+                # The first sample has a yellow face box, the second one has no detection.
+                b, g, r = frame[540, 195]
+                assert bool(g > 155 and r > 180 and b < 115) == (t == 100)
+                # The red source webcam stays bright only when the ROI was accepted.
+                assert bool(frame[500, 128, 2] > 170) == (mode == "dev")
+                continue
+            if cfg.dev_mode_with_output_merge:
+                assert frame[600, 168, 2] > 170
+                frame = frame[100:1180, 2000:2608]
             h, w = frame.shape[:2]
+            if captions:
+                # Neither solid background has green. Check the actual glyphs
+                # on the hook and both trims, or the usual 9:16 bottom position.
+                rows, cols = (frame[:, :, 1] > 180).nonzero()
+                assert len(rows)
+                assert (cols.min() + cols.max()) / 2 == pytest.approx(w / 2, abs=5)
+                if fallback:
+                    assert rows.min() > h * 0.65
+                else:
+                    assert (rows.min() + rows.max()) / 2 == pytest.approx(216, abs=5)
+                continue
             top = 216 if mode == "auto-height" else int(.35*h)
             assert frame[top - 4, w//2].argmax() == (0 if mode == "fallback" else 2)
             assert frame[top + 4, w//2, 0] > 200

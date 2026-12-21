@@ -461,7 +461,7 @@ python main.py --help
 | `--use-dlp-subs` | — | Use YouTube's built-in subtitles to speed up process (skips Whisper if found) |
 | `--face-detector` | `mediapipe` | AI model for face tracking (`mediapipe` or `yolo`) |
 | `--box-face-detection` | `False` | Draw yellow bounding boxes for tracking debug |
-| `--dev-mode` | `False` | **[Experimental]** Enable 16:9 context visualization for 9:16 tracking/stabilization process |
+| `--dev-mode` | `False` | Preview 9:16 tracking on the source. In [Gaming Mode](#gaming-mode), inspect face detections and both crops. |
 | `--dev-mode-with-output` | `False` | **[Experimental]** Generates both the final production video and the dev dashboard video simultaneously. |
 | `--dev-mode-with-output-merge` | `False` | **[Experimental]** Generates a merged ultrawide side-by-side video of the final output and the dev dashboard with boxed framing (v0.9.3). |
 | `--track-lines` | `False` | Draw crosshair tracking lines extending from the face box to the boundaries |
@@ -516,44 +516,15 @@ OpenSource Clipping supports **5 output aspect ratios**. All vertical/square rat
 
 ## Gaming Mode
 
-**Gaming Split** turns a recording with an embedded webcam into a 9:16 clip. The webcam goes on top and a centered crop of the gameplay fills the rest. You can choose the webcam area, panel height and gameplay crop independently.
-
-### Automatic webcam and height
-
-In Web Studio, choose **Aspect Ratio → 9:16 · Gaming Split**. In Managed Studio, choose **9:16 → Tata letak → Gaming Split**. Leave the facecam area blank and select **Facecam height → Auto · Match webcam aspect ratio**. Keep **Game crop** at **1:1** for a wider view.
-
-To render one clip with the original audio and no extra overlays, replace `VIDEO_URL` with your video link and run this from the project root.
+**Gaming Split** creates a 9:16 clip with the webcam above centered gameplay. By default, it detects the webcam, splits the height **35/65** and starts with a **1:1** gameplay crop. This command fits the top panel to the webcam instead.
 
 ```bash
-python main.py --url "VIDEO_URL" --clips 1 --source-height 1080 --render-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi auto --auto-facecam-height --game-crop 1:1 --no-broll --no-hook --no-bgm --no-subs
+python main.py --url "VIDEO_URL" --clips 1 --layout gaming-split --auto-facecam-height
 ```
 
-`--source-height 1080` requests up to 1080p. The available source quality can be lower. For 9:16, `--render-height 1080` produces **1080×1920**.
+**[Gaming Mode guide](docs/GAMING_MODE.md)** · [Kaggle notebook](notebooks/opensource-clipping-gaming.ipynb)
 
-### Panel settings
-
-| Setting | Default in Gaming Split | How to change it |
-|---|---|---|
-| Webcam area | Automatic detection | Use `--facecam-roi auto` or specify `x:y:width:height` in source pixels. |
-| Panel height | Manual, 35% webcam and 65% gameplay | Use `--auto-facecam-height` to fit the entire webcam without blurred margins. Switch back to **Manual** in Studio to restore your percentage. |
-| Manual percentage | `--top-ratio 0.35` | Enter `50` in Studio or pass `--top-ratio 0.5` for a 50/50 split. Omit `--auto-facecam-height` to use this value. |
-| Gameplay crop | `--game-crop 1:1` | Choose `3:4` for a narrower view. The renderer trims the centered crop to fill the panel. Increasing the gameplay height can hide more of the sides. |
-
-For example, a **440×376** webcam scaled to 1080 pixels wide needs **922 pixels** of height after rounding to the nearest even pixel. Gameplay gets the remaining **998 pixels**. With a fixed 35% split, the panels are 672 and 1248 pixels high. In that case, a detected webcam may have blurred margins, while a manually selected area is cropped to fill the panel.
-
-### Manual framing and troubleshooting
-
-Open the [local crop preview](docs/studio/gaming-crop.html) with a video at the same resolution as the render source. Drag a rectangle around the webcam and copy the coordinates. This example selects a 400×240 webcam starting at (24, 480) and gives it 40% of the screen.
-
-```bash
-python main.py --url "VIDEO_URL" --source-height 1080 --ratio 9:16 --layout gaming-split --facecam-roi 24:480:400:240 --top-ratio 0.40 --game-crop 3:4 --no-broll
-```
-
-- MediaPipe looks for a stable face near either side. For YOLO, install the `yolo` extra and pass `--face-detector yolo`. The renderer keeps one crop through each highlight, including trims and hooks from the same source.
-- If detection fails or two faces compete, the clip falls back to a centered 9:16 crop. Use manual coordinates for a centered webcam, a group or a transparent overlay. You can still enable automatic height. If the selection leaves no room for gameplay, the manual percentage applies.
-- Keep podcast split, camera switching and director preview modes off. B-roll, when enabled, covers only the gameplay panel.
-
-For Python, pass `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True` and `game_crop="1:1"` to `ClipRequest`. Set `auto_facecam_height=False` to use `top_ratio`.
+Compare **1:1 and 3:4** on MiawAug and iShowSpeed clips, try manual splits and inspect face detection in Dev Mode.
 
 ## 🎙️ Podcast Modes
 

@@ -8,7 +8,16 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
-## [Unreleased]
+## [v1.18.0]
+
+- Added [Gaming Mode](README.md#gaming-mode) to the CLI, Python API, Web Studio and Managed Studio. The `gaming-split` layout places the webcam above centered gameplay in a 9:16 clip.
+  - Detect a stable webcam on either side with MediaPipe or YOLO, or select the area manually with the [crop preview](docs/studio/gaming-crop.html). If detection is inconclusive, the clip uses a centered 9:16 crop.
+  - Start with 35% webcam, 65% gameplay and a 1:1 game crop. Adjust the split with `--top-ratio`, match the webcam's aspect ratio with `--auto-facecam-height`, or use `--game-crop 3:4` for a tighter view.
+  - Subtitles follow the boundary between the webcam and gameplay. Standard 9:16 clips and clips without a detected webcam keep their usual subtitle position. Use `--no-subs` or set `USE_SUBTITLES = False` in the Kaggle notebook to omit captions.
+  - Inspect face detections and both crop regions with `--dev-mode`. Save the preview and vertical clip separately with `--dev-mode-with-output` or side by side with `--dev-mode-with-output-merge`.
+  - Try the [Gaming Split notebook for Kaggle](notebooks/opensource-clipping-gaming.ipynb) or see the CLI examples and visual comparisons in [English](docs/GAMING_MODE.md) and [Indonesian](docs/GAMING_MODE_ID.md).
+
+## [v1.17.9]
 
 - Restored the opt-in default for local vLLM in the [Kaggle Studio notebook](notebooks/kaggle-studio-server.ipynb). Cloud providers and existing endpoints skip local setup. The offline CI job now checks the Studio and CLI notebooks.
 

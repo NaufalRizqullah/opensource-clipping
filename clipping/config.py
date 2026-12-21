@@ -591,7 +591,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dev-mode",
         action="store_true",
-        help="Enable developer visualization mode for 9:16 tracking (shows stabilization box and dimmed background)",
+        help="Show the 9:16 tracking preview. In Gaming Split, show face detections and both crop regions.",
     )
     p.add_argument(
         "--dev-mode-with-output",
@@ -846,8 +846,12 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
     try:
         validate_layout(args.layout, args.ratio, args.facecam_roi, args.top_ratio, args.game_crop,
                         auto_facecam_height=args.auto_facecam_height,
-                        other_camera=args.split_screen or args.camera_switch or args.dynamic_split
-                        or args.dev_mode or args.dev_mode_with_output or args.dev_mode_with_output_merge)
+                        other_camera=args.split_screen or args.camera_switch or args.dynamic_split)
+        if args.layout == "gaming-split" and sum((
+            args.dev_mode, args.dev_mode_with_output, args.dev_mode_with_output_merge,
+        )) > 1:
+            raise ValueError("Gaming Split accepts only one of --dev-mode, --dev-mode-with-output "
+                             "and --dev-mode-with-output-merge.")
     except ValueError as exc:
         parser.error(str(exc))
     if args.vllm_shortlist and (args.ai_provider != "vllm" or args.clips != 1):
