@@ -45,12 +45,6 @@ Special thanks to our sponsors for supporting this project.
 - 🎁 **Looking for free API credits? [Free Perks]** Daily updated free tiers, promos, and community relay hubs you can claim anytime.
 - ⭐ **Always Free · Mozhenzhen doesn't sell AI services — rankings are purely data-driven** 👉 Check now: [mozhenzhen.com](https://mozhenzhen.com/go/opensource-clipping)
 
-## Starwish
-
-The experimental Starwish agent accepts an attached MP4 or a public video link from YouTube, Google Drive, TikTok or Instagram. Use Studio's `url` and optional `source` fields or the original `youtube_url`. Local Qwen3-4B GGUF via llama.cpp is the default. Operators can [enable Gemini, NVIDIA NIM, vLLM or LiteLLM](extension/agent/starwish/README.md#pilihan-provider-ai). Without manual ranges, the selected model chooses up to 30 non-overlapping highlights from the full transcript (one by default), subject to time and storage. Clips after the third arrive in `clips_extra.zip`. Each clip includes source audio and subtitles when available. Its metadata records rank, source timestamps, title and selection reason. For manual cuts or silent videos, specify one to three intervals.
-
-[Quick start and example requests (Bahasa Indonesia)](extension/agent/starwish/USAGE.md) · [Starwish agent guide](extension/agent/starwish/README.md) · [Python contract and offline checks](extension/agent/starwish/ADAPTER.md)
-
 ---
 
 ## ✨ Features
@@ -184,28 +178,11 @@ The **Clipping Studio** is a browser-based dashboard hosted for free on **GitHub
 
 > **Note:** The tunnel URL changes each time the notebook restarts. The Studio saves your last URL in `localStorage` for convenience, but you'll need to update it after each new session.
 
+### Managed Studio and HTTP API
+
+For multi-user, self-hosted use, [Managed Studio](docs/managed-studio.md) runs at `/studio/` on a managed server: accounts sign in with an operator-issued access key, upload an MP4 or an approved URL, and track jobs with private downloads. The [managed API](docs/managed-api.md) runs as a separate process with a durable SQLite queue and one worker. An optional [credit sandbox](docs/managed-billing.md) records usage without real payments, and the [operations guide](docs/managed-operations.md) covers backups, restores and rollback. The original Studio keeps using `/api/jobs`.
+
 ---
-
-## Managed Studio and HTTP API
-
-Open [Managed Studio](docs/managed-studio.md) at `/studio/` on the managed
-server. Sign in with your operator-issued access key to upload a video or
-submit an approved URL, choose clip settings, track jobs and download private
-results. The browser interface is in Indonesian and serves all assets locally.
-
-For applications that need private jobs, run the [managed API](docs/managed-api.md)
-as a separate process. It accepts MP4 uploads and operator-approved direct URLs,
-returns a job ID before processing, and serves results to their owner. One worker
-uses the shared Python engine and a durable SQLite queue on a single host.
-Existing Studio clients keep using `/api/jobs`.
-
-The optional [credit sandbox](docs/managed-billing.md) reserves source minutes,
-records usage and estimates per-job costs from operator-supplied test rates.
-It is disabled by default. No real payments are processed.
-
-The [single-host operations guide](docs/managed-operations.md) covers local job
-traces, verified backups, restores to a new directory and version rollback.
-Startup preserves pending jobs if their core version differs from the installed one.
 
 ## Python API
 

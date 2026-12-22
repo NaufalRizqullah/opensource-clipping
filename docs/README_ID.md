@@ -49,12 +49,6 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 
 ---
 
-## Starwish
-
-Agen eksperimental `opensource-clipping` menerima satu MP4 atau tautan publik YouTube, Google Drive, TikTok, atau Instagram. Qwen memilih satu highlight secara bawaan. Anda bisa meminta hingga 30 klip otomatis atau menentukan sendiri 1–3 rentang waktu.
-
-[Panduan penggunaan dan contoh permintaan](../extension/agent/starwish/USAGE.md) · [Referensi teknis agen](../extension/agent/starwish/README.md) · [Kontrak adapter dan uji offline](../extension/agent/starwish/ADAPTER.md)
-
 ## ✨ Fitur Utama
 
 | Fitur | Deskripsi |
@@ -186,17 +180,13 @@ Keduanya juga menyediakan pilihan **Gemini atau vLLM**. Sebelum instalasi depend
 
 > **Catatan:** URL tunnel berubah setiap kali notebook di-restart. Studio menyimpan URL terakhir di `localStorage` untuk kemudahan, namun perlu diupdate setelah setiap sesi baru.
 
+### Managed Studio dan HTTP API
+
+Untuk pemakaian multi-akun yang di-host sendiri, [Studio terkelola](managed-studio.md) berjalan di `/studio/` pada server terkelola: masuk dengan kunci akses dari pengelola, unggah MP4 atau URL yang diizinkan, lalu pantau job dan unduh hasil pribadi. [Backend terkelola v1](managed-api.md) berjalan di proses terpisah dengan antrean SQLite dan satu worker. [Sandbox kredit](managed-billing.md) opsional mencatat pemakaian tanpa pembayaran asli, dan [panduan operasi](managed-operations.md) mencakup cadangan, pemulihan, serta rollback. Studio lama tetap memakai `/api/jobs`.
+
 ---
 
 ## Memakai mesin clipping di aplikasi lain
-
-[Studio terkelola](managed-studio.md) tersedia di `/studio/` pada server terkelola. Masuk dengan kunci akses dari pengelola, pilih video, atur klip, lalu pantau progres dan unduh hasil melalui riwayat pribadi. Halaman ini menampilkan kuota harian yang diperiksa server.
-
-Operator dapat mengaktifkan [sandbox kredit](managed-billing.md) untuk menguji saldo per akun, pemisahan akses marketplace dan estimasi biaya tiap job. Fitur ini nonaktif secara default dan tidak memproses pembayaran asli.
-
-[Panduan operasi](managed-operations.md) menjelaskan cara menelusuri job, mengukur waktu dan memori, memeriksa cadangan serta memulihkan hasil ke direktori baru. Jika versi core berbeda dengan antrean, worker menolak mulai agar job tetap bisa dijalankan dengan versi asal.
-
-Untuk integrasi HTTP, jalankan [backend terkelola v1](managed-api.md) di proses terpisah. Aplikasi dapat mengirim MP4 atau URL langsung yang diizinkan, menerima ID job, memantau progres, membatalkan dan mengunduh hasil milik pengguna. Satu worker memakai mesin Python yang sama dengan antrean SQLite pada satu mesin. Studio lama tetap memakai `/api/jobs`.
 
 Bangun wheel dengan `uv build --wheel`, lalu pasang dengan profil `runtime` di lingkungan aplikasi tujuan. Impor `ClipRequest`, `ExecutionContext`, dan `ClippingEngine` dari `clipping`. Lihat [panduan paket](packaging.md) untuk contoh, kebutuhan FFmpeg, lokasi aset, serta tes offline. Web Studio dan extension tetap tersedia di repository.
 
