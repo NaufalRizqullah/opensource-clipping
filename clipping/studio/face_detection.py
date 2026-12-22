@@ -198,6 +198,8 @@ def _overlay_edges(frames, center, cross, size, half_span, start, length):
 
 
 MIN_EDGE = 5.0
+# Largest share of the frame a webcam inset may cover.
+MAX_PANEL_SHARE = 0.4
 
 
 def _nearest_edge(score, candidates, center, size):
@@ -254,6 +256,10 @@ def _panel_roi(roi, frames):
         return None
     if right - left < 1.5 * size or bottom - top < 1.5 * size:
         return None
+    # A webcam is an inset. A rectangle covering most of the frame is a game
+    # window or a full-screen scene, not the streamer.
+    if (right - left) * (bottom - top) > MAX_PANEL_SHARE * width * height:
+        return None
     return gaming_split.Rect(left, top, right - left, bottom - top)
 
 
@@ -266,8 +272,11 @@ def refine_facecam(roi, frames):
     left, right = _overlay_edges(frames, cx, cy, size, 0.90 * size, x, w)
     top, bottom = _overlay_edges([f.swapaxes(0, 1) for f in frames], cy, cx, size, 1.25 * size, y, h)
     trimmed = roi
+    height, width = frames[0].shape[:2]
     if bottom > top and 0.75 <= (right - left) / (bottom - top) <= 2.5:
         trimmed = gaming_split.Rect(left, top, right - left, bottom - top)
+        if trimmed.width * trimmed.height > MAX_PANEL_SHARE * width * height:
+            trimmed = roi
     panel = _panel_roi(roi, frames)
     # A face covers only part of a large webcam. Keep the precise trim unless
     # the detected panel is clearly bigger and still surrounds the face.

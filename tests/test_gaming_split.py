@@ -274,6 +274,19 @@ def test_small_face_estimate_grows_to_a_large_flush_webcam(studio):
     assert roi == (0, 0, 200, 160)
 
 
+def test_nearly_full_frame_rectangle_is_not_a_webcam(studio):
+    import numpy as np
+
+    frames = []
+    for i in range(3):
+        frame = np.zeros((360, 640, 3), dtype=np.uint8)
+        frame[:, 630:] = 120 + 10 * i  # one persistent edge near the right border
+        frame[100:160, 100:160] = 200
+        frames.append(frame)
+    roi = studio.face_detection.refine_facecam(Rect(90, 90, 80, 80), frames)
+    assert roi.width * roi.height <= studio.face_detection.MAX_PANEL_SHARE * 640 * 360
+
+
 def test_weak_or_missing_edges_keep_face_estimate(studio):
     import numpy as np
 
