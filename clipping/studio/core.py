@@ -125,6 +125,31 @@ def _subtitle_filter(ass_path, cfg, gaming_merge):
     return subtitles
 
 
+def _locked_facecam(cfg, source, start, end, samples, locate=None):
+    """Detect the webcam once per source video and reuse it for every highlight.
+
+    A livestream overlay does not move between highlights, so detecting again
+    can only add jitter or replace a good area with a wrong one. An edited
+    source is left alone as well: a fixed area is predictable, while following
+    zooms and scene changes would lock onto whatever is on screen at that
+    moment. A failed detection is retried on the next highlight, and the dev
+    preview always runs its own pass because it draws this clip's boxes.
+    """
+    locate = locate or face_detection.locate_facecam
+    if samples is not None:
+        return locate(cfg, source, start, end, debug_samples=samples)
+    lock = getattr(cfg, "facecam_roi_lock", None)
+    if lock is None:
+        lock = {}
+        cfg.facecam_roi_lock = lock
+    key = os.path.abspath(cfg.file_video_asli)
+    if key not in lock:
+        roi = locate(cfg, source, start, end)
+        if roi is not None:
+            lock[key] = roi
+    return lock.get(key)
+
+
 def _mux_gaming_preview(sources, audio_ts, output_ts, video_encoder):
     """Match the clean clip's trims and reuse its finished audio in the separate preview."""
     cmd = ["ffmpeg", "-loglevel", "error", "-y", "-i", audio_ts]
@@ -318,7 +343,7 @@ def proses_klip(
             roi = parse_facecam_roi(cfg.facecam_roi)
             if roi is None:
                 try:
-                    roi = face_detection.locate_facecam(cfg, source_dim, m_start, m_end, debug_samples=samples)
+                    roi = _locked_facecam(cfg, source_dim, m_start, m_end, samples)
                 except Exception as exc:
                     _trace_render_failure(exc, render_stage, rank, fallback=True)
                     print(f"   ⚠️ Detektor facecam gagal ({type(exc).__name__}).")

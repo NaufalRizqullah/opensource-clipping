@@ -296,6 +296,40 @@ def test_auto_camera_preserves_all_four_corners_and_fills_padding(studio):
     assert panel[:20].all() and panel[-20:].all()
 
 
+def test_facecam_detection_is_locked_for_every_highlight_of_a_video(studio, tmp_path):
+    from types import SimpleNamespace
+
+    cfg = SimpleNamespace(file_video_asli=str(tmp_path / "stream.mp4"))
+    calls = []
+
+    def locate(*args, **kwargs):
+        calls.append(args)
+        return (24, 480, 400, 240)
+
+    assert studio._locked_facecam(cfg, SOURCE, 0, 10, None, locate=locate) == (24, 480, 400, 240)
+    assert studio._locked_facecam(cfg, SOURCE, 20, 30, None, locate=locate) == (24, 480, 400, 240)
+    assert len(calls) == 1
+    # The dev preview keeps its own per-clip pass for the detection boxes.
+    studio._locked_facecam(cfg, SOURCE, 40, 50, [], locate=locate)
+    assert len(calls) == 2
+
+
+def test_failed_facecam_detection_is_retried_and_videos_do_not_share_a_lock(studio, tmp_path):
+    from types import SimpleNamespace
+
+    cfg = SimpleNamespace(file_video_asli=str(tmp_path / "stream.mp4"))
+    results = [None, (0, 0, 388, 241)]
+
+    def locate(*args, **kwargs):
+        return results.pop(0)
+
+    assert studio._locked_facecam(cfg, SOURCE, 0, 10, None, locate=locate) is None
+    assert studio._locked_facecam(cfg, SOURCE, 20, 30, None, locate=locate) == (0, 0, 388, 241)
+    other = SimpleNamespace(file_video_asli=str(tmp_path / "other.mp4"))
+    assert studio._locked_facecam(other, SOURCE, 0, 10, None,
+                                  locate=lambda *a, **k: (100, 50, 200, 120)) == (100, 50, 200, 120)
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
 @pytest.mark.parametrize("mode", [
     "manual", "auto-trim", "auto-height", "hook", "hook-v2", "fallback",
