@@ -95,6 +95,15 @@ def test_edge_roi_and_fallback():
     assert fallback.game == Rect(0, 0, *SOURCE).center_crop(9, 16)
 
 
+def test_facecam_survives_streamer_moving_inside_the_overlay():
+    # A streamer leans around the webcam, so the same overlay can move by a
+    # fair share of its own size between samples.
+    frames = [[(0, 60 + dx, 110, 110)] for dx in (-70, 0, 60, -30, 40, 10)]
+    roi = gaming_split.stable_facecam(frames, SOURCE)
+    assert roi is not None
+    assert gaming_split.stable_facecam(frames[:2] + [[]] * 4, SOURCE) is None
+
+
 def test_facecam_requires_consensus_across_frames_and_rejects_competing_faces():
     npc = (815, 240, 230, 230)
     streamer = (1750, 944, 100, 100)
@@ -246,6 +255,23 @@ def test_clamped_face_estimate_can_shrink_to_a_flush_corner(studio, right):
     frame[352:, x:x + 220] = 100
     estimate = Rect(701 if right else 0, 362, 259, 178)
     assert studio.face_detection.refine_facecam(estimate, [frame] * 3) == (x, 352, 220, 188)
+
+
+def test_small_face_estimate_grows_to_a_large_flush_webcam(studio):
+    import numpy as np
+
+    frames = []
+    for i in range(4):
+        # The game changes between samples, the webcam rectangle does not.
+        frame = np.full((540, 960, 3), 20 + 5 * i, dtype=np.uint8)
+        frame[0:160, 0:200] = 200
+        # A soft, moving shape has no hard border of its own.
+        fade = np.hanning(80)[:, None, None] * np.hanning(100)[None, :, None]
+        frame[40:120, 40:140] = (120 + 10 * i) * fade + 200 * (1 - fade)
+        frames.append(frame)
+    estimate = Rect(60, 60, 90, 60)
+    roi = studio.face_detection.refine_facecam(estimate, frames)
+    assert roi == (0, 0, 200, 160)
 
 
 def test_weak_or_missing_edges_keep_face_estimate(studio):

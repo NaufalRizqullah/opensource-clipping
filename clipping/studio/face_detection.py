@@ -126,6 +126,24 @@ def face_boxes(frame, detector, backend):
             yield box.origin_x, box.origin_y, box.width, box.height
 
 
+def _gray(frame):
+    return frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+
+def _edge_profile(frames, horizontal, start=None, stop=None):
+    """Median gradient across frames: per column when horizontal, else per row."""
+    profiles = []
+    for frame in frames:
+        # A signed type keeps np.diff from wrapping around on dark-to-bright steps.
+        gray = _gray(frame).astype(np.int16)
+        band = gray[start:stop, :] if horizontal else gray[:, start:stop]
+        # Average along the border, so each entry is one column (horizontal)
+        # or one row (vertical) position.
+        step = np.abs(np.diff(band, axis=1 if horizontal else 0))
+        profiles.append(step.mean(axis=0 if horizontal else 1))
+    return np.median(np.stack(profiles), axis=0)
+
+
 def _overlay_edges(frames, center, cross, size, half_span, start, length):
     """Find the strongest persistent lines around the face, including flush overlays."""
     low = max(0, round(cross - half_span))
@@ -142,8 +160,10 @@ def _overlay_edges(frames, center, cross, size, half_span, start, length):
         # Video compression softens the step over several pixels. Use a wider
         # baseline to find it and a one-pixel baseline to pin down its location.
         # Capping the contrast lets a long border beat a short bright detail.
-        near = cv2.absdiff(strip[:, 1:], strip[:, :-1]).max(axis=2)
-        wide = cv2.absdiff(strip[:, 3:], strip[:, :-3]).max(axis=2)
+        near = cv2.absdiff(strip[:, 1:], strip[:, :-1])
+        wide = cv2.absdiff(strip[:, 3:], strip[:, :-3])
+        if near.ndim == 3:
+            near, wide = near.max(axis=2), wide.max(axis=2)
         contrast_cap = 45
         score = np.minimum(near, contrast_cap).mean(axis=0)
         score[1:-1] = 0.3 * score[1:-1] + 0.7 * np.minimum(wide, contrast_cap).mean(axis=0)
@@ -177,17 +197,83 @@ def _overlay_edges(frames, center, cross, size, half_span, start, length):
     return left, right
 
 
+MIN_EDGE = 5.0
+
+
+def _nearest_edge(score, candidates, center, size):
+    """Prefer the border closest to the face among the ones that stand out."""
+    if not len(candidates):
+        return None
+    # A face sits well inside its webcam, so distance only breaks near ties.
+    weight = score[candidates] / (1 + (np.abs(candidates - center) / (3 * size)) ** 2)
+    best = int(candidates[np.argmax(weight)])
+    if score[best] < max(MIN_EDGE, 0.2 * score.max()):
+        return None
+    return best
+
+
+def _panel_roi(roi, frames):
+    """Grow a face estimate to the webcam rectangle using its persistent borders.
+
+    The border between the overlay and the game is one straight line across the
+    whole overlay, so it survives a median over frames while moving game content
+    does not. A line that also continues outside the overlay belongs to the game
+    UI and is discounted. The near side of a corner overlay has no line at all,
+    which is why a weak side stays flush with the frame.
+    """
+    height, width = frames[0].shape[:2]
+    x, y, w, h = roi
+    cx, cy, size = x + w / 2, y + h * 0.43, max(2.0, h / 2.2)
+    columns = _edge_profile(frames, True)
+    positions = np.arange(len(columns))
+    inner_right = cx < width / 2
+    away = (positions - cx) if inner_right else (cx - positions)
+    eligible = away > 0.62 * size
+    if not eligible.any():
+        return None
+    edge = int(positions[eligible][np.argmax(columns[eligible])])
+    if columns[edge] < MIN_EDGE:
+        return None
+    left, right = (0, edge + 1) if inner_right else (edge, width)
+    if right - left < 2:
+        return None
+
+    lines = _edge_profile(frames, False, left, right)
+    outside = (_edge_profile(frames, False, right, width)
+               if right < width - 1 else np.zeros_like(lines))
+    score = np.maximum(lines - 0.6 * outside, 0)
+    line_positions = np.arange(len(score))
+    top_edge = _nearest_edge(score, line_positions[line_positions < cy - 0.62 * size], cy, size)
+    bottom_edge = _nearest_edge(score, line_positions[line_positions > cy + 0.62 * size], cy, size)
+    top = 0 if top_edge is None else top_edge
+    bottom = height if bottom_edge is None else bottom_edge + 1
+
+    if right - left < 1 or bottom - top < 1:
+        return None
+    if not 0.5 <= (right - left) / (bottom - top) <= 3.0:
+        return None
+    if right - left < 1.5 * size or bottom - top < 1.5 * size:
+        return None
+    return gaming_split.Rect(left, top, right - left, bottom - top)
+
+
 def refine_facecam(roi, frames):
-    """Measure the overlay across a broad band, not just the center of the face."""
+    """Measure the overlay across a broad band, then grow to the whole webcam."""
     if roi is None or len(frames) < 2:
         return roi
     x, y, w, h = roi
     cx, cy, size = x + w / 2, y + h * 0.43, h / 2.2
     left, right = _overlay_edges(frames, cx, cy, size, 0.90 * size, x, w)
     top, bottom = _overlay_edges([f.swapaxes(0, 1) for f in frames], cy, cx, size, 1.25 * size, y, h)
-    if 0.75 <= (right - left) / (bottom - top) <= 2.5:
-        return gaming_split.Rect(left, top, right - left, bottom - top)
-    return roi
+    trimmed = roi
+    if bottom > top and 0.75 <= (right - left) / (bottom - top) <= 2.5:
+        trimmed = gaming_split.Rect(left, top, right - left, bottom - top)
+    panel = _panel_roi(roi, frames)
+    # A face covers only part of a large webcam. Keep the precise trim unless
+    # the detected panel is clearly bigger and still surrounds the face.
+    if panel is not None and panel.width * panel.height >= 1.5 * trimmed.width * trimmed.height:
+        return panel
+    return trimmed
 
 
 def locate_facecam(cfg, source, start, end, *, debug_samples=None):
@@ -203,9 +289,11 @@ def locate_facecam(cfg, source, start, end, *, debug_samples=None):
             cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
             ok, frame = cap.read()
             boxes = []
-            if ok:
-                if i in (0, count // 2, count - 1):
-                    boundaries.append(frame)
+            # Some containers report a successful read with an empty frame.
+            if ok and frame is not None and frame.size:
+                # Grayscale keeps several boundary frames cheap even at 4K.
+                if i % max(1, count // 5) == 0 and len(boundaries) < 5:
+                    boundaries.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
                 for window in windows:
                     for x, y, w, h in face_boxes(window.pixels(frame), detector, cfg.face_detector):
                         boxes.append((window.x + x, window.y + y, w, h))

@@ -25,6 +25,26 @@ def _save_manifest(path, rows):
     temporary.replace(path)
 
 
+def _json3_files(video_path):
+    stem = os.path.splitext(video_path)[0]
+    return sorted(glob.glob(glob.escape(stem) + ".*.json3"))
+
+
+def _short_error(exc, limit=240):
+    text = f"{type(exc).__name__}: {exc}".replace("\r", " ").replace("\n", " ")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _parse_subtitles(engine, files, max_words_per_subtitle):
+    for path in files:
+        transcript, segments = engine.parse_youtube_json3_subs(
+            path, max_words_per_subtitle=max_words_per_subtitle
+        )
+        if transcript and segments:
+            return transcript, segments, path
+    return "", [], None
+
+
 def run_pipeline(cfg, whisper_model_instance=None, *, on_progress=None, is_cancelled=None,
                  on_clip=None, on_event=None, probe_provider=None,
                  validate_config=True) -> list[dict]:
@@ -136,36 +156,81 @@ def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, in
     checkpoint("transcribe", "Menyiapkan transkrip", 20)
     transkrip_lengkap = ""
     data_segmen = []
+    use_dlp_subs = getattr(cfg, "use_dlp_subs", False)
+    source_files = _json3_files(cfg.file_video_asli)
 
-    # Mencari file json3 apapun (karena bahasanya bisa .id.json3 atau .en.json3)
-    source_stem = os.path.splitext(cfg.file_video_asli)[0]
-    json3_files = glob.glob(glob.escape(source_stem) + ".*.json3")
-    file_json3 = json3_files[0] if json3_files else None
-
-    # Only run YouTube JSON3 subtitle search for YouTube sources
-    if source_platform == "youtube":
-        if (
-            getattr(cfg, "use_dlp_subs", False)
-            and file_json3
-            and os.path.exists(file_json3)
-        ):
-            transkrip_lengkap, data_segmen = engine.parse_youtube_json3_subs(
-                file_json3, max_words_per_subtitle=cfg.max_kata_per_subtitle
+    # Only use YouTube JSON3 subtitles for YouTube sources. Heatmap availability
+    # is independent: subtitles are still the preferred transcript source.
+    if source_platform == "youtube" and use_dlp_subs:
+        if source_files:
+            transkrip_lengkap, data_segmen, file_json3 = _parse_subtitles(
+                engine, source_files, cfg.max_kata_per_subtitle
             )
             if transkrip_lengkap and data_segmen:
                 print(
                     f"✅ Berhasil memparsing subtitle dari YouTube ({os.path.basename(file_json3)}), melewati proses Whisper."
                 )
+            else:
+                print("⚠️ Subtitle YouTube tidak dapat dibaca; beralih ke Whisper.")
+        else:
+            print("ℹ️ Subtitle YouTube tidak tersedia; beralih ke Whisper.")
 
     if not transkrip_lengkap or not data_segmen:
-        transkrip_lengkap, data_segmen = engine.transcribe_video(
-            cfg.file_video_asli,
-            max_words_per_subtitle=cfg.max_kata_per_subtitle,
-            model_size=cfg.whisper_model,
-            device=cfg.whisper_device,
-            compute_type=cfg.whisper_compute_type,
-            whisper_model_instance=whisper_model_instance,
-        )
+        try:
+            transkrip_lengkap, data_segmen = engine.transcribe_video(
+                cfg.file_video_asli,
+                max_words_per_subtitle=cfg.max_kata_per_subtitle,
+                model_size=cfg.whisper_model,
+                device=cfg.whisper_device,
+                compute_type=cfg.whisper_compute_type,
+                whisper_model_instance=whisper_model_instance,
+            )
+        except Exception as whisper_error:
+            # A failed Whisper run must not lose the job when YouTube captions
+            # are available as a backup. For --reuse-source-video, only read
+            # adjacent files; never download or modify the folder.
+            recovered = False
+            if source_platform == "youtube":
+                if not source_files and not getattr(cfg, "reuse_source_video", None):
+                    print("⚠️ Whisper gagal. Mencoba subtitle YouTube sebagai cadangan...")
+                    try:
+                        engine.download_youtube_subtitles(
+                            cfg.url_youtube,
+                            cfg.file_video_asli,
+                            getattr(cfg, "yt_cookies", None),
+                        )
+                    except Exception as subtitle_error:
+                        print(f"   Subtitle cadangan gagal diunduh ({_short_error(subtitle_error)}).")
+                    source_files = _json3_files(cfg.file_video_asli)
+                if source_files:
+                    transkrip_lengkap, data_segmen, file_json3 = _parse_subtitles(
+                        engine, source_files, cfg.max_kata_per_subtitle
+                    )
+                    if transkrip_lengkap and data_segmen:
+                        recovered = True
+                        print(
+                            f"✅ Whisper gagal; memakai subtitle YouTube cadangan ({os.path.basename(file_json3)})."
+                        )
+            if not recovered and getattr(cfg, "whisper_device", "auto") != "cpu":
+                print("⚠️ Mencoba ulang Whisper di CPU (int8) sebagai cadangan terakhir...")
+                try:
+                    transkrip_lengkap, data_segmen = engine.transcribe_video(
+                        cfg.file_video_asli,
+                        max_words_per_subtitle=cfg.max_kata_per_subtitle,
+                        model_size=cfg.whisper_model,
+                        device="cpu",
+                        compute_type="int8",
+                        whisper_model_instance=None,
+                    )
+                    recovered = bool(transkrip_lengkap and data_segmen)
+                except Exception as cpu_error:
+                    print(f"   Whisper CPU juga gagal ({_short_error(cpu_error)}).")
+            if not recovered:
+                print(
+                    f"❌ Transkripsi gagal ({_short_error(whisper_error)}); "
+                    "subtitle YouTube dan Whisper tidak menghasilkan transkrip."
+                )
+                raise whisper_error
 
     # Step 3 — AI analysis
     checkpoint("analyze", "Menentukan kandidat klip", 40)

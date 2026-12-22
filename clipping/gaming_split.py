@@ -78,6 +78,10 @@ def stable_facecam(samples, source):
 
     Freeze the median position for the entire clip, including hooks and trims.
     Reject competing overlays and faces that only appear in a short cutaway.
+
+    A streamer leans and moves inside the webcam, so the same overlay can shift
+    by a fair share of its own size between samples. Cluster with that movement
+    in mind instead of requiring the face to stay nearly still.
     """
     width, height = source
     frames = []
@@ -91,11 +95,11 @@ def stable_facecam(samples, source):
         frames.append(faces)
 
     def nearby(a, b):
-        return (abs(a[0] - b[0]) <= 0.045 * width and abs(a[1] - b[1]) <= 0.07 * height
+        return (abs(a[0] - b[0]) <= 0.09 * width and abs(a[1] - b[1]) <= 0.13 * height
                 and 0.55 <= a[2] / b[2] <= 1.8)
 
     candidates = []
-    required = max(3, ceil(len(frames) * 0.65))
+    required = max(3, ceil(len(frames) * 0.5))
     for frame in frames:
         for anchor in frame:
             matches = []
@@ -108,6 +112,8 @@ def stable_facecam(samples, source):
     if not candidates:
         return None
     votes, best = max(candidates)
+    # Two equally persistent overlays mean the detector cannot tell which one
+    # is the streamer. A single weaker face inside the same overlay is fine.
     if any(count >= votes * 0.9 and not nearby(face, best) for count, face in candidates):
         return None
 
