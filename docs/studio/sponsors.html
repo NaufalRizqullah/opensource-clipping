@@ -6,7 +6,7 @@
     <script src="i18n.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title data-i18n="sponsors.title">Sponsors — OSC Studio</title>
-    <meta name="description" content="Featured sponsors and community supporters of OpenSource Clipping Studio" data-i18n-content="sponsors.description">
+    <meta name="description" content="Support OpenSource Clipping Studio on Ko-fi or Saweria." data-i18n-content="sponsors.description">
 
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -97,9 +97,6 @@
                     <p class="text-slate-500 dark:text-slate-400 text-sm mt-1"><span data-i18n="sponsors.subtitle">Special thanks to our sponsors for supporting the continued development of OpenSource Clipping.</span></p>
                 </div>
 
-                <!-- Featured Sponsor -->
-                <div id="sponsors-featured-slot" class="mb-6"></div>
-
                 <!-- Community Support -->
                 <section class="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm" aria-labelledby="support-heading">
                     <h3 id="support-heading" class="font-display font-semibold text-base text-slate-900 dark:text-white mb-2 flex items-center gap-2">
@@ -127,10 +124,8 @@
     </div>
 
     <script src="api.js"></script>
-    <script src="sponsors.js"></script>
     <script>
         lucide.createIcons();
-        StudioSponsors.renderFeatured('sponsors-featured-slot', { compact: false });
     </script>
 </body>
 

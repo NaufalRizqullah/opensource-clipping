@@ -32,19 +32,6 @@
 
 Special thanks to our sponsors for supporting this project.
 
-  <h3>🌟 Featured Sponsor: Mozhenzhen</h3>
-
-  <a href="https://mozhenzhen.com/go/opensource-clipping">
-    <img src="assets\sponsors\opensource-clippingxMozhenzhen.png" alt="OpenSource Clipping × Mozhenzhen">
-  </a>
-
-- 🐼 **Partner Pick: Stop overpaying for AI! Overpriced APIs? Fake models? Getting ripped off? Check [Mozhenzhen](https://mozhenzhen.com/go/opensource-clipping) before you buy:**
-- 🏷️ **Tired of overpaying for tokens? [Price Check]** 2,000+ models · 350K+ listings. Compare official subscriptions, API relays, and pay-as-you-go rates side-by-side.
-- 🛡️ **Worried about fake or nerfed models? [Verification]** 5,000+ API relays · 100K verification reports. Check real developer reviews and audit model authenticity.
-- 🧭 **Looking for reliable accounts or top-ups? [Account & Top-Up Directory]** 1,200+ sellers · 20K+ products (accounts, top-ups, team seats) with upfront pricing, delivery speed, and warranty terms.
-- 🎁 **Looking for free API credits? [Free Perks]** Daily updated free tiers, promos, and community relay hubs you can claim anytime.
-- ⭐ **Always Free · Mozhenzhen doesn't sell AI services — rankings are purely data-driven** 👉 Check now: [mozhenzhen.com](https://mozhenzhen.com/go/opensource-clipping)
-
 ---
 
 ## ✨ Features
@@ -52,7 +39,7 @@ Special thanks to our sponsors for supporting this project.
 | Feature | Description |
 |---|---|
 | **[Gaming Mode](#gaming-mode)** | Place the full webcam above a centered gameplay crop. Use a fixed split or match the panel height to the webcam. |
-| **[YouTube replay heatmap](#youtube-replay-heatmap)** | Help the AI spot moments viewers replayed in any layout. Works with YouTube captions and Whisper. |
+| **[YouTube replay heatmap](docs/YOUTUBE_REPLAY_HEATMAP.md)** | The AI uses the moments viewers replay most to find highlights, then checks the transcript to decide where each clip starts and ends. |
 | **AI Transcriber** | Word-level transcription using **Faster-Whisper** (multilingual medium) |
 | **AI Content Curator** | Analyzes video transcripts, selects highlights, and generates metadata using Google Gemini, NVIDIA NIM, self-hosted vLLM, or LiteLLM. |
 | **Smart Auto-Framing** | Face-tracking via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** with Smooth Pan, Deadzone & anti-jitter algorithms |
@@ -72,6 +59,8 @@ Special thanks to our sponsors for supporting this project.
 | **Podcast Camera Switch** | Auto active-speaker detection with scene-aware switching — full 9:16 crop focuses on whoever is talking; blurred pillarbox only when speakers in the same scene talk simultaneously (9:16) |
 | **AI Voice-Over** | Adds a narrated introduction with **edge-tts**, a freeze frame, a waveform and ambient edge glow. The selected dialogue follows the introduction. |
 
+---
+
 ## 📋 Prerequisites
 
 **Experimental Kaggle vLLM setup:** the [Gemma 4 Q4 notebook](notebooks/kaggle-vllm-gemma4.ipynb) and [guide](docs/KAGGLE_VLLM.md) prepare an isolated server for a supported single 16 GB GPU. A supplied T4 log confirms one successful short-transcript evaluation after the attention workaround; full video/Studio validation remains pending. P100 is unsupported by this preset. Gemini remains the default provider.
@@ -82,6 +71,8 @@ Special thanks to our sponsors for supporting this project.
 - **AI provider**: a [Google Gemini API key](https://aistudio.google.com/apikey), NVIDIA NIM key, or a running self-hosted vLLM server ([configuration](docs/providers.md))
 - **Pexels API Key** (optional, for B-roll — [get one here](https://www.pexels.com/api/))
 - **HuggingFace Token** (optional, for split-screen / camera-switch — [get one here](https://huggingface.co/settings/tokens), requires accepting [Pyannote model agreement](https://huggingface.co/pyannote/speaker-diarization-3.1))
+
+---
 
 ## ☁️ Running on Google Colab (Recommended)
 
@@ -222,6 +213,8 @@ credentials stay in `ExecutionContext` and are never serialized into
 `ClipRequest`. See the
 [Python API contract](docs/plans/opensource-clipping-development-plan.md#4-kontrak-publik-python-v1)
 for settings, cache behavior, validation, and offline tests.
+
+---
 
 ## 🚀 Local Quick Start
 
@@ -389,6 +382,8 @@ See [AI Provider Configuration](docs/providers.md) and
 [LiteLLM Documentation](https://docs.litellm.ai/)
 for more information.
 
+---
+
 ## ⚙️ CLI Options
 
 ```
@@ -441,7 +436,7 @@ python main.py --help
 | `--advanced-text` | `False` | Enable kinetic typography (word scaling & animation) |
 | `--advanced-text-hook` | `False` | Enable kinetic typography specifically on the hook teaser |
 | `--use-dlp-subs` | — | Use YouTube's built-in subtitles to speed up process (skips Whisper if found) |
-| `--no-replay-heatmap` | — | Disable YouTube replay hints and select highlights from the transcript alone. |
+| `--no-replay-heatmap` | — | The AI uses the [YouTube replay heatmap](docs/YOUTUBE_REPLAY_HEATMAP.md) by default when available. Use this flag to select highlights from the transcript alone. |
 | `--face-detector` | `mediapipe` | AI model for face tracking (`mediapipe` or `yolo`) |
 | `--box-face-detection` | `False` | Draw yellow bounding boxes for tracking debug |
 | `--dev-mode` | `False` | Preview 9:16 tracking on the source. In [Gaming Mode](#gaming-mode), inspect face detections and both crops. |
@@ -482,6 +477,8 @@ python main.py --help
 | `--scene-cut-threshold` | `18` | **[Experimental]** Sensitivity for camera-cut detection (instantly resets history) |
 | `--track-iou-threshold` | `0.2` | **[Experimental]** Overlap threshold for merging duplicate detections |
 
+---
+
 ## 📐 Aspect Ratios
 
 OpenSource Clipping supports **5 output aspect ratios**. All vertical/square ratios include **face-tracking** by default to keep the subject centered.
@@ -497,17 +494,7 @@ OpenSource Clipping supports **5 output aspect ratios**. All vertical/square rat
 > [!NOTE]
 > When using `16:9` output with a non-16:9 source (e.g., vertical video), the system applies **letterboxing** (black bars) to preserve the original proportions instead of stretching.
 
-## YouTube replay heatmap
-
-When you download a YouTube video, the AI gets up to eight replay peaks alongside the transcript. YouTube's **Most replayed** labels take priority when available. The scores show relative replay intensity within that video. The AI still chooses the start and end of each clip using the surrounding dialogue.
-
-This works in every layout, even with `--no-subs`. Missing or invalid heatmaps, local or reused MP4s and other platforms keep the transcript-only workflow. Reusing cached AI results skips selection entirely.
-
-To disable replay hints, turn off **YouTube replay heatmap** in Web Studio, set `USE_REPLAY_HEATMAP = False` in the notebook, or pass `use_replay_heatmap=False` to `ClipRequest`. The equivalent CLI command is
-
-```bash
-python main.py --url "https://www.youtube.com/watch?v=xn62VNS-IsM" --no-replay-heatmap
-```
+---
 
 ## Gaming Mode
 
@@ -520,6 +507,8 @@ python main.py --url "VIDEO_URL" --clips 1 --layout gaming-split --auto-facecam-
 **[Gaming Mode guide](docs/GAMING_MODE.md)** · [Kaggle notebook](notebooks/opensource-clipping-gaming.ipynb)
 
 Compare **1:1 and 3:4** on MiawAug and iShowSpeed clips, try manual splits and inspect face detection in Dev Mode.
+
+---
 
 ## 🎙️ Podcast Modes
 
@@ -597,6 +586,8 @@ python main.py --url "VIDEO_URL" --hook-v2 --hook-v2-items 4 --hook-v2-style "gl
 > [!IMPORTANT]
 > Audio-based features (diarization) require a **HuggingFace Token** (`HF_TOKEN`) in your `.env` file and acceptance of the Pyannote model agreement on HuggingFace.
 
+---
+
 ## 🗣️ AI Voice-Over Commentary
 
 Enable `--voiceover` to play a narrated introduction after the optional hook. Studio uses the retained transcript to write a script, then sends it to **edge-tts** for speech synthesis. When word timestamps are available, words outside the retained intervals are excluded. Studio skips automatic commentary if no dialogue remains.
@@ -622,6 +613,8 @@ python main.py --url "VIDEO_URL" --voiceover --voiceover-lang id --voiceover-voi
 - `--edge-glow`: Apply the ambient edge glow effect to the **entire** video, instead of just the voice-over intro.
 - `--edge-glow-mode`: Edge glow strategy (`default`, `smooth` [default], or `full`). `smooth` mathematically adjusts speed to remove stuttering in loops.
 
+---
+
 ## 🎵 BGM (Background Music) Settings
 
 - `--no-bgm` : Disable the BGM feature entirely.
@@ -634,6 +627,8 @@ python main.py --url "VIDEO_URL" --voiceover --voiceover-lang id --voiceover-voi
 > BGM files shorter than the video will be **auto-looped** (`-stream_loop -1`).
 >
 > See `assets/bgm/README.md` for recommended sources to download free BGM.
+
+---
 
 ## 🎬 Understanding Hook V2 & Segment Trimming
 
@@ -747,6 +742,8 @@ GEMINI_MODEL = "gemini-2.0-flash"
   --use-dlp-subs
 ```
 
+---
+
 ## 📂 Project Structure
 
 ```text
@@ -780,11 +777,15 @@ opensource-clipping/
 
 The [integration guide](extension/README.md) lists the current commands and opt-in legacy imports. Tracker opens an existing database at the old path. New databases live under `extension/other/youtube_tracker/data/`.
 
+---
+
 ## 📊 Results
 
 | 1 video 9:16 | 1 video split from youtube shorts link |
 |:---:|:---:|
 | <a href="https://www.youtube.com/shorts/hTtU4iI-aKA"><img src="https://img.youtube.com/vi/hTtU4iI-aKA/0.jpg" width="250"></a><br><br>[**Watch Example**](https://www.youtube.com/shorts/hTtU4iI-aKA)<br>*(Standard 9:16 Auto-Framing)* | <a href="https://www.youtube.com/shorts/RnoJqC8Yur4"><img src="https://img.youtube.com/vi/RnoJqC8Yur4/0.jpg" width="250"></a><br><br>[**Watch Example**](https://www.youtube.com/shorts/RnoJqC8Yur4)<br>*(Split-Screen Podcast Mode)* |
+
+---
 
 ## 🔄 Pipeline Flow
 
@@ -802,6 +803,8 @@ graph LR
     G & H & I & J --> K[Final MP4 + Thumbnail]
 ```
 
+---
+
 ## 📤 Output
 
 For each clip, the pipeline creates an `outputs/` directory and generates:
@@ -813,6 +816,8 @@ For each clip, the pipeline creates an `outputs/` directory and generates:
 | `outputs/render_manifest.json` | Manifest with metadata for all clips |
 | `outputs/metadata_preview.json` | Gemini-generated metadata (titles, tags, captions) |
 
+---
+
 ## 🎵 Font Styles
 
 | Style | Main Font | Emphasis Font | Best For |
@@ -821,6 +826,8 @@ For each clip, the pipeline creates an `outputs/` directory and generates:
 | `STORYTELLER` | Inter | Lora | Narrative / storytelling |
 | `CINEMATIC` | Roboto | Bebas Neue | Film / dramatic |
 | `DEFAULT` | Montserrat Black | Montserrat Medium | General purpose |
+
+---
 
 ## 📺 Auto-Upload to YouTube
 
@@ -839,6 +846,8 @@ Run the commands below from the repository root. Relative paths such as
    python scripts/run_upload.py --interval-hours 12 --tz-name "Asia/Jakarta"
    ```
 3. To run a test with only the first video, use `python scripts/run_upload.py --test-mode`. Run `python scripts/run_upload.py --help` to see all scheduling and timezone options.
+
+---
 
 ## 📘 Auto-Upload to Facebook Pages (Reels)
 
@@ -880,6 +889,8 @@ python scripts/run_fb_upload.py --help
 | `--interval-hours` | `5` | Gap between scheduled uploads (hours) |
 | `--test-mode` | `false` | Upload only the first video |
 
+---
+
 ## 🧹 Disk Cleanup
 
 Since the pipeline downloads full source videos and creates intermediate files (wav, chunks, transcripts), the `outputs/` and `uploads/` directories can grow very large over time. 
@@ -890,9 +901,13 @@ We provide a simple bash script to safely clean up all temporary files while pre
 bash cleanup.sh
 ```
 
+---
+
 ## ⭐ Star History
 
 [![Star History Chart](https://api.star-history.com/chart?repos=naufalrizqullah/opensource-clipping&type=date&legend=top-left)](https://www.star-history.com/?repos=naufalrizqullah%2Fopensource-clipping&type=date&legend=top-left)
+
+---
 
 ## ❤️ Support & Contributing
 
@@ -903,6 +918,8 @@ Feel free for contributing, support, stars, fork, likes, etc. Any feedback is gr
   &nbsp;
   <a href="https://ko-fi.com/naufalrizqullah"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 </p>
+
+---
 
 ## 📄 License
 

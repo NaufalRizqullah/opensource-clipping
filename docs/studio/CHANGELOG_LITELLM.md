@@ -1,14 +1,8 @@
-# Changelog: LiteLLM Integration & Sponsor Promo
+# Changelog: LiteLLM Integration
 
 ## Changes Made
 
-### 1. Added Sponsor Promotional Text (new-job.html)
-- Added promotional text below "AI & Whisper" heading
-- Text: "💰 Butuh AI token murah? kesini aja →"
-- Links to: https://mozhenzhen.com/go/opensource-clipping
-- Supports both EN and ID languages via i18n
-
-### 2. Added LiteLLM Provider Option (new-job.html)
+### 1. Added LiteLLM Provider Option (new-job.html)
 Added complete LiteLLM support with the following features:
 
 #### Provider Selection
@@ -76,10 +70,8 @@ When submitting with LiteLLM:
 }
 ```
 
-### 3. Updated i18n Translations (i18n.js)
+### 2. Updated i18n Translations (i18n.js)
 Added English and Indonesian translations:
-- `new.aiSponsor`: Sponsor promo text
-- `new.aiSponsorLink`: Sponsor link text
 - `new.litellmProvider`: Provider dropdown label
 - `new.litellmModel`: Model name label
 - `new.litellmModelPlaceholder`: Model input placeholder
@@ -91,7 +83,7 @@ Added English and Indonesian translations:
 - `new.litellmModelRequired`: Validation error
 - `new.litellmApiKeyRequired`: Validation error
 
-### 4. Updated Settings Page (settings.html)
+### 3. Updated Settings Page (settings.html)
 - Added "LiteLLM" option to Default AI Provider dropdown
 - Consistent with new-job.html provider options
 

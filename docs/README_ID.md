@@ -30,31 +30,12 @@
 
 ---
 
-## 🤝 Sponsor
-
-Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
-
-  <h3>🌟 Sponsor Unggulan: Mozhenzhen</h3>
-
-  <a href="https://mozhenzhen.com/go/opensource-clipping">
-    <img src="../assets/sponsors/opensource-clippingxMozhenzhen.png" alt="OpenSource Clipping × Mozhenzhen">
-  </a>
-
-🐼 **Pilihan Partner: Jangan bayar kemahalan untuk AI! API kemahalan? Model palsu? Takut ketipu? Cek [Mozhenzhen](https://mozhenzhen.com/go/opensource-clipping) sebelum beli:**
-- 🏷️ **Capek bayar token kemahalan? [Cek Harga]** 2.000+ model · 350K+ listing. Bandingkan langganan resmi, API relay, dan tarif pay-as-you-go secara berdampingan.
-- 🛡️ **Khawatir soal model palsu atau di-nerf? [Verifikasi]** 5.000+ API relay · 100K laporan verifikasi. Cek ulasan developer asli dan audit keaslian model.
-- 🧭 **Cari akun atau top-up yang tepercaya? [Direktori Akun & Top-Up]** 1.200+ penjual · 20K+ produk (akun, top-up, team seat) dengan harga transparan di awal, kecepatan pengiriman, dan ketentuan garansi.
-- 🎁 **Cari kredit API gratis? [Benefit Gratis]** Free tier, promo, dan hub relay komunitas yang diperbarui setiap hari dan bisa diklaim kapan saja.
-- ⭐ **Selalu Gratis · Mozhenzhen tidak menjual layanan AI — peringkat murni berbasis data** 👉 Cek sekarang: [mozhenzhen.com](https://mozhenzhen.com/go/opensource-clipping)
-
----
-
 ## ✨ Fitur Utama
 
 | Fitur | Deskripsi |
 |---|---|
 | **[Mode Gaming](#mode-gaming)** | Tampilkan webcam di atas gameplay. Atur persentase layar atau ikuti rasio webcam secara otomatis. |
-| **[Heatmap replay YouTube](#heatmap-replay-youtube)** | Bantu AI menemukan bagian yang sering diputar ulang di semua mode. Bisa memakai subtitle YouTube maupun transkrip Whisper. |
+| **[Heatmap replay YouTube](YOUTUBE_REPLAY_HEATMAP_ID.md)** | AI mencari momen menarik dari bagian yang paling sering diputar ulang oleh penonton, lalu menggunakan transkrip untuk menentukan awal dan akhir setiap klip. |
 | **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (medium multibahasa) |
 | **AI Content Curator** | Menganalisis transkrip video, memilih momen highlight, dan membuat metadata menggunakan Google Gemini, NVIDIA NIM, vLLM self-hosted, atau LiteLLM. |
 | **Smart Auto-Framing** | Pelacakan wajah via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** dengan algoritma Smooth Pan, Deadzone & anti-jitter |
@@ -74,6 +55,8 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 | **Podcast Camera Switch** | Deteksi speaker aktif otomatis dengan switching yang scene-aware — crop full 9:16 fokus ke pembicara aktif; blurred pillarbox hanya saat speaker di scene yang sama bicara bersamaan (9:16) |
 | **AI Voice-Over** | Menambahkan narasi pembuka dengan **edge-tts**, gambar diam, gelombang suara, dan cahaya tepi. Dialog klip diputar setelah pembuka. |
 
+---
+
 ## 📋 Prasyarat
 
 **Setup vLLM Kaggle eksperimental:** [notebook Gemma 4 Q4](../notebooks/kaggle-vllm-gemma4.ipynb) dan [panduan](KAGGLE_VLLM.md) menyiapkan server terpisah untuk satu GPU 16 GB yang didukung. Log T4 yang diberikan mengonfirmasi satu evaluasi transkrip pendek berhasil setelah workaround attention; validasi video/Studio lengkap masih menunggu. P100 tidak didukung preset ini. Provider default tetap Gemini.
@@ -84,6 +67,8 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 - **Provider AI**: [API key Gemini](https://aistudio.google.com/apikey), key NVIDIA NIM, atau server vLLM yang berjalan ([konfigurasi](providers.md))
 - **Pexels API Key** (opsional, untuk B-roll — [dapatkan di sini](https://www.pexels.com/api/))
 - **HuggingFace Token** (opsional, untuk split-screen / camera-switch — [dapatkan di sini](https://huggingface.co/settings/tokens), perlu accept [Pyannote model agreement](https://huggingface.co/pyannote/speaker-diarization-3.1))
+
+---
 
 ## ☁️ Menjalankan di Google Colab (Direkomendasikan)
 
@@ -184,11 +169,15 @@ Keduanya juga menyediakan pilihan **Gemini atau vLLM**. Sebelum instalasi depend
 
 Untuk pemakaian multi-akun yang di-host sendiri, [Studio terkelola](managed-studio.md) berjalan di `/studio/` pada server terkelola: masuk dengan kunci akses dari pengelola, unggah MP4 atau URL yang diizinkan, lalu pantau job dan unduh hasil pribadi. [Backend terkelola v1](managed-api.md) berjalan di proses terpisah dengan antrean SQLite dan satu worker. [Sandbox kredit](managed-billing.md) opsional mencatat pemakaian tanpa pembayaran asli, dan [panduan operasi](managed-operations.md) mencakup cadangan, pemulihan, serta rollback. Studio lama tetap memakai `/api/jobs`.
 
+**Rencana clipping live YouTube dan Twitch.** [Riset teknis dan uji FFmpeg](plans/live-clipping-youtube-twitch.md) serta [usulan arsitektur ADR 0001](adr/0001-live-clipping.md) menjelaskan cara menangkap momen selama siaran. Fitur live ini masih dalam tahap rancangan.
+
 ---
 
 ## Memakai mesin clipping di aplikasi lain
 
 Bangun wheel dengan `uv build --wheel`, lalu pasang dengan profil `runtime` di lingkungan aplikasi tujuan. Impor `ClipRequest`, `ExecutionContext`, dan `ClippingEngine` dari `clipping`. Lihat [panduan paket](packaging.md) untuk contoh, kebutuhan FFmpeg, lokasi aset, serta tes offline. Web Studio dan extension tetap tersedia di repository.
+
+---
 
 ## 🚀 Cara Cepat (Lokal)
 
@@ -359,6 +348,7 @@ Lihat [Konfigurasi AI Provider](providers.md) dan
 [Dokumentasi LiteLLM](https://docs.litellm.ai/)
 untuk informasi lebih lanjut.
 
+---
 
 ## ⚙️ Opsi CLI
 
@@ -412,7 +402,7 @@ python main.py --help
 | `--advanced-text` | `False` | Aktifkan typografi kinetik (skala kata & animasi pop) |
 | `--advanced-text-hook` | `False` | Aktifkan typografi kinetik khusus untuk hook teaser |
 | `--use-dlp-subs` | — | Unduh dan gunakan subtitle bawaan YouTube untuk mempercepat proses (melewati Whisper) |
-| `--no-replay-heatmap` | — | Matikan petunjuk replay YouTube agar AI memilih momen hanya dari transkrip. |
+| `--no-replay-heatmap` | — | AI otomatis menggunakan [heatmap replay YouTube](YOUTUBE_REPLAY_HEATMAP_ID.md) jika tersedia. Gunakan opsi ini agar AI memilih momen hanya dari transkrip. |
 | `--face-detector` | `mediapipe` | Model AI untuk crop wajah (`mediapipe` atau `yolo`) |
 | `--box-face-detection` | `False` | Tampilkan kotak kuning deteksi wajah (debug) |
 | `--dev-mode` | `False` | Lihat pelacakan 9:16 pada video sumber. Di [Mode Gaming](#mode-gaming), periksa deteksi wajah dan kedua area crop. |
@@ -451,6 +441,8 @@ python main.py --help
 | `--scene-cut-threshold` | `18` | **[Eksperimental]** Sensitivitas deteksi cut kamera (Reset history instan) |
 | `--track-iou-threshold` | `0.2` | **[Eksperimental]** Ambang batas penggabungan kotak wajah yang nempel |
 
+---
+
 ## 📐 Rasio Aspek
 
 OpenSource Clipping mendukung **5 rasio aspek output**. Semua rasio vertikal/kotak menyertakan **face-tracking** secara default untuk menjaga subjek tetap di tengah frame.
@@ -466,17 +458,7 @@ OpenSource Clipping mendukung **5 rasio aspek output**. Semua rasio vertikal/kot
 > [!NOTE]
 > Jika menggunakan output `16:9` dengan source yang bukan 16:9 (misal video vertikal), sistem akan menerapkan **letterboxing** (bar hitam) untuk menjaga proporsi asli tanpa men-stretch gambar.
 
-## Heatmap replay YouTube
-
-Saat mengunduh video YouTube, aplikasi memberi AI hingga delapan rentang yang sering diputar ulang sebagai konteks tambahan untuk transkrip. Rentang berlabel **Most replayed** mendapat prioritas jika tersedia. Skornya menunjukkan intensitas replay relatif dalam video yang sama. AI tetap menentukan awal dan akhir klip dari konteks percakapan.
-
-Fitur ini aktif di semua mode, termasuk saat memakai `--no-subs`. Jika heatmap tidak ada atau tidak valid, AI otomatis menggunakan transkrip saja. Hal yang sama berlaku untuk MP4 lokal, video yang dipakai ulang lewat `--reuse-source-video`, dan platform lain. Memuat hasil AI dari cache melewati tahap pemilihan klip.
-
-Untuk menonaktifkannya, matikan **Heatmap replay YouTube** di Web Studio, atur `USE_REPLAY_HEATMAP = False` di notebook, atau gunakan `ClipRequest(..., use_replay_heatmap=False)` di Python. Di CLI, jalankan perintah berikut.
-
-```bash
-python main.py --url "https://www.youtube.com/watch?v=xn62VNS-IsM" --no-replay-heatmap
-```
+---
 
 ## Mode Gaming
 
@@ -489,6 +471,8 @@ python main.py --url "URL_VIDEO" --clips 1 --layout gaming-split --auto-facecam-
 **[Panduan lengkap Mode Gaming](GAMING_MODE_ID.md)** · [Notebook Kaggle](../notebooks/opensource-clipping-gaming.ipynb)
 
 Bandingkan crop **1:1 dan 3:4** pada klip MiawAug dan iShowSpeed, coba pembagian manual, dan periksa deteksi wajah di Dev Mode.
+
+---
 
 ## 🎙️ Perbedaan Mode Podcast
 
@@ -566,6 +550,8 @@ python main.py --url "URL_VIDEO" --hook-v2 --hook-v2-items 4 --hook-v2-style "gl
 > [!IMPORTANT]
 > Fitur diarization memerlukan persetujuan model Pyannote di HuggingFace dan token `HF_TOKEN` di file `.env`.
 
+---
+
 ## 🗣️ AI Voice-Over Commentary
 
 Aktifkan `--voiceover` untuk memutar narasi pembuka setelah hook jika ada. Studio menyusun naskah dari dialog yang dipertahankan dan mengirimkannya ke **edge-tts** untuk sintesis suara. Jika tersedia waktu per kata, Studio menyaring kata di luar rentang terpilih. Studio melewati narasi otomatis jika tidak ada dialog yang tersisa.
@@ -591,6 +577,8 @@ python main.py --url "URL_VIDEO" --voiceover --voiceover-lang id --voiceover-voi
 - `--edge-glow`: Terapkan efek ambient edge glow ke **seluruh** video, tidak hanya di intro voice-over.
 - `--edge-glow-mode`: Strategi edge glow (`default`, `smooth` [default], atau `full`). Pilihan `smooth` secara matematis menyesuaikan kecepatan putaran warna agar loop tidak terlihat patah.
 
+---
+
 ## 🎵 Pengaturan BGM (Background Music)
 
 - `--no-bgm`: Matikan fitur BGM sepenuhnya.
@@ -603,6 +591,8 @@ python main.py --url "URL_VIDEO" --voiceover --voiceover-lang id --voiceover-voi
 > File BGM yang lebih pendek dari durasi video akan diloop otomatis (`-stream_loop -1`).
 >
 > Lihat `assets/bgm/README.md` untuk sumber yang direkomendasikan guna mengunduh BGM gratis.
+
+---
 
 ## 🎬 Penjelasan Hook V2 & Segment Trimming
 
@@ -716,6 +706,8 @@ GEMINI_MODEL = "gemini-2.0-flash"
   --use-dlp-subs
 ```
 
+---
+
 ## 📂 Struktur Proyek
 
 ```text
@@ -749,11 +741,15 @@ opensource-clipping/
 
 Lihat [panduan integrasi](../extension/README.md). Import lama dapat diaktifkan melalui `extension/compat/`. Tracker mengutamakan database lama jika ada. Database baru berada di `extension/other/youtube_tracker/data/`.
 
+---
+
 ## 📊 Hasil (Results)
 
 | 1 video 9:16 | 1 video split dari link youtube shorts |
 |:---:|:---:|
 | <a href="https://www.youtube.com/shorts/hTtU4iI-aKA"><img src="https://img.youtube.com/vi/hTtU4iI-aKA/0.jpg" width="250"></a><br><br>[**Tonton Contoh**](https://www.youtube.com/shorts/hTtU4iI-aKA)<br>*(Auto-Framing 9:16 Standar)* | <a href="https://www.youtube.com/shorts/RnoJqC8Yur4"><img src="https://img.youtube.com/vi/RnoJqC8Yur4/0.jpg" width="250"></a><br><br>[**Tonton Contoh**](https://www.youtube.com/shorts/RnoJqC8Yur4)<br>*(Mode Podcast Split-Screen)* |
+
+---
 
 ## 🔄 Alur Pipeline
 
@@ -771,6 +767,8 @@ graph LR
     G & H & I & J --> K[MP4 Final + Thumbnail]
 ```
 
+---
+
 ## 📤 Output
 
 Untuk setiap klip, pipeline akan membuat folder `outputs/` dan menghasilkan:
@@ -782,6 +780,8 @@ Untuk setiap klip, pipeline akan membuat folder `outputs/` dan menghasilkan:
 | `outputs/render_manifest.json` | Manifest berisi metadata semua klip |
 | `outputs/metadata_preview.json` | Metadata dari Gemini (judul, tag, caption) |
 
+---
+
 ## 🎵 Gaya Font
 
 | Gaya | Font Utama | Font Penekanan | Cocok Untuk |
@@ -790,6 +790,8 @@ Untuk setiap klip, pipeline akan membuat folder `outputs/` dan menghasilkan:
 | `STORYTELLER` | Inter | Lora | Narasi / storytelling |
 | `CINEMATIC` | Roboto | Bebas Neue | Film / dramatis |
 | `DEFAULT` | Montserrat Black | Montserrat Medium | Serbaguna |
+
+---
 
 ## 📺 Upload Otomatis ke YouTube
 
@@ -808,6 +810,8 @@ dan `outputs/` mengikuti folder kerja saat menjalankan perintah.
    python scripts/run_upload.py --interval-hours 12 --tz-name "Asia/Jakarta"
    ```
 3. Untuk mengetes hanya dengan video pertama, jalankan dengan argumen `--test-mode`. Gunakan perintah `python scripts/run_upload.py --help` untuk melihat opsi timezone dan interval penjadwalan.
+
+---
 
 ## 📘 Upload Otomatis ke Facebook Pages (Reels)
 
@@ -849,6 +853,8 @@ python scripts/run_fb_upload.py --help
 | `--interval-hours` | `5` | Jarak antar upload terjadwal (jam) |
 | `--test-mode` | `false` | Upload hanya video pertama |
 
+---
+
 ## 🧹 Pembersihan Disk (Cleanup)
 
 Karena pipeline mengunduh video sumber (*source video*) berukuran penuh dan membuat berbagai file sementara (*temporary files* seperti .wav, .json, dan potongan .mp4), ukuran folder `outputs/` dan `uploads/` dapat membengkak seiring waktu. 
@@ -859,9 +865,13 @@ Kami menyediakan script bash sederhana untuk membersihkan semua file *temporary*
 bash cleanup.sh
 ```
 
+---
+
 ## ⭐ Riwayat Bintang
 
 [![Grafik Riwayat Bintang](https://api.star-history.com/chart?repos=naufalrizqullah/opensource-clipping&type=date&legend=top-left)](https://www.star-history.com/?repos=naufalrizqullah%2Fopensource-clipping&type=date&legend=top-left)
+
+---
 
 ## ❤️ Support & Contributing
 
@@ -872,6 +882,8 @@ Anda dipersilakan untuk berkontribusi, mendukung, memberikan bintang, melakukan 
   &nbsp;
   <a href="https://ko-fi.com/naufalrizqullah"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 </p>
+
+---
 
 ## 📄 Lisensi
 
