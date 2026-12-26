@@ -8,12 +8,22 @@ import json
 import time
 
 from .base import (
-    ContextOverflowError, InvalidOutputError, ProviderConfigError,
-    ProviderError, ProviderUnavailableError,
+    ContextOverflowError, DailyQuotaExceededError, InvalidOutputError, ProviderConfigError,
+    ProviderError, ProviderUnavailableError, QuotaExceededError, RequestTooLargeError,
 )
+from .adapter import (
+    _local_prompt,
+    Completion, ProviderAdapter, headers_dict, normalize_finish_reason,
+    normalize_transport_error, usage_dict,
+)
+from .budget import schema_tokens
+from .capabilities import resolve_capabilities
+from .checkpoint import checkpoint_for
 from .config import normalize_base_url, vllm_config_values
 from .parsing import clean_text, parse_clips
+from .quota import classify_details, error_headers, inspect_error
 from .validation import ClipDurationError, transcript_end, validate_clips
+from ..replay_core import configured_peaks, replay_context
 
 
 MAX_ATTEMPTS = 3
@@ -22,25 +32,6 @@ _RETRYABLE = {408, 429, 500, 502, 503, 504}
 
 def _positive_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
-
-
-def _local_prompt(prompt):
-    # Only change the template, never replace strings inside user transcripts.
-    instruction, separator, transcript = prompt.partition("\nTranskrip:\n")
-    instruction = instruction.replace(
-        "Output HARUS berupa JSON array valid.",
-        'Output HARUS berupa objek JSON valid dengan satu field "clips" berupa array.',
-    )
-    instruction = instruction.replace(
-        "STRUKTUR JSON WAJIB (Ikuti nama field ini secara kaku):\n[",
-        'STRUKTUR JSON WAJIB (Ikuti nama field ini secara kaku):\n{"clips": [',
-        1,
-    )
-    if 'kaku):\n{"clips": [' in instruction:
-        # The fixed template finishes with its example array before Transkrip.
-        position = instruction.rfind("]")
-        instruction = instruction[:position + 1] + "}" + instruction[position + 1:]
-    return instruction + separator + transcript
 
 
 class VllmProvider:
@@ -92,38 +83,81 @@ class VllmProvider:
             raise ProviderUnavailableError("Batas waktu keseluruhan vLLM terlampaui.")
         return remaining
 
-    def _http_timeout(self, *, probe=False):
+    def _http_timeout(self, *, probe=False, timeout=None):
         import httpx
-        remaining = min(self._remaining(), 10) if probe else self._remaining()
+        if timeout is None:
+            remaining = self._remaining()
+        else:
+            remaining = float(timeout)
+            if self._deadline is not None:
+                remaining = min(remaining, self._deadline - self._clock())
+            if remaining <= 0:
+                raise ProviderUnavailableError("Batas waktu keseluruhan vLLM terlampaui.")
+        if probe:
+            remaining = min(remaining, 10)
         return httpx.Timeout(remaining, connect=min(5, remaining), pool=min(5, remaining))
 
     @staticmethod
-    def _status_error(status):
+    def _status_error(status, *, detail="", headers=None):
+        headers = headers_dict(headers)
+        kind = classify_details(status, "", detail)
+        if status == 413 or kind == "request_too_large":
+            return RequestTooLargeError(
+                "Request vLLM terlalu besar (HTTP 413). Pecah input atau kurangi output.",
+                status_code=413, headers=headers,
+            )
+        if status == 429 or kind in {"quota_daily", "quota_temporary"}:
+            if kind == "quota_daily":
+                return DailyQuotaExceededError(
+                    "Kuota harian vLLM habis (HTTP 429).", status_code=429, headers=headers,
+                )
+            return QuotaExceededError(
+                "Kuota vLLM sementara habis (HTTP 429).", status_code=429, headers=headers,
+            )
         if status in {401, 403}:
-            return ProviderConfigError("Autentikasi vLLM ditolak. Periksa VLLM_API_KEY pada client dan server.", status_code=status)
+            return ProviderConfigError(
+                "Autentikasi vLLM ditolak. Periksa VLLM_API_KEY pada client dan server.",
+                status_code=status, headers=headers,
+            )
         if status == 404:
-            return ProviderConfigError("Endpoint/model vLLM tidak ditemukan. Periksa base URL, model served, dan akses /tokenize.", status_code=status)
+            return ProviderConfigError(
+                "Endpoint/model vLLM tidak ditemukan. Periksa base URL, model served, dan akses /tokenize.",
+                status_code=status, headers=headers,
+            )
         if status == 400:
-            return ProviderConfigError("vLLM menolak request. Periksa limit konteks, chat template, schema, dan versi server.", status_code=status)
+            if kind == "context_overflow":
+                return ContextOverflowError(
+                    "vLLM menolak request karena melebihi konteks (HTTP 400).",
+                    status_code=400, headers=headers,
+                )
+            return ProviderConfigError(
+                "vLLM menolak request. Periksa limit konteks, chat template, schema, dan versi server.",
+                status_code=status, headers=headers,
+            )
         return ProviderUnavailableError(
             f"Request vLLM gagal (HTTP {status}). Periksa status server.",
-            status_code=status, retryable=status in _RETRYABLE,
+            status_code=status, retryable=status in _RETRYABLE, headers=headers,
         )
 
-    def _json_request(self, method, url, *, payload=None):
+    def _json_request(self, method, url, *, payload=None, timeout=None, shared=False):
         import httpx
         try:
             response = self._http.request(
                 method, url, json=payload,
                 headers={"Authorization": "Bearer " + self._key},
-                timeout=self._http_timeout(probe=True), follow_redirects=False,
+                timeout=self._http_timeout(probe=True, timeout=timeout), follow_redirects=False,
             )
         except httpx.TimeoutException:
             raise ProviderUnavailableError("Probe/tokenisasi vLLM timeout.", retryable=True) from None
         except httpx.TransportError:
-            raise ProviderUnavailableError("Server vLLM tidak terjangkau. Jalankan server dan periksa VLLM_BASE_URL.") from None
+            raise ProviderUnavailableError(
+                "Server vLLM tidak terjangkau. Jalankan server dan periksa VLLM_BASE_URL.",
+                retryable=shared,
+            ) from None
         if response.status_code != 200:
-            raise self._status_error(response.status_code)
+            raise self._status_error(
+                response.status_code, detail=response.text[:4000], headers=response.headers,
+            )
         try:
             data = response.json()
         except ValueError:
@@ -132,9 +166,11 @@ class VllmProvider:
             raise ProviderConfigError("Format response endpoint vLLM tidak didukung.")
         return data
 
-    def validate(self):
+    def validate(self, *, timeout=None, shared=False):
         """Probe only this configured server and ensure the model/alias exists."""
-        data = self._json_request("GET", self.api_base + "/models")
+        data = self._json_request(
+            "GET", self.api_base + "/models", timeout=timeout, shared=shared,
+        )
         records = data.get("data")
         if not isinstance(records, list):
             raise ProviderConfigError("Response /v1/models tidak memuat daftar model.")
@@ -171,28 +207,50 @@ class VllmProvider:
                 f"konteks minimal {count + max_tokens} token."
             )
 
-    def _completion(self, messages, *, max_tokens, temperature, top_p, schema=None):
+    def _completion(self, messages, *, max_tokens, temperature, top_p, schema=None,
+                    timeout=None, return_headers=False, shared=False):
         import openai
         kwargs = dict(
             model=self.model, messages=messages, max_tokens=max_tokens,
             temperature=temperature, top_p=top_p,
             extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-            timeout=self._http_timeout(),
+            timeout=self._http_timeout(timeout=timeout),
         )
         if schema is not None:
             kwargs["response_format"] = {
                 "type": "json_schema", "json_schema": {"name": "clips", "strict": True, "schema": schema},
             }
         try:
-            return self._client.chat.completions.create(**kwargs)
+            raw = self._client.chat.completions.with_raw_response.create(**kwargs)
+            response = raw.parse()
+            headers = headers_dict(getattr(raw, "headers", None))
         except openai.APITimeoutError:
             raise ProviderUnavailableError("Inference vLLM timeout.", retryable=True) from None
         except openai.APIConnectionError:
-            raise ProviderUnavailableError("Koneksi vLLM gagal. Periksa proses server dan base URL.") from None
+            raise ProviderUnavailableError(
+                "Koneksi vLLM gagal. Periksa proses server dan base URL.", retryable=shared,
+            ) from None
         except openai.APIStatusError as exc:
-            raise self._status_error(exc.status_code) from None
+            info = inspect_error(exc)
+            status = getattr(exc, "status_code", None) or info.get("status")
+            raise self._status_error(
+                status, detail=info.get("detail", ""), headers=error_headers(exc),
+            ) from None
         except openai.APIError:
-            raise ProviderUnavailableError("Response vLLM tidak dapat dibaca SDK. Periksa kompatibilitas server.") from None
+            raise ProviderUnavailableError(
+                "Response vLLM tidak dapat dibaca SDK. Periksa kompatibilitas server.",
+                retryable=shared,
+            ) from None
+        except Exception:
+            # Parsing a malformed SDK response raises validation errors that are
+            # not APIError subclasses; never leak their body in the message.
+            raise ProviderUnavailableError(
+                "Response vLLM tidak dapat dibaca SDK. Periksa kompatibilitas server.",
+                retryable=shared,
+            ) from None
+        if return_headers:
+            return response, headers
+        return response
 
     def _begin_run(self, started):
         self._deadline = started + self.timeout
@@ -334,13 +392,19 @@ class VllmProvider:
             self._messages_fit(full_messages, self.max_tokens, stage, probe=True)
             meta["full_prompt_tokens"] = meta["prompt_tokens"]
             choice_budget = min(128, self.max_tokens)
+            peaks = configured_peaks(self.cfg)
+
+            def selection_for(window, options):
+                messages = selection_messages(window, options)
+                messages[0]["content"] += replay_context(peaks, window.start, window.end)
+                return messages
 
             def fits(window):
                 options = choices_for(window, min_duration, max_duration)
                 if not options:
                     # The planner can probe a short cue before extending it.
                     return window.end - window.start < min_duration
-                return self._messages_fit(selection_messages(window, options), choice_budget, stage)
+                return self._messages_fit(selection_for(window, options), choice_budget, stage)
 
             windows = plan_windows(transcript, fits, min_duration=min_duration, overlap_seconds=max_duration)
             meta["chunks_total"] = len(windows)
@@ -352,7 +416,7 @@ class VllmProvider:
                 options = choices_for(window, min_duration, max_duration)
                 if not options:
                     raise ProviderConfigError("Bagian transkrip tidak dapat dibagi menjadi klip dengan durasi yang valid.")
-                messages = selection_messages(window, options)
+                messages = selection_for(window, options)
                 schema = one_clip_schema({
                     "choice": {"type": "integer", "enum": list(range(1, len(options) + 1))},
                     "viral_score": {"type": "integer", "enum": list(range(1, 101))},
@@ -421,6 +485,9 @@ class VllmProvider:
                     "Chunking memerlukan template prompt dengan transkrip lengkap pada bagian Transkrip."
                 )
             suffix = tail[len(transcript):]
+            # Replace only our own hints, never text from a caption.
+            peaks = configured_peaks(self.cfg)
+            instruction = instruction.removesuffix(replay_context(peaks))
 
             def messages_for(window, *, repair=False, endings=None):
                 # Replace only the verified transcript suffix. Source text may
@@ -429,7 +496,8 @@ class VllmProvider:
                 rules = instruction
                 if endings:
                     rules = rules.partition("\nSTRUKTUR JSON WAJIB (Ikuti nama field ini secara kaku):")[0]
-                chunk_prompt = rules + separator + window.text + suffix
+                hints = replay_context(peaks, window.start, window.end)
+                chunk_prompt = rules + hints + separator + window.text + suffix
                 bounds = (
                     f" Analyze only source interval [{window.start}, {window.end}] seconds."
                     " Every clip and its nested segments must stay inside this interval."
@@ -521,7 +589,61 @@ class VllmProvider:
                 self.run_meta["failed_chunk"] = self.run_meta.pop("active_chunk")
             raise
 
+    def _generate_shared(self, prompt, schema, *, transcript, requested_clips,
+                         min_duration, max_duration):
+        """Unified adaptive path used when the runtime carries AI settings."""
+        from .orchestrator import AiOrchestrator
+
+        started = self._clock()
+        self._deadline = None
+        capabilities = resolve_capabilities(self.cfg, adapter_tokenizer=True)
+        settings = getattr(self.cfg, "ai_settings", None)
+        job_timeout = getattr(settings, "job_timeout", None) if settings is not None else None
+        if job_timeout is None:
+            job_timeout = capabilities.job_timeout
+        if job_timeout is not None:
+            self._deadline = started + float(job_timeout)
+        self.run_meta = dict(
+            actual_provider="vllm", model=capabilities.model, attempts=0,
+            fallback_used=False, status="failed", usage=[], failures=[],
+        )
+        orchestrator = AiOrchestrator(
+            VllmAdapter(self), self.cfg, checkpoint=checkpoint_for(self.cfg),
+            clock=self._clock, sleep=self._sleep,
+        )
+        try:
+            result = orchestrator.analyze(
+                prompt, schema, transcript=transcript, requested_clips=requested_clips,
+                min_duration=min_duration, max_duration=max_duration,
+                system_message=(
+                    'Return only a JSON object {"clips": [...]} matching the supplied schema. '
+                    'All timestamps are absolute source-video seconds. Choose non-overlapping clips. '
+                    'Return fewer clips only if the source cannot support the requested count.'
+                ),
+            )
+            self.run_meta.update(orchestrator.run_meta)
+            self.run_meta.update(
+                actual_provider="vllm", model=capabilities.model, fallback_used=False,
+                requested_clips=requested_clips, returned_clips=len(result),
+            )
+            return result
+        except ProviderError:
+            self.run_meta.update(orchestrator.run_meta)
+            self.run_meta.update(
+                actual_provider="vllm", model=capabilities.model, fallback_used=False,
+            )
+            raise
+        finally:
+            self.run_meta["duration_seconds"] = round(self._clock() - started, 3)
+            self._deadline = None
+            self.cfg.ai_run_meta = dict(self.run_meta)
+
     def generate_clips(self, prompt, schema, *, transcript, requested_clips, min_duration=20, max_duration=179):
+        if getattr(self.cfg, "ai_settings", None) is not None:
+            return self._generate_shared(
+                prompt, schema, transcript=transcript, requested_clips=requested_clips,
+                min_duration=min_duration, max_duration=max_duration,
+            )
         if not _positive_int(requested_clips):
             raise ProviderConfigError("Jumlah klip harus integer positif.")
         shortlist = bool(getattr(self.cfg, "vllm_shortlist", False))
@@ -600,3 +722,74 @@ class VllmProvider:
             )
         finally:
             self.cfg.voiceover_run_meta = dict(self.run_meta)
+
+
+class VllmAdapter(ProviderAdapter):
+    """Transport adapter over the existing vLLM provider contracts."""
+
+    name = "vllm"
+
+    def __init__(self, provider):
+        self.provider = provider
+        self._validated = False
+        self._capabilities = resolve_capabilities(provider.cfg, adapter_tokenizer=True)
+
+    def capabilities(self):
+        return self._capabilities
+
+    def _validate(self):
+        if not self._validated:
+            self.provider.validate(timeout=self.request_timeout, shared=True)
+            self._validated = True
+            self.context_limit = self.provider._model_limit
+
+    def count_request_tokens(self, messages, schema=None):
+        self._validate()
+        provider = self.provider
+        try:
+            data = provider._json_request(
+                "POST", provider.root + "/tokenize", payload={
+                    "model": provider.model, "messages": messages,
+                    "add_generation_prompt": True,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+                timeout=self.request_timeout, shared=True,
+            )
+        except ProviderError:
+            # Planning falls back to the conservative local estimate.
+            return None
+        limit = data.get("max_model_len")
+        if _positive_int(limit):
+            self.context_limit = min(limit, self.context_limit or limit)
+        count = data.get("count")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            return None
+        return count + schema_tokens(schema)
+
+    def complete(self, messages, *, max_tokens, temperature, top_p, schema=None):
+        self._validate()
+        timeout = self.request_timeout
+        response, headers = self.provider._completion(
+            messages, max_tokens=max_tokens, temperature=temperature,
+            top_p=top_p, schema=schema, timeout=timeout, return_headers=True, shared=True,
+        )
+        if not response.choices:
+            raise InvalidOutputError("vLLM mengembalikan choices kosong.")
+        choice = response.choices[0]
+        message = choice.message
+        return Completion(
+            text=message.content or "",
+            reasoning=getattr(message, "reasoning_content", None),
+            finish_reason=normalize_finish_reason(choice.finish_reason),
+            usage=usage_dict(getattr(response, "usage", None)),
+            headers=headers,
+        )
+
+    def normalize_error(self, exc):
+        if isinstance(exc, ProviderError):
+            return exc
+        return normalize_transport_error(
+            exc, provider="vLLM",
+            config_hint="Periksa VLLM_BASE_URL, VLLM_API_KEY, model served, dan schema.",
+            transport_hint="Periksa proses server dan koneksi vLLM.",
+        )

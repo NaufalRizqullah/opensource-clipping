@@ -38,6 +38,11 @@ _CORE = ROOT / "clipping" if ROOT != _AGENT else _AGENT
 
 
 @cache
+def replay_module():
+    return _load("replay_core", _CORE / "replay_core.py")
+
+
+@cache
 def subtitle_module():
     return _load("subtitle_core", _CORE / "subtitle_core.py")
 

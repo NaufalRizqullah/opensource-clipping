@@ -8,11 +8,17 @@ and temporal validation as the vLLM provider.
 
 from copy import deepcopy
 
-from .base import ContextOverflowError, InvalidOutputError, ProviderConfigError
+from .adapter import (
+    Completion, ProviderAdapter, _local_prompt, normalize_finish_reason, normalize_transport_error,
+    response_headers, usage_dict,
+)
+from .base import (
+    ContextOverflowError, InvalidOutputError, ProviderConfigError, ProviderError,
+)
+from .capabilities import resolve_capabilities
 from .config import litellm_config_values
 from .parsing import clean_text, parse_clips
 from .validation import transcript_end, validate_clips
-from .vllm import _local_prompt
 
 
 MAX_ATTEMPTS = 3
@@ -32,7 +38,6 @@ class LiteLLMProvider:
         self.model = options["litellm_model"]
         self.max_tokens = options["litellm_max_tokens"]
         self.timeout = options["litellm_timeout"]
-        
         if completion is None:
             try:
                 import litellm
@@ -48,16 +53,23 @@ class LiteLLMProvider:
     def from_cfg(cls, cfg):
         return cls(cfg)
 
-    def _complete(self, messages, *, max_tokens, temperature, top_p, **extra):
+    def _call(self, messages, *, max_tokens, temperature, top_p, timeout=None, **extra):
         # Leave the SDK's normal operator credential lookup intact for CLI jobs.
         if api_key := getattr(self.cfg, "litellm_api_key", None):
             extra["api_key"] = api_key
-        response = self._completion_fn(
+        return self._completion_fn(
             model=self.model, messages=messages, max_tokens=max_tokens,
-            temperature=temperature, top_p=top_p, timeout=self.timeout,
-            # LiteLLM retries rate limits, timeouts and 5xx itself, and drops
-            # OpenAI-only fields a routed provider would reject.
-            num_retries=2, drop_params=True, **extra,
+            temperature=temperature, top_p=top_p,
+            timeout=self.timeout if timeout is None else timeout,
+            # Retries belong to the shared orchestrator; the SDK must not stack
+            # its own retry loop on top. ``drop_params`` keeps OpenAI-only fields
+            # from breaking a routed provider.
+            num_retries=0, drop_params=True, **extra,
+        )
+
+    def _complete(self, messages, *, max_tokens, temperature, top_p, **extra):
+        response = self._call(
+            messages, max_tokens=max_tokens, temperature=temperature, top_p=top_p, **extra,
         )
         if not response.choices:
             raise InvalidOutputError("LiteLLM returned no choices.")
@@ -67,7 +79,21 @@ class LiteLLMProvider:
             raise ContextOverflowError("LiteLLM output was cut off at the token limit. Raise LITELLM_MAX_TOKENS or request fewer clips.")
         return choice.message.content
 
+    def _generate_shared(self, prompt, schema, *, transcript, requested_clips,
+                         min_duration, max_duration):
+        from .orchestrator import analyze_shared
+
+        return analyze_shared(
+            LiteLLMAdapter(self), self.cfg, prompt, schema, transcript=transcript,
+            requested_clips=requested_clips, min_duration=min_duration, max_duration=max_duration,
+        )
+
     def generate_clips(self, prompt, schema, *, transcript, requested_clips, min_duration=20, max_duration=179):
+        if getattr(self.cfg, "ai_settings", None) is not None:
+            return self._generate_shared(
+                prompt, schema, transcript=transcript, requested_clips=requested_clips,
+                min_duration=min_duration, max_duration=max_duration,
+            )
         if not isinstance(requested_clips, int) or isinstance(requested_clips, bool) or requested_clips < 1:
             raise ProviderConfigError("The number of clips must be a positive integer.")
         end = transcript_end(transcript)
@@ -109,3 +135,47 @@ class LiteLLMProvider:
             temperature=temperature, top_p=top_p,
         )
         return clean_text(content)
+
+
+class LiteLLMAdapter(ProviderAdapter):
+    """Transport adapter over the existing LiteLLM provider contracts."""
+
+    name = "litellm"
+
+    def __init__(self, provider):
+        self.provider = provider
+        self._capabilities = resolve_capabilities(provider.cfg)
+
+    def capabilities(self):
+        return self._capabilities
+
+    def complete(self, messages, *, max_tokens, temperature, top_p, schema=None):
+        extra = {}
+        if schema is not None:
+            extra["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "clips", "strict": True, "schema": schema},
+            }
+        response = self.provider._call(
+            messages, max_tokens=max_tokens, temperature=temperature, top_p=top_p,
+            timeout=self.request_timeout, **extra,
+        )
+        if not response.choices:
+            raise InvalidOutputError("LiteLLM returned no choices.")
+        choice = response.choices[0]
+        return Completion(
+            text=getattr(choice.message, "content", "") or "",
+            reasoning=getattr(choice.message, "reasoning_content", None),
+            finish_reason=normalize_finish_reason(choice.finish_reason),
+            usage=usage_dict(getattr(response, "usage", None)),
+            headers=response_headers(response),
+        )
+
+    def normalize_error(self, exc):
+        if isinstance(exc, ProviderError):
+            return exc
+        return normalize_transport_error(
+            exc, provider="LiteLLM",
+            config_hint="Periksa LITELLM_MODEL, prefix provider, dan kredensial SDK.",
+            transport_hint="Periksa koneksi dan batas waktu LiteLLM.",
+        )

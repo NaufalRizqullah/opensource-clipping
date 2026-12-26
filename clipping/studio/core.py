@@ -21,6 +21,7 @@ import textwrap
 import time
 import urllib.parse
 import urllib.request
+from functools import partial
 
 import cv2
 import mediapipe as mp
@@ -30,7 +31,8 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 from PIL import Image, ImageDraw, ImageFont
 from yt_dlp import YoutubeDL
-from clipping import hook_core, thumbnail_core, trim_core, video_effects_core, voiceover_core
+from clipping import gaming_split, hook_core, thumbnail_core, trim_core, video_effects_core, voiceover_core
+from clipping.contracts import parse_facecam_roi
 from clipping.render_context import scratch_path
 
 def _load_studio_internal_module(file_name: str, module_alias: str):
@@ -107,6 +109,68 @@ def _trace_render_failure(error, stage, rank, fallback=False):
     )
 
 
+def _frame_timing(frames):
+    """Keep the picture on the same 30 fps timeline as cuts and source audio."""
+    return f"fps={trim_core.FPS},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}"
+
+
+def _subtitle_filter(ass_path, cfg, gaming_merge):
+    ass = escape_ffmpeg_filter_value(os.path.abspath(ass_path))
+    fonts = escape_ffmpeg_filter_value(os.path.abspath(cfg.font_dir))
+    subtitles = f"subtitles={ass}:fontsdir={fonts}"
+    if gaming_merge:
+        # Keep the detector view unobstructed. Caption only the 9:16 inset.
+        return ("split[context][clip];[clip]crop=608:1080:2000:100,"
+                f"{subtitles}[captioned];[context][captioned]overlay=2000:100")
+    return subtitles
+
+
+def _locked_facecam(cfg, source, start, end, samples, locate=None):
+    """Detect the webcam once per source video and reuse it for every highlight.
+
+    A livestream overlay does not move between highlights, so detecting again
+    can only add jitter or replace a good area with a wrong one. An edited
+    source is left alone as well: a fixed area is predictable, while following
+    zooms and scene changes would lock onto whatever is on screen at that
+    moment. A failed detection is retried on the next highlight, and the dev
+    preview samples this clip's boxes without changing the locked crop.
+    """
+    locate = locate or face_detection.locate_facecam
+    lock = getattr(cfg, "facecam_roi_lock", None)
+    if lock is None:
+        lock = {}
+        cfg.facecam_roi_lock = lock
+    key = os.path.normcase(os.path.abspath(cfg.file_video_asli))
+    if key not in lock or samples is not None:
+        try:
+            kwargs = {"debug_samples": samples} if samples is not None else {}
+            roi = locate(cfg, source, start, end, **kwargs)
+        except Exception:
+            if key not in lock:
+                raise
+            # An unavailable debug pass must not change the clean render.
+            print("   ⚠️ Deteksi preview gagal. Tetap memakai area facecam terkunci.")
+        else:
+            if roi is not None:
+                lock.setdefault(key, roi)
+    return lock.get(key)
+
+
+def _mux_gaming_preview(sources, audio_ts, output_ts, video_encoder):
+    """Match the clean clip's trims and reuse its finished audio in the separate preview."""
+    cmd = ["ffmpeg", "-loglevel", "error", "-y", "-i", audio_ts]
+    filters, inputs = [], []
+    for i, (path, frames) in enumerate(sources, 1):
+        cmd += ["-threads", "2", "-i", render_hybrid.dev_video_path(path)]
+        filters.append(f"[{i}:v]{_frame_timing(frames)},setpts=PTS-STARTPTS[v{i}]")
+        inputs.append(f"[v{i}]")
+    filters.append(f"{''.join(inputs)}concat=n={len(inputs)}:v=1:a=0[preview]")
+    cmd += ["-filter_complex", ";".join(filters), "-map", "[preview]", "-map", "0:a:0",
+            *video_encoder["args"], "-pix_fmt", "yuv420p", "-r", str(trim_core.FPS),
+            "-c:a", "copy", "-f", "mpegts", output_ts]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
 def proses_klip(
     rank, clip, rasio, glitch_ts, data_segmen, cfg, video_encoder, diarization_data=None
 ):
@@ -163,9 +227,14 @@ def proses_klip(
     judul = clip.get("title_indonesia")
     judul_en = clip.get("title_inggris")
     
+    gaming = getattr(cfg, "layout", "standard") == "gaming-split"
+    gaming_preview = gaming and getattr(cfg, "dev_mode", False)
     out_vid = os.path.join(cfg.outputs_dir, f"highlight_rank_{rank}_ready.mp4")
+    out_vid_dev = os.path.join(cfg.outputs_dir, f"highlight_rank_{rank}_dev_mode_ready.mp4")
     if getattr(cfg, "dev_mode_with_output_merge", False):
         out_vid = os.path.join(cfg.outputs_dir, f"highlight_rank_{rank}_dev_mode_merge_ready.mp4")
+    elif gaming_preview:
+        out_vid = out_vid_dev
         
     out_thm = os.path.join(cfg.outputs_dir, f"thumbnail_rank_{rank}.jpg")
 
@@ -213,7 +282,8 @@ def proses_klip(
     print(f"{'=' * 70}")
 
     typography_plan = clip.get("typography_plan", [])
-    siapkan_font_tipografi(cfg)
+    if not cfg.no_subs:
+        siapkan_font_tipografi(cfg)
 
     h_ts, m_ts, a_hook, a_main = (
         scratch_path(cfg, f"h_{rank}.ts"),
@@ -225,6 +295,9 @@ def proses_klip(
     m_silent = scratch_path(cfg, f"m_silent_{rank}.mp4")
     
     dev_dual = getattr(cfg, "dev_mode_with_output", False)
+    gaming_dual = gaming and dev_dual
+    gaming_merge = gaming and getattr(cfg, "dev_mode_with_output_merge", False)
+    burn_subs = not cfg.no_subs and not gaming_preview
     h_ts_dev = scratch_path(cfg, f"h_{rank}_dev.ts")
     m_ts_dev = scratch_path(cfg, f"m_{rank}_dev.ts")
     
@@ -268,6 +341,41 @@ def proses_klip(
     segment_temps = []
 
     try:
+        render_main = buat_video_hybrid
+        write_clip_subtitles = buat_file_ass
+        if gaming:
+            render_stage = "facecam"
+            samples = [] if gaming_preview or gaming_dual or gaming_merge else None
+            roi = parse_facecam_roi(cfg.facecam_roi)
+            if roi is None:
+                try:
+                    roi = _locked_facecam(cfg, source_dim, m_start, m_end, samples)
+                except Exception as exc:
+                    _trace_render_failure(exc, render_stage, rank, fallback=True)
+                    print(f"   ⚠️ Detektor facecam gagal ({type(exc).__name__}).")
+            if roi is None:
+                print("   ⚠️ Facecam tidak meyakinkan. Menggunakan crop tengah 9:16. "
+                      "Tentukan --facecam-roi X:Y:W:H untuk memilih area manual.")
+            output = _get_render_dims(cfg, rasio, source_h=sh)
+            auto_height = getattr(cfg, "auto_facecam_height", False)
+            plan = gaming_split.plan(source_dim, output, roi, cfg.top_ratio, cfg.game_crop,
+                                     fit_camera=cfg.facecam_roi == "auto", auto_height=auto_height)
+            share = plan.top / output[1]
+            if roi is not None:
+                print(f"   🎮 Gaming split — facecam {':'.join(map(str, roi))} ({share:.1%}), "
+                      f"gameplay {cfg.game_crop} ({1 - share:.1%})")
+            render_main = partial(buat_video_hybrid, gaming_plan=plan, gaming_samples=samples,
+                                  video_encoder=video_encoder)
+            # Reuse the actual pixel boundary for the hook, trims and main clip.
+            # A centered fallback has no webcam panel and keeps the normal margins.
+            if plan.top:
+                write_clip_subtitles = partial(buat_file_ass, gaming_split_y=plan.top)
+            manifest_item.update(layout=cfg.layout, facecam_roi=roi, game_crop=cfg.game_crop,
+                                 top_ratio=cfg.top_ratio, auto_facecam_height=auto_height,
+                                 effective_top_ratio=share)
+        # A custom hook has its own dimensions and may have no webcam at all.
+        render_hook = buat_video_hybrid if custom_hook else render_main
+
         # HOOK
         render_stage = "hook"
         hook_v2_data = clip.get("hook_v2") or {}
@@ -293,21 +401,26 @@ def proses_klip(
                 for i, span in enumerate(spans):
                     item_silent = scratch_path(cfg, f"h_v2_silent_{rank}_{i}.mp4")
                     crops.append(item_silent)
-                    buat_video_hybrid(
+                    render_hook(
                         file_hook_src, item_silent, span.start, span.end, rasio, cfg,
                         label=f"Rank {rank} HookV2 Item {i}",
                     )
-                if spans:
+                intro_outputs = [(crops, h_ts)] if spans else []
+                if gaming_dual and spans:
+                    intro_outputs.append(([render_hybrid.dev_video_path(p) for p in crops], h_ts_dev))
+                for pictures, target in intro_outputs:
                     cmd = v2_helpers.intro_command(
-                        file_hook_src, crops, spans, glitch="glitch" in trans_type, sharpen=cfg.video_sharpen,
+                        file_hook_src, pictures, spans, glitch="glitch" in trans_type, sharpen=cfg.video_sharpen,
                     )
                     rc, errors = run_ffmpeg_with_progress(
-                        build_ffmpeg_progress_cmd(cmd + std_p, h_ts), spans[-1].next_frame / hook_core.FPS,
+                        build_ffmpeg_progress_cmd(cmd + std_p, target), spans[-1].next_frame / hook_core.FPS,
                         label=f"Rank {rank} Hook V2",
                     )
                     if rc != 0:
                         raise RuntimeError("FFmpeg Hook V2 gagal:\n" + "\n".join(errors))
             finally:
+                if gaming_dual:
+                    crops += [render_hybrid.dev_video_path(crop) for crop in crops]
                 for crop in crops:
                     if os.path.exists(crop):
                         os.remove(crop)
@@ -339,8 +452,7 @@ def proses_klip(
                     label=f"Rank {rank} Hook CameraSwitch",
                 )
             else:
-                print("   📸 [Hook] Hybrid render...")
-                get_x_h = buat_video_hybrid(
+                get_x_h = render_hook(
                     file_hook_src,
                     h_silent,
                     h_start,
@@ -351,8 +463,8 @@ def proses_klip(
                 )
             
             aktif_advanced_hook = cfg.use_advanced_text_on_hook
-            if not cfg.no_subs and not custom_hook:
-                buat_file_ass(
+            if burn_subs and not custom_hook:
+                write_clip_subtitles(
                     data_segmen,
                     h_start,
                     h_end,
@@ -366,13 +478,13 @@ def proses_klip(
                 )
 
                 print("   🎬 [Hook] FFmpeg burn subtitle + audio...")
-                esc_ass_hook = escape_ffmpeg_filter_value(os.path.abspath(a_hook))
-                esc_fontsdir = escape_ffmpeg_filter_value(os.path.abspath(cfg.font_dir))
-                vf_hook_list = [f"subtitles={esc_ass_hook}:fontsdir={esc_fontsdir}"]
+                vf_hook_list = [_subtitle_filter(a_hook, cfg, gaming_merge)]
             else:
                 print(f"   🎬 [Hook] Skip subtitle rendering {'(Custom Hook)' if custom_hook else ''}...")
                 vf_hook_list = []
             
+            if gaming and not custom_hook:
+                vf_hook_list.insert(0, _frame_timing(trim_core.frame_count(h_end - h_start)))
             if cfg.video_sharpen:
                 vf_hook_list.append(video_effects_core.SHARPEN)
             
@@ -407,6 +519,9 @@ def proses_klip(
             )
             if rc_h != 0:
                 raise RuntimeError("FFmpeg hook gagal:\n" + "\n".join(err_h))
+            if gaming_dual:
+                _mux_gaming_preview([(h_silent, trim_core.frame_count(h_end - h_start))],
+                                    h_ts, h_ts_dev, video_encoder)
 
         # MAIN
         render_stage = "main"
@@ -427,6 +542,8 @@ def proses_klip(
                 s_ass = scratch_path(cfg, f"m_seg_ass_{rank}_{idx}.ass")
                 s_ts = scratch_path(cfg, f"m_seg_ts_{rank}_{idx}.ts")
                 segment_temps.extend((s_silent, s_ass, s_ts))
+                if gaming_dual:
+                    segment_temps.append(render_hybrid.dev_video_path(s_silent))
                 cover_sources.append((s_silent, stop - first))
 
                 # Render visual per segment
@@ -446,26 +563,23 @@ def proses_klip(
                         broll_data=overlays,
                     )
                 else:
-                    get_x_main = buat_video_hybrid(
+                    get_x_main = render_main(
                         cfg.file_video_asli, s_silent, s_start, s_end,
                         rasio, cfg, overlays,
                         label=f"Rank {rank} Seg {idx} Hybrid",
                     )
 
                 # Subtitle for this segment
-                if not cfg.no_subs:
-                    buat_file_ass(
+                if burn_subs:
+                    write_clip_subtitles(
                         trim_core.segment_dialogue(data_segmen, s_start, s_end), s_start, s_end, s_ass, rasio, cfg,
                         typography_plan=typography_plan, gunakan_advanced=True,
                         get_x_func=get_x_main, source_dim=source_dim,
                     )
 
-                esc_ass_seg = escape_ffmpeg_filter_value(os.path.abspath(s_ass)) if not cfg.no_subs else ""
-                esc_fontsdir_seg = escape_ffmpeg_filter_value(os.path.abspath(cfg.font_dir))
-
-                vf_seg_parts = [f"fps={trim_core.FPS},tpad=stop_mode=clone:stop=-1,trim=end_frame={stop-first}"]
-                if not cfg.no_subs:
-                    vf_seg_parts.append(f"subtitles={esc_ass_seg}:fontsdir={esc_fontsdir_seg}")
+                vf_seg_parts = [_frame_timing(stop - first)]
+                if burn_subs:
+                    vf_seg_parts.append(_subtitle_filter(s_ass, cfg, gaming_merge))
                 if cfg.video_sharpen:
                     vf_seg_parts.append(video_effects_core.SHARPEN)
 
@@ -570,8 +684,7 @@ def proses_klip(
                     broll_data=broll_aktif,
                 )
             else:
-                print("   📸 [Main] Hybrid render (Visual)...")
-                get_x_main = buat_video_hybrid(
+                get_x_main = render_main(
                     cfg.file_video_asli,
                     m_silent,
                     m_start,
@@ -582,8 +695,8 @@ def proses_klip(
                     label=f"Rank {rank} Main",
                 )
 
-            if not cfg.no_subs:
-                buat_file_ass(
+            if burn_subs:
+                write_clip_subtitles(
                     data_segmen,
                     m_start,
                     m_end,
@@ -596,9 +709,7 @@ def proses_klip(
                     source_dim=source_dim,
                 )
 
-            print(f"   🎬 [Main] FFmpeg {'skip subtitle' if cfg.no_subs else 'burn subtitle'}...")
-            esc_ass_main = escape_ffmpeg_filter_value(os.path.abspath(a_main)) if not cfg.no_subs else ""
-            esc_fontsdir = escape_ffmpeg_filter_value(os.path.abspath(cfg.font_dir))
+            print(f"   🎬 [Main] FFmpeg {'burn subtitle' if burn_subs else 'skip subtitle'}...")
 
             # SMART BGM
             aktif_bgm = cfg.use_auto_bgm
@@ -620,13 +731,17 @@ def proses_klip(
                     print("   ⚠️ Folder BGM kosong atau file mp3 tidak ditemukan. Render lanjut tanpa BGM.")
 
             # --- Subtitle & BGM Encoding Loop (Handles dual output files if needed) ---
-            runs = [m_silent] if not dev_dual else [m_silent, m_silent.replace(".ts", "_dev.ts")]
-            out_targets = [m_ts] if not dev_dual else [m_ts, m_ts_dev]
+            runs = [(m_silent, m_ts)]
+            if dev_dual and not gaming:
+                preview = render_hybrid.dev_video_path(m_silent) if use_split else m_silent
+                runs.append((preview, m_ts_dev))
             
-            for input_silent_ts, output_final_ts in zip(runs, out_targets):
+            for input_silent_ts, output_final_ts in runs:
                 lbl_suffix = "" if input_silent_ts == m_silent else " (DEV)"
                 
-                v_filter_parts = [f"subtitles={esc_ass_main}:fontsdir={esc_fontsdir}"] if not cfg.no_subs else []
+                v_filter_parts = [_subtitle_filter(a_main, cfg, gaming_merge)] if burn_subs else []
+                if gaming:
+                    v_filter_parts.insert(0, _frame_timing(trim_core.frame_count(m_end - m_start)))
                 if cfg.video_sharpen:
                     v_filter_parts.append(video_effects_core.SHARPEN)
                 
@@ -675,6 +790,9 @@ def proses_klip(
                 )
                 if rc_m != 0:
                     raise RuntimeError(f"FFmpeg main{lbl_suffix} gagal:\n" + "\n".join(err_m))
+
+        if gaming_dual:
+            _mux_gaming_preview(cover_sources, m_ts, m_ts_dev, video_encoder)
 
         # VOICE-OVER INTRO GENERATION
         render_stage = "voiceover"
@@ -897,7 +1015,7 @@ def proses_klip(
             
         concat_runs = [(out_vid, m_ts, h_ts, (out_w_std, out_h_std))]
         if dev_dual:
-            out_vid_dev = os.path.join(cfg.outputs_dir, f"highlight_rank_{rank}_dev_mode_ready.mp4")
+            manifest_item["dev_video_path"] = out_vid_dev
             # Usually hook doesn't generate dual, so we fallback to standard hook for dev if missing
             h_dev_target = h_ts_dev if os.path.exists(h_ts_dev) else h_ts 
             concat_runs.append((out_vid_dev, m_ts_dev, h_dev_target, (1920, 1080)))
@@ -1030,7 +1148,8 @@ def proses_klip(
     finally:
         files_to_remove = [h_ts, m_ts, a_hook, a_main, h_silent, m_silent, *segment_temps]
         if dev_dual:
-            files_to_remove.extend([h_ts_dev, m_ts_dev, m_silent.replace(".ts", "_dev.ts")])
+            files_to_remove.extend([h_ts_dev, m_ts_dev])
+            files_to_remove.extend(render_hybrid.dev_video_path(p) for p in [h_silent, m_silent])
             
         for br in broll_aktif:
             files_to_remove.append(br["filepath"])

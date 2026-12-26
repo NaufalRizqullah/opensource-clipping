@@ -18,6 +18,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
+from clipping.contracts import DEFAULT_TOP_RATIO, validate_layout
+
 from . import media, usage
 from .billing import Sandbox
 from .sessions import install_sessions
@@ -32,6 +34,11 @@ class JobInput(BaseModel):
     url: str | None = Field(None, min_length=1, max_length=4096)
     max_clips: int = Field(1, ge=1)
     aspect_ratio: Literal["9:16", "16:9", "1:1", "3:4", "4:5"] = "9:16"
+    layout: str = "standard"
+    facecam_roi: str = "auto"
+    top_ratio: float = DEFAULT_TOP_RATIO
+    auto_facecam_height: bool = False
+    game_crop: str = "1:1"
     subtitles: bool = True
     use_hook_glitch: bool = False
     use_auto_bgm: bool = False
@@ -42,6 +49,8 @@ class JobInput(BaseModel):
     def one_source(self):
         if (self.upload_id is None) == (self.url is None):
             raise ValueError("Choose exactly one source")
+        validate_layout(self.layout, self.aspect_ratio, self.facecam_roi, self.top_ratio, self.game_crop,
+                        auto_facecam_height=self.auto_facecam_height)
         return self
 
 

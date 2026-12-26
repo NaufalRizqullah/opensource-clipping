@@ -49,16 +49,12 @@ Terima kasih khusus kepada para sponsor kami yang telah mendukung Projek ini.
 
 ---
 
-## Starwish
-
-Agen eksperimental `opensource-clipping` menerima satu MP4 atau tautan publik YouTube, Google Drive, TikTok, atau Instagram. Qwen memilih satu highlight secara bawaan. Anda bisa meminta hingga 30 klip otomatis atau menentukan sendiri 1–3 rentang waktu.
-
-[Panduan penggunaan dan contoh permintaan](../extension/agent/starwish/USAGE.md) · [Referensi teknis agen](../extension/agent/starwish/README.md) · [Kontrak adapter dan uji offline](../extension/agent/starwish/ADAPTER.md)
-
 ## ✨ Fitur Utama
 
 | Fitur | Deskripsi |
 |---|---|
+| **[Mode Gaming](#mode-gaming)** | Tampilkan webcam di atas gameplay. Atur persentase layar atau ikuti rasio webcam secara otomatis. |
+| **[Heatmap replay YouTube](#heatmap-replay-youtube)** | Bantu AI menemukan bagian yang sering diputar ulang di semua mode. Bisa memakai subtitle YouTube maupun transkrip Whisper. |
 | **AI Transcriber** | Transkripsi per-kata dengan akurasi tinggi menggunakan **Faster-Whisper** (medium multibahasa) |
 | **AI Content Curator** | Menganalisis transkrip video, memilih momen highlight, dan membuat metadata menggunakan Google Gemini, NVIDIA NIM, vLLM self-hosted, atau LiteLLM. |
 | **Smart Auto-Framing** | Pelacakan wajah via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** dengan algoritma Smooth Pan, Deadzone & anti-jitter |
@@ -184,17 +180,13 @@ Keduanya juga menyediakan pilihan **Gemini atau vLLM**. Sebelum instalasi depend
 
 > **Catatan:** URL tunnel berubah setiap kali notebook di-restart. Studio menyimpan URL terakhir di `localStorage` untuk kemudahan, namun perlu diupdate setelah setiap sesi baru.
 
+### Managed Studio dan HTTP API
+
+Untuk pemakaian multi-akun yang di-host sendiri, [Studio terkelola](managed-studio.md) berjalan di `/studio/` pada server terkelola: masuk dengan kunci akses dari pengelola, unggah MP4 atau URL yang diizinkan, lalu pantau job dan unduh hasil pribadi. [Backend terkelola v1](managed-api.md) berjalan di proses terpisah dengan antrean SQLite dan satu worker. [Sandbox kredit](managed-billing.md) opsional mencatat pemakaian tanpa pembayaran asli, dan [panduan operasi](managed-operations.md) mencakup cadangan, pemulihan, serta rollback. Studio lama tetap memakai `/api/jobs`.
+
 ---
 
 ## Memakai mesin clipping di aplikasi lain
-
-[Studio terkelola](managed-studio.md) tersedia di `/studio/` pada server terkelola. Masuk dengan kunci akses dari pengelola, pilih video, atur klip, lalu pantau progres dan unduh hasil melalui riwayat pribadi. Halaman ini menampilkan kuota harian yang diperiksa server.
-
-Operator dapat mengaktifkan [sandbox kredit](managed-billing.md) untuk menguji saldo per akun, pemisahan akses marketplace dan estimasi biaya tiap job. Fitur ini nonaktif secara default dan tidak memproses pembayaran asli.
-
-[Panduan operasi](managed-operations.md) menjelaskan cara menelusuri job, mengukur waktu dan memori, memeriksa cadangan serta memulihkan hasil ke direktori baru. Jika versi core berbeda dengan antrean, worker menolak mulai agar job tetap bisa dijalankan dengan versi asal.
-
-Untuk integrasi HTTP, jalankan [backend terkelola v1](managed-api.md) di proses terpisah. Aplikasi dapat mengirim MP4 atau URL langsung yang diizinkan, menerima ID job, memantau progres, membatalkan dan mengunduh hasil milik pengguna. Satu worker memakai mesin Python yang sama dengan antrean SQLite pada satu mesin. Studio lama tetap memakai `/api/jobs`.
 
 Bangun wheel dengan `uv build --wheel`, lalu pasang dengan profil `runtime` di lingkungan aplikasi tujuan. Impor `ClipRequest`, `ExecutionContext`, dan `ClippingEngine` dari `clipping`. Lihat [panduan paket](packaging.md) untuk contoh, kebutuhan FFmpeg, lokasi aset, serta tes offline. Web Studio dan extension tetap tersedia di repository.
 
@@ -383,9 +375,13 @@ python main.py --help
 | `--ratio`, `-r` | `9:16` | Rasio aspek output (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Batas tinggi resolusi source saat download (`max`, `1080`, `1440`, `2160`, dst.) |
 | `--ai-provider` | `gemini` | Provider analisis (`gemini`, `nvidia`, `vllm`, atau `litellm`). Lihat [konfigurasi provider](providers.md). |
+| `--ai-chunk-mode` | `auto` | Semua mode dan provider. `auto` membagi transkrip saat perlu, `always` memaksa pembagian jika memungkinkan, `off` memakai transkrip utuh. `--vllm-chunk-transcript` sama dengan `always`. |
+| `--ai-strategy` | `auto` | `full` membuat metadata per bagian. `shortlist` menilai kandidat dari semua bagian lalu membuat metadata untuk klip terpilih. |
+| `--ai-request-budget` | — | Batas total token per permintaan, termasuk instruksi, skema, cadangan jawaban, dan margin. Lihat [profil dan kuota](providers.md#universal-ai-pipeline). |
+| `--ai-resume` | nonaktif | Lanjutkan analisis yang cocok dari `ai_checkpoint.json`. Profil tertentu mengaktifkannya. |
 | `--litellm-model` | `LITELLM_MODEL` | Nama model LiteLLM beserta prefix provider (misal `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Nama model untuk NVIDIA NIM API (misal `deepseek-ai/deepseek-v3`). |
-| `--render-height` | `1080` | Target tinggi output render (`1080`, `1440`, `2160`, `source`) |
+| `--render-height` | `1080` | Panjang sisi pendek hasil render dalam piksel (`1080`, `1440`, `2160`, atau `source` untuk memakai tinggi video sumber) |
 | `--video-bitrate` | `auto` | Target bitrate video (misal 8M, 12M, auto). 'auto' menyesuaikan resolusi. |
 | `--video-sharpen` | — | Aktifkan filter penajaman (sharpening) ringan untuk hasil lebih jernih. |
 | `--video-cq` | `23` | Target kualitas CQ untuk NVENC (lebih kecil = lebih tajam). [Range: 15-20 (Sangat Tajam), 21-25 (Standar), 26-50 (Buram)] |
@@ -416,9 +412,10 @@ python main.py --help
 | `--advanced-text` | `False` | Aktifkan typografi kinetik (skala kata & animasi pop) |
 | `--advanced-text-hook` | `False` | Aktifkan typografi kinetik khusus untuk hook teaser |
 | `--use-dlp-subs` | — | Unduh dan gunakan subtitle bawaan YouTube untuk mempercepat proses (melewati Whisper) |
+| `--no-replay-heatmap` | — | Matikan petunjuk replay YouTube agar AI memilih momen hanya dari transkrip. |
 | `--face-detector` | `mediapipe` | Model AI untuk crop wajah (`mediapipe` atau `yolo`) |
 | `--box-face-detection` | `False` | Tampilkan kotak kuning deteksi wajah (debug) |
-| `--dev-mode` | `False` | **[Eksperimental]** Aktifkan visualisasi konteks 16:9 untuk proses tracking/stabilisasi 9:16 |
+| `--dev-mode` | `False` | Lihat pelacakan 9:16 pada video sumber. Di [Mode Gaming](#mode-gaming), periksa deteksi wajah dan kedua area crop. |
 | `--dev-mode-with-output` | `False` | **[Eksperimental]** Menghasilkan video final dan video "Director's Console" secara bersamaan di file terpisah. |
 | `--dev-mode-with-output-merge` | `False` | **[Eksperimental]** Menghasilkan satu video side-by-side (2648x1220) dengan bingkai kotak (boxed) dan legend (v0.9.3). |
 | `--track-lines` | `False` | Tampilkan garis crosshair kuning dari kotak wajah ke batas window tracking |
@@ -428,8 +425,13 @@ python main.py --help
 | `--whisper-device` | `auto` | Device Whisper (`cuda`, `cpu`, `auto`) |
 | `--whisper-compute-type` | `float16` | Whisper memakai FP16 di CUDA dan INT8 di CPU. Anda juga bisa memilih `float32` atau `int8`. |
 | `--gemini-model` | `gemini-3-flash-preview` | Nama model Gemini |
-| `--gemini-fallback-model` | `gemini-2.5-flash` | Nama model fallback Gemini jika model utama gagal |
+| `--gemini-fallback-model` | `gemini-2.5-flash` | Model cadangan untuk naskah voiceover Gemini dan klien lama. Analisis klip tetap memakai model pilihan. |
 | `--load-gemini-json` | `False` | Memuat file `gemini_response.json` dari folder output untuk melewati pemanggilan API Gemini AI (berguna untuk reproduksi/debug) |
+| `--layout` | `standard` | Pilih `gaming-split` untuk [Mode Gaming](#mode-gaming) dengan rasio 9:16 |
+| `--facecam-roi` | `auto` | Deteksi webcam di sisi kiri atau kanan, atau masukkan `x:y:lebar:tinggi` dalam piksel sumber |
+| `--top-ratio` | `0.35` | Porsi tinggi layar untuk webcam, lebih dari 0 dan kurang dari 1. Sisanya untuk gameplay. |
+| `--auto-facecam-height` | Nonaktif | Sesuaikan tinggi panel dengan rasio webcam tiap klip. Persentase manual tetap tersimpan. |
+| `--game-crop` | `1:1` | Crop tengah gameplay ke `1:1` atau `3:4` sebelum menyesuaikan dengan panel bawah |
 | `--split-screen` | `False` | Aktifkan mode split-screen untuk podcast (hanya 9:16, butuh `HF_TOKEN`). Mendukung 3+ speaker lintas scene |
 | `--diarization-speakers` | `auto` | Jumlah speaker untuk diarization (set ke `3` untuk fix 3 orang, atau `auto` untuk deteksi visual AI otomatis) |
 | `--camera-switch` | `False` | Potong ke speaker yang sedang aktif secara dinamis (Hanya 9:16). Butuh Token HF |
@@ -463,6 +465,30 @@ OpenSource Clipping mendukung **5 rasio aspek output**. Semua rasio vertikal/kot
 
 > [!NOTE]
 > Jika menggunakan output `16:9` dengan source yang bukan 16:9 (misal video vertikal), sistem akan menerapkan **letterboxing** (bar hitam) untuk menjaga proporsi asli tanpa men-stretch gambar.
+
+## Heatmap replay YouTube
+
+Saat mengunduh video YouTube, aplikasi memberi AI hingga delapan rentang yang sering diputar ulang sebagai konteks tambahan untuk transkrip. Rentang berlabel **Most replayed** mendapat prioritas jika tersedia. Skornya menunjukkan intensitas replay relatif dalam video yang sama. AI tetap menentukan awal dan akhir klip dari konteks percakapan.
+
+Fitur ini aktif di semua mode, termasuk saat memakai `--no-subs`. Jika heatmap tidak ada atau tidak valid, AI otomatis menggunakan transkrip saja. Hal yang sama berlaku untuk MP4 lokal, video yang dipakai ulang lewat `--reuse-source-video`, dan platform lain. Memuat hasil AI dari cache melewati tahap pemilihan klip.
+
+Untuk menonaktifkannya, matikan **Heatmap replay YouTube** di Web Studio, atur `USE_REPLAY_HEATMAP = False` di notebook, atau gunakan `ClipRequest(..., use_replay_heatmap=False)` di Python. Di CLI, jalankan perintah berikut.
+
+```bash
+python main.py --url "https://www.youtube.com/watch?v=xn62VNS-IsM" --no-replay-heatmap
+```
+
+## Mode Gaming
+
+**Gaming Split** menghasilkan klip 9:16 dengan webcam di atas dan gameplay di bawah. Secara bawaan, posisi webcam terdeteksi otomatis, tinggi layar dibagi **35/65**, dan crop awal gameplay **1:1**. Perintah ini menyesuaikan tinggi panel atas dengan rasio webcam.
+
+```bash
+python main.py --url "URL_VIDEO" --clips 1 --layout gaming-split --auto-facecam-height
+```
+
+**[Panduan lengkap Mode Gaming](GAMING_MODE_ID.md)** · [Notebook Kaggle](../notebooks/opensource-clipping-gaming.ipynb)
+
+Bandingkan crop **1:1 dan 3:4** pada klip MiawAug dan iShowSpeed, coba pembagian manual, dan periksa deteksi wajah di Dev Mode.
 
 ## 🎙️ Perbedaan Mode Podcast
 

@@ -40,6 +40,8 @@
 !studio_core.py
 !subtitle_core.py
 !subtitle_core.sha256
+!replay_core.py
+!replay_core.sha256
 !hook_core.py
 !hook_core.sha256
 !trim_core.py

@@ -22,12 +22,16 @@ Complete reference for all command-line arguments. Run `python main.py --help` f
 
 | Argument | Default | Description |
 |---|---|---|
-| `--ai-provider` | `gemini` | AI provider for analysis: `gemini`, `nvidia`, or `vllm` |
+| `--ai-provider` | `gemini` | AI provider for analysis: `gemini`, `nvidia`, `litellm` or `vllm` |
+| `--no-replay-heatmap` | off | Disable replay hints for AI selection. All layouts use YouTube replay peaks when available and fall back to the transcript alone. |
 | `--gemini-model` | `gemini-3-flash-preview` | Gemini model name |
-| `--gemini-fallback-model` | `gemini-2.5-flash` | Fallback model if main model fails |
+| `--gemini-fallback-model` | `gemini-2.5-flash` | Fallback for Gemini voiceover scripts and legacy clients. Clip analysis stays on the selected model. |
 | `--nvidia-model` | `deepseek-ai/deepseek-v4-pro` | Model name for NVIDIA NIM API |
 | `--vllm-model` | `VLLM_MODEL` or `google/gemma-4-E2B-it-qat-w4a16-ct` | Exact served model ID/alias |
-| `--vllm-chunk-transcript` | off | On initial context overflow, assess timestamped windows covering the whole transcript and select the highest-scoring non-overlapping candidates. |
+| `--vllm-chunk-transcript` | off | Legacy alias for `--ai-chunk-mode always` on every provider. |
+| `--ai-chunk-mode` | `auto` | `auto` splits when needed, `always` forces windows when possible, and `off` keeps the transcript whole. |
+| `--ai-strategy` | `auto` | `full` generates metadata per window. `shortlist` ranks candidates across windows before metadata generation. |
+| `--ai-request-budget` | unset | Total tokens per request. See [all provider settings](../docs/providers.md#universal-ai-pipeline). |
 | `--vllm-shortlist` | off | With `--ai-provider vllm --clips 1`, score a choice per window, then generate editing and publishing metadata for the winning interval. Used by the Kaggle video test. |
 | `--local-base-url` | `VLLM_BASE_URL` or `http://127.0.0.1:8001` | vLLM server root, optional `/v1` suffix |
 | `--local-max-tokens` | `VLLM_MAX_TOKENS` or `4096` | Analysis output-token budget |

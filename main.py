@@ -40,6 +40,9 @@ def _print_banner(cfg, version, url, idx=None, total=None):
     print(f"   URL         : {url}")
     print(f"   Jumlah Clip : {cfg.jumlah_clip}")
     print(f"   Rasio       : {cfg.pilihan_rasio}")
+    if getattr(cfg, "layout", "standard") == "gaming-split":
+        split = "auto" if cfg.auto_facecam_height else f"{cfg.top_ratio:.0%} / {1 - cfg.top_ratio:.0%}"
+        print(f"   Gaming split: Facecam {cfg.facecam_roi}, gameplay {cfg.game_crop} center ({split})")
     print(f"   Font Style  : {cfg.gaya_font_aktif}")
     print(f"   Subtitles   : {'OFF' if cfg.no_subs else 'ON'}")
     print(f"   B-Roll      : {'ON' if cfg.use_broll else 'OFF'}")
@@ -103,8 +106,14 @@ def _job_inputs(cfg, url, job_id, whisper_model_instance=None):
         source_platform=getattr(cfg, "source_platform", "youtube"),
         max_clips=cfg.jumlah_clip,
         aspect_ratio=cfg.pilihan_rasio,
+        layout=cfg.layout,
+        facecam_roi=cfg.facecam_roi,
+        top_ratio=cfg.top_ratio,
+        auto_facecam_height=cfg.auto_facecam_height,
+        game_crop=cfg.game_crop,
         subtitles=not cfg.no_subs,
         use_dlp_subs=getattr(cfg, "use_dlp_subs", False),
+        use_replay_heatmap=getattr(cfg, "use_replay_heatmap", True),
         use_hook_glitch=cfg.use_hook_glitch,
         use_auto_bgm=cfg.use_auto_bgm,
         use_broll=cfg.use_broll,
@@ -205,17 +214,22 @@ def main():
     
     # Pre-load Whisper model for batch mode to avoid reloading per URL
     global_whisper_model = None
-    try:
-        from faster_whisper import WhisperModel
-        print(f"⏳ Pre-loading Whisper model '{cfg.whisper_model}' for batch processing...")
-        global_whisper_model = WhisperModel(
-            cfg.whisper_model, 
-            device=cfg.whisper_device, 
-            compute_type=whisper_runtime_compute_type(cfg.whisper_device, cfg.whisper_compute_type)
-        )
-    except Exception as e:
-        print(f"⚠️ Failed to pre-load Whisper model: {e}")
+    # Keep the GPU free when YouTube captions are preferred. The runner
+    # can still load Whisper on demand for videos without usable subtitles.
+    if not getattr(cfg, "use_dlp_subs", False):
+        try:
+            from faster_whisper import WhisperModel
+            print(f"⏳ Pre-loading Whisper model '{cfg.whisper_model}' for batch processing...")
+            global_whisper_model = WhisperModel(
+                cfg.whisper_model,
+                device=cfg.whisper_device,
+                compute_type=whisper_runtime_compute_type(cfg.whisper_device, cfg.whisper_compute_type)
+            )
+        except Exception as e:
+            print(f"⚠️ Failed to pre-load Whisper model: {e}")
 
+    # Each shallow copy shares reservations for the same provider and model.
+    cfg.ai_quota_schedulers = {}
     for idx, url in enumerate(url_list):
         t_start = time.time()
 

@@ -42,6 +42,7 @@ def build_manual(destination: Path):
     params["anyOf"] = [{"required": ["ranges"]},
                        {"required": ["reuse"], "properties": {"reuse": {"const": True}}}]
     del params["properties"]["clips"]
+    del params["properties"]["use_replay_heatmap"]
     del params["properties"]["social_metadata"]
     params["properties"]["silence_trim"] = {"type": "boolean", "enum": [False], "default": False}
     params["properties"]["hook_v2"] = {"type": "boolean", "enum": [False], "default": False}

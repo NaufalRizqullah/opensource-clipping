@@ -49,6 +49,8 @@ youtube_tracker/*.sqlite3-*
 /extension/agent/starwish/opensource-clipping/contracts.sha256
 /extension/agent/starwish/opensource-clipping/subtitle_core.py
 /extension/agent/starwish/opensource-clipping/subtitle_core.sha256
+/extension/agent/starwish/opensource-clipping/replay_core.py
+/extension/agent/starwish/opensource-clipping/replay_core.sha256
 /extension/agent/starwish/opensource-clipping/hook_core.py
 /extension/agent/starwish/opensource-clipping/hook_core.sha256
 /extension/agent/starwish/opensource-clipping/trim_core.py

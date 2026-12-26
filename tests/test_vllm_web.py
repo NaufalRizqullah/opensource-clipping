@@ -176,3 +176,17 @@ def test_public_settings_cannot_change_local_endpoint_or_key():
 def test_bad_unused_local_budget_does_not_break_settings():
     worker.set_settings_env({"VLLM_MAX_TOKENS": "not-a-number"})
     assert asyncio.run(settings.get_settings()).local_max_tokens == 4096
+
+
+def test_web_profile_is_bundled_and_selects_matching_provider(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_adapter, "PROJECT_ROOT", tmp_path)
+    req = JobCreateRequest(ai_profile="groq-gpt-oss-120b", ai_chunk_mode="always")
+    assert req.ai_provider == AIProvider.LITELLM
+    cfg = config_adapter.build_config_from_payload(req.model_dump(mode="json"), "profile")
+    assert (cfg.ai_provider, cfg.ai_settings.chunk_mode, cfg.ai_settings.request_budget) == (
+        "litellm", "always", 6000,
+    )
+    with pytest.raises(ValidationError):
+        JobCreateRequest(ai_profile="../my-profile.json")
+    with pytest.raises(ValidationError):
+        JobCreateRequest(ai_profile="vllm-local", ai_provider="gemini")

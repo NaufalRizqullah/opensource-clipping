@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -172,8 +173,8 @@ def test_clipped_windows_skip_overlaps_and_leave_pauses_unlit():
     assert list(subtitle_core.karaoke_windows(times[:2], .5, 2, hold_until_next=True)) == [(.5, 1.25), (1.25, 2)]
 
 
-@pytest.mark.parametrize("advanced", [False, True])
-def test_studio_ass_timing_without_models_or_fonts(monkeypatch, tmp_path, advanced):
+@pytest.fixture
+def studio_ass(monkeypatch, tmp_path):
     for name in ("cv2", "requests", "numpy", "mediapipe"):
         monkeypatch.setitem(sys.modules, name, SimpleNamespace())
     tasks = SimpleNamespace(vision=object())
@@ -185,13 +186,20 @@ def test_studio_ass_timing_without_models_or_fonts(monkeypatch, tmp_path, advanc
     studio = load_module("_studio_subs", "clipping/studio/subtitles.py")
     font = {"nama": "Test", "file": "test.ttf"}
     (tmp_path / "test.ttf").write_bytes(b"x" * 1001)
-    cfg = SimpleNamespace(use_advanced_text=advanced, use_karaoke_effect=True, gaya_font_aktif="test",
+    cfg = SimpleNamespace(use_advanced_text=False, use_karaoke_effect=True, gaya_font_aktif="test",
                           daftar_font={"test": {"utama": font, "khusus": font}}, font_dir=str(tmp_path),
                           warna_kata_khusus="&H00FFFF&", scale_kata_khusus_916=140, ass_align_916=2,
                           ass_margin_916=300, ass_font_916=60)
+    return studio.buat_file_ass, cfg
+
+
+@pytest.mark.parametrize("advanced", [False, True])
+def test_studio_ass_timing_without_models_or_fonts(studio_ass, tmp_path, advanced):
+    write_ass, cfg = studio_ass
+    cfg.use_advanced_text = advanced
     words = [{"word": "satu", "start": 9, "end": 10.5}, {"word": "dua", "start": 11, "end": 13}]
     path = tmp_path / "studio.ass"
-    studio.buat_file_ass(list(subtitle_core.grouped_segments(words, 5)), 10, 12, path, "9:16", cfg)
+    write_ass(list(subtitle_core.grouped_segments(words, 5)), 10, 12, path, "9:16", cfg)
     events = [s for s in path.read_text(encoding="utf-8").splitlines() if s.startswith("Dialogue:")]
     assert len(events) == 2
     if advanced:
@@ -200,3 +208,46 @@ def test_studio_ass_timing_without_models_or_fonts(monkeypatch, tmp_path, advanc
     else:
         assert "0:00:00.00,0:00:01.00" in events[0]
         assert "0:00:01.00,0:00:02.00" in events[1]
+
+
+@pytest.mark.parametrize("advanced", [False, True])
+@pytest.mark.parametrize("karaoke", [False, True])
+def test_gaming_caption_uses_rendered_boundary_only(studio_ass, tmp_path, advanced, karaoke):
+    write_ass, cfg = studio_ass
+    cfg.use_advanced_text = advanced
+    cfg.use_karaoke_effect = karaoke
+    words = [dict(word="demo", start=0, end=1)]
+    segments = list(subtitle_core.grouped_segments(words, 5))
+    path = tmp_path / "caption.ass"
+
+    def captions(**options):
+        write_ass(segments, 0, 1, path, "9:16", cfg, **options)
+        return path.read_text(encoding="utf-8")
+
+    normal = captions()
+    if advanced:
+        assert r"\an2\pos(540,1620)" in normal  # Normal bottom anchor at 1920 - 300.
+    else:
+        assert r"\pos(" not in normal
+    for seam in (672, 742, 960):
+        text = captions(gaming_split_y=seam)
+        assert rf"\pos(540,{seam})" in text
+        style = next(line for line in text.splitlines() if line.startswith("Style:"))
+        assert style.split(",")[-5] == "5"
+        if advanced:
+            assert r"\an5" in text
+    assert captions(gaming_split_y=0) == captions() == normal
+
+
+def test_wrapped_gaming_words_straddle_the_boundary(studio_ass, tmp_path):
+    write_ass, cfg = studio_ass
+    cfg.use_advanced_text = True
+    cfg.render_output_height = 360
+    words = [dict(word="demo", start=i, end=i + 1) for i in range(10)]
+    path = tmp_path / "wrapped.ass"
+    write_ass(list(subtitle_core.grouped_segments(words, 10)), 0, 10, path, "9:16", cfg,
+              gaming_split_y=224)
+    text = path.read_text(encoding="utf-8")
+    upper, lower = sorted({int(y) for y in re.findall(r"\\an5\\pos\(\d+,(\d+)\)", text)})
+    assert upper < 224 < lower
+    assert abs((upper + lower) / 2 - 224) <= 0.5

@@ -6,11 +6,15 @@ Menyimpan semua default value dan membangun config dari CLI args.
 
 import argparse
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 import os
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+from clipping.contracts import DEFAULT_TOP_RATIO, validate_layout
 
 
 def load_cli_environment():
@@ -237,6 +241,11 @@ _RUNTIME_DEFAULTS = dict(
     tiktok=False,
     clips=JUMLAH_CLIP,
     ratio=PILIHAN_RASIO,
+    layout="standard",
+    facecam_roi="auto",
+    top_ratio=DEFAULT_TOP_RATIO,
+    auto_facecam_height=False,
+    game_crop="1:1",
     source_height=DOWNLOAD_SOURCE_HEIGHT,
     render_height=str(RENDER_OUTPUT_HEIGHT),
     words_per_sub=MAX_KATA_PER_SUBTITLE,
@@ -265,6 +274,7 @@ _RUNTIME_DEFAULTS = dict(
     advanced_text=USE_ADVANCED_TEXT,
     advanced_text_hook=USE_ADVANCED_TEXT_ON_HOOK,
     use_dlp_subs=False,
+    use_replay_heatmap=True,
     whisper_model=WHISPER_MODEL,
     whisper_device=WHISPER_DEVICE,
     whisper_compute_type=WHISPER_COMPUTE_TYPE,
@@ -334,6 +344,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="🎬 OpenSource Clipping — AI Auto-Clipper & Teaser Generator",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog='Example: python main.py --url "VIDEO_URL" --layout gaming-split '
+               '--facecam-roi 24:480:400:240 --game-crop 3:4',
     )
 
     # --- Pengaturan utama ---
@@ -380,6 +392,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "--render-height",
         help="Target output height for the render. Use 'source' to match the source video height, or a number (e.g. 1080, 1440).",
     )
+
+    gaming = p.add_argument_group("Gaming split (9:16)")
+    gaming.add_argument("--layout", choices=["standard", "gaming-split"],
+                        help="Show the streamer above a center crop of the gameplay.")
+    gaming.add_argument("--facecam-roi", metavar="auto|X:Y:W:H",
+                        help="Detect a stable side webcam or crop this rectangle in source pixels.")
+    gaming.add_argument("--top-ratio", type=float,
+                        help="Facecam share of the canvas height (0 < fraction < 1). Gameplay gets the rest.")
+    gaming.add_argument("--auto-facecam-height", action="store_true",
+                        help="Match the top panel height to the selected webcam aspect ratio per clip.")
+    gaming.add_argument("--game-crop", choices=["1:1", "3:4"],
+                        help="Center crop of the source before filling the bottom panel.")
 
     # --- Konten & Hook ---
     p.add_argument(
@@ -502,6 +526,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Enable advanced typography on hook",
     )
 
+    p.add_argument(
+        "--no-replay-heatmap",
+        dest="use_replay_heatmap",
+        action="store_false",
+        help="Disable YouTube replay hints for AI clip selection (enabled when available).",
+    )
+
     # --- Whisper ---
     p.add_argument(
         "--use-dlp-subs",
@@ -546,16 +577,44 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="LiteLLM model with provider prefix, e.g. anthropic/claude-sonnet-4-5 (default: LITELLM_MODEL).")
     p.add_argument("--vllm-model", help="vLLM served model/alias (default: VLLM_MODEL or Gemma 4 E2B QAT 4-bit).")
     p.add_argument("--vllm-chunk-transcript", action="store_true",
-                   help="Analyze the full transcript in sections if it exceeds the vLLM context limit.")
+                   help="Legacy alias for --ai-chunk-mode always on any AI provider.")
     p.add_argument("--vllm-shortlist", action="store_true",
                    help="Score candidates across the full transcript, then generate metadata for one winning clip.")
     p.add_argument("--local-base-url", dest="vllm_base_url", help="vLLM service URL, with optional /v1 (default: VLLM_BASE_URL or http://127.0.0.1:8001).")
     p.add_argument("--local-max-tokens", type=int, help="vLLM output token budget (default: VLLM_MAX_TOKENS or 4096).")
     p.add_argument("--local-context-limit", dest="vllm_context_limit", type=int, help="Optional vLLM client context ceiling; cannot increase server capacity.")
     p.add_argument("--local-timeout", dest="vllm_timeout", type=float, help="vLLM request/retry deadline in seconds (default: VLLM_TIMEOUT or 900).")
+    # --- Universal AI provider settings (shared by all analysis providers) ---
+    p.add_argument("--ai-model", help="Unified AI model id; legacy provider model flags still work.")
+    p.add_argument("--ai-chunk-mode", choices=["off", "auto", "always"],
+                   help="Adaptive transcript chunking: off, auto (default; only when needed) or always.")
+    p.add_argument("--ai-strategy", choices=["auto", "full", "shortlist"],
+                   help="Chunk strategy: full metadata per window, shortlist then metadata, or auto.")
+    p.add_argument("--ai-context-window", type=int,
+                   help="Verified model context window in tokens (unknown stays unknown).")
+    p.add_argument("--ai-request-budget", type=int,
+                   help="Operational token cap for one complete request (prompt, schema, output, margin).")
+    p.add_argument("--ai-max-output-tokens", type=int, help="Output token reservation for analysis requests.")
+    p.add_argument("--ai-shortlist-max-tokens", type=int, help="Output budget for shortlist selection requests.")
+    p.add_argument("--ai-chunk-overlap", type=int, help="Approximate overlap tokens between transcript windows.")
+    p.add_argument("--ai-tpm", help="Tokens-per-minute quota (number or 'unlimited').")
+    p.add_argument("--ai-rpm", help="Requests-per-minute quota (number or 'unlimited').")
+    p.add_argument("--ai-tpd", help="Tokens-per-day quota (number or 'unlimited').")
+    p.add_argument("--ai-rpd", help="Requests-per-day quota (number or 'unlimited').")
+    p.add_argument("--ai-concurrency", type=int, help="Concurrent AI requests (default 1).")
+    p.add_argument("--ai-request-timeout", type=float, help="Per-request timeout in seconds.")
+    p.add_argument("--ai-job-timeout", type=float, help="Overall AI job deadline in seconds.")
+    p.add_argument("--ai-resume", action="store_true", help="Resume compatible saved AI checkpoints.")
+    p.add_argument("--ai-profile", help="Named provider/quota profile from clipping/providers/profiles.")
+    p.add_argument("--ai-shortlist-candidates", type=int,
+                   help="Candidate highlights requested per shortlist window.")
+    p.add_argument("--ai-safety-margin", type=int,
+                   help="Extra token safety margin added to every measured request (minimum 0).")
+    p.add_argument("--ai-request-byte-limit",
+                   help="Maximum serialized request bytes (number or 'unlimited'; unknown if unset).")
     p.add_argument(
         "--gemini-fallback-model",
-        help="Gemini fallback model name if main model fails",
+        help="Fallback Gemini model for voiceover scripts and legacy clients. Shared clip analysis stays on the selected model.",
     )
     p.add_argument(
         "--load-gemini-json",
@@ -570,7 +629,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dev-mode",
         action="store_true",
-        help="Enable developer visualization mode for 9:16 tracking (shows stabilization box and dimmed background)",
+        help="Show the 9:16 tracking preview. In Gaming Split, show face detections and both crop regions.",
     )
     p.add_argument(
         "--dev-mode-with-output",
@@ -822,6 +881,17 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
     # Validate: --url is required
     if not args.url:
         parser.error("--url is required.")
+    try:
+        validate_layout(args.layout, args.ratio, args.facecam_roi, args.top_ratio, args.game_crop,
+                        auto_facecam_height=args.auto_facecam_height,
+                        other_camera=args.split_screen or args.camera_switch or args.dynamic_split)
+        if args.layout == "gaming-split" and sum((
+            args.dev_mode, args.dev_mode_with_output, args.dev_mode_with_output_merge,
+        )) > 1:
+            raise ValueError("Gaming Split accepts only one of --dev-mode, --dev-mode-with-output "
+                             "and --dev-mode-with-output-merge.")
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.vllm_shortlist and (args.ai_provider != "vllm" or args.clips != 1):
         parser.error("--vllm-shortlist requires --ai-provider vllm and --clips 1.")
 
@@ -859,14 +929,55 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
                     f"Format yang didukung: {', '.join(valid_exts)}"
                 )
 
+    # Track which unified flags the operator actually typed, so a parser default
+    # never outranks an environment variable or a selected profile.
+    options = dict(vars(args))
+    explicit_ai = set()
+    explicit_legacy_models = set()
+    legacy_model_flags = {
+        "--vllm-model": "vllm", "--litellm-model": "litellm",
+        "--gemini-model": "gemini", "--nvidia-model": "nvidia",
+    }
+    for token in (argv if argv is not None else sys.argv[1:]):
+        if token.startswith("--ai-"):
+            explicit_ai.add(token[2:].split("=", 1)[0].replace("-", "_")[3:])
+        flag = token.split("=", 1)[0]
+        if flag in legacy_model_flags:
+            explicit_legacy_models.add(legacy_model_flags[flag])
+    options["ai_cli_explicit"] = explicit_ai
+    options["ai_legacy_model_explicit"] = explicit_legacy_models
     return build_runtime_config(
-        base_dir=os.getcwd(), url_list=url_list, reuse_source=reuse_source, options=vars(args)
+        base_dir=os.getcwd(), url_list=url_list, reuse_source=reuse_source, options=options
     )
 
 
 def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
                          reuse_source: Path | None = None, environ=None) -> SimpleNamespace:
     """Build a runner namespace from validated, typed inputs, independent of argv."""
+    options = dict(options)
+    ai_fields = (
+        "provider", "model", "chunk_mode", "strategy", "context_window",
+        "request_budget", "max_output_tokens", "shortlist_max_tokens", "chunk_overlap",
+        "tpm", "rpm", "tpd", "rpd", "concurrency", "request_timeout", "job_timeout",
+        "resume", "profile", "shortlist_candidates", "safety_margin", "request_byte_limit",
+    )
+    explicit = {
+        name for name in ai_fields
+        if options.get(f"ai_{name}") is not None
+        and options.get(f"ai_{name}") is not False
+        and options.get(f"ai_{name}") != _RUNTIME_DEFAULTS.get(f"ai_{name}")
+    }
+    explicit.update(options.get("ai_cli_explicit") or ())
+    options["ai_cli_explicit"] = explicit
+    legacy_models = set(options.get("ai_legacy_model_explicit") or ())
+    for provider_name, attr in (
+        ("vllm", "vllm_model"), ("litellm", "litellm_model"),
+        ("gemini", "gemini_model"), ("nvidia", "nvidia_model"),
+    ):
+        value = options.get(attr)
+        if value is not None and value != _RUNTIME_DEFAULTS.get(attr):
+            legacy_models.add(provider_name)
+    options["ai_legacy_model_explicit"] = legacy_models
     args = SimpleNamespace(**{**_RUNTIME_DEFAULTS, **options})
     env = os.environ if environ is None else environ
     outputs_dir = os.path.abspath(os.path.join(base_dir, "outputs"))
@@ -906,6 +1017,11 @@ def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
         cleanup_source=args.cleanup_source,
         jumlah_clip=args.clips,
         pilihan_rasio=args.ratio,
+        layout=args.layout,
+        facecam_roi=args.facecam_roi,
+        top_ratio=args.top_ratio,
+        auto_facecam_height=args.auto_facecam_height,
+        game_crop=args.game_crop,
         download_source_height=args.source_height,
         render_output_height=args.render_height,
         # Konten & Hook
@@ -962,11 +1078,14 @@ def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
         bgm_dir=BGM_DIR,
         # Whisper
         use_dlp_subs=args.use_dlp_subs,
+        use_replay_heatmap=args.use_replay_heatmap,
         whisper_model=args.whisper_model,
         whisper_device=args.whisper_device,
         whisper_compute_type=args.whisper_compute_type,
         # AI
         ai_provider=args.ai_provider,
+        ai_cli_explicit=args.ai_cli_explicit,
+        ai_legacy_model_explicit=args.ai_legacy_model_explicit,
         vllm_chunk_transcript=args.vllm_chunk_transcript or args.vllm_shortlist,
         vllm_shortlist=args.vllm_shortlist,
         api_key_nvidia=env.get("NVIDIA_API_KEY", ""),
@@ -1017,6 +1136,32 @@ def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
         watermark_scale=args.watermark_scale,
     )
 
+    # Resolve unified AI settings before provider-specific parsing so env/profile
+    # provider selection also decides which legacy settings are needed.
+    for name in explicit:
+        value = options.get(f"ai_{name}")
+        if value is not None:
+            setattr(cfg, f"ai_{name}", value)
+    for legacy_name in ("local_max_tokens", "litellm_max_tokens"):
+        value = getattr(args, legacy_name, None)
+        if value is not None:
+            setattr(cfg, legacy_name, value)
+    from clipping.providers.ai_config import attach_ai_settings
+    attach_ai_settings(
+        cfg, environ=env,
+        warn=lambda message: print(f"[AI config] {message}", flush=True),
+    )
+    # Keep the transport model and the unified capability model identical for
+    # every provider (including profile/environment selections and conflicts).
+    if cfg.ai_settings.model:
+        model_attr = {
+            "vllm": "vllm_model", "litellm": "litellm_model",
+            "gemini": "gemini_model", "nvidia": "nvidia_model",
+        }.get(cfg.ai_provider)
+        if model_attr:
+            setattr(cfg, model_attr, cfg.ai_settings.model)
+            setattr(args, model_attr, cfg.ai_settings.model)
+
     # Cache-only reruns need neither a live endpoint nor its former settings.
     if cfg.ai_provider == "vllm" and (not cfg.load_gemini_json or cfg.voiceover):
         from clipping.providers.config import vllm_config_values
@@ -1026,4 +1171,14 @@ def build_runtime_config(*, base_dir: str, url_list: list[str], options: dict,
         vars(cfg).update(litellm_config_values(vars(args), environ=env))
         if environ is not None:
             cfg.litellm_api_key = env.get("LITELLM_API_KEY", "")
+
+    # Provider parsing may be the first place a default model is known.
+    model_attr = {
+        "vllm": "vllm_model", "litellm": "litellm_model",
+        "gemini": "gemini_model", "nvidia": "nvidia_model",
+    }.get(cfg.ai_provider)
+    resolved_model = getattr(cfg, model_attr, None) if model_attr else None
+    if cfg.ai_settings.model is None and resolved_model:
+        cfg.ai_model = resolved_model
+        cfg.ai_settings = replace(cfg.ai_settings, model=resolved_model)
     return cfg

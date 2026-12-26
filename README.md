@@ -45,18 +45,14 @@ Special thanks to our sponsors for supporting this project.
 - 🎁 **Looking for free API credits? [Free Perks]** Daily updated free tiers, promos, and community relay hubs you can claim anytime.
 - ⭐ **Always Free · Mozhenzhen doesn't sell AI services — rankings are purely data-driven** 👉 Check now: [mozhenzhen.com](https://mozhenzhen.com/go/opensource-clipping)
 
-## Starwish
-
-The experimental Starwish agent accepts an attached MP4 or a public video link from YouTube, Google Drive, TikTok or Instagram. Use Studio's `url` and optional `source` fields or the original `youtube_url`. Local Qwen3-4B GGUF via llama.cpp is the default. Operators can [enable Gemini, NVIDIA NIM, vLLM or LiteLLM](extension/agent/starwish/README.md#pilihan-provider-ai). Without manual ranges, the selected model chooses up to 30 non-overlapping highlights from the full transcript (one by default), subject to time and storage. Clips after the third arrive in `clips_extra.zip`. Each clip includes source audio and subtitles when available. Its metadata records rank, source timestamps, title and selection reason. For manual cuts or silent videos, specify one to three intervals.
-
-[Quick start and example requests (Bahasa Indonesia)](extension/agent/starwish/USAGE.md) · [Starwish agent guide](extension/agent/starwish/README.md) · [Python contract and offline checks](extension/agent/starwish/ADAPTER.md)
-
 ---
 
 ## ✨ Features
 
 | Feature | Description |
 |---|---|
+| **[Gaming Mode](#gaming-mode)** | Place the full webcam above a centered gameplay crop. Use a fixed split or match the panel height to the webcam. |
+| **[YouTube replay heatmap](#youtube-replay-heatmap)** | Help the AI spot moments viewers replayed in any layout. Works with YouTube captions and Whisper. |
 | **AI Transcriber** | Word-level transcription using **Faster-Whisper** (multilingual medium) |
 | **AI Content Curator** | Analyzes video transcripts, selects highlights, and generates metadata using Google Gemini, NVIDIA NIM, self-hosted vLLM, or LiteLLM. |
 | **Smart Auto-Framing** | Face-tracking via **[MediaPipe BlazeFace (Short-Range)](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)** with Smooth Pan, Deadzone & anti-jitter algorithms |
@@ -182,28 +178,11 @@ The **Clipping Studio** is a browser-based dashboard hosted for free on **GitHub
 
 > **Note:** The tunnel URL changes each time the notebook restarts. The Studio saves your last URL in `localStorage` for convenience, but you'll need to update it after each new session.
 
+### Managed Studio and HTTP API
+
+For multi-user, self-hosted use, [Managed Studio](docs/managed-studio.md) runs at `/studio/` on a managed server: accounts sign in with an operator-issued access key, upload an MP4 or an approved URL, and track jobs with private downloads. The [managed API](docs/managed-api.md) runs as a separate process with a durable SQLite queue and one worker. An optional [credit sandbox](docs/managed-billing.md) records usage without real payments, and the [operations guide](docs/managed-operations.md) covers backups, restores and rollback. The original Studio keeps using `/api/jobs`.
+
 ---
-
-## Managed Studio and HTTP API
-
-Open [Managed Studio](docs/managed-studio.md) at `/studio/` on the managed
-server. Sign in with your operator-issued access key to upload a video or
-submit an approved URL, choose clip settings, track jobs and download private
-results. The browser interface is in Indonesian and serves all assets locally.
-
-For applications that need private jobs, run the [managed API](docs/managed-api.md)
-as a separate process. It accepts MP4 uploads and operator-approved direct URLs,
-returns a job ID before processing, and serves results to their owner. One worker
-uses the shared Python engine and a durable SQLite queue on a single host.
-Existing Studio clients keep using `/api/jobs`.
-
-The optional [credit sandbox](docs/managed-billing.md) reserves source minutes,
-records usage and estimates per-job costs from operator-supplied test rates.
-It is disabled by default. No real payments are processed.
-
-The [single-host operations guide](docs/managed-operations.md) covers local job
-traces, verified backups, restores to a new directory and version rollback.
-Startup preserves pending jobs if their core version differs from the installed one.
 
 ## Python API
 
@@ -425,9 +404,13 @@ python main.py --help
 | `--ratio`, `-r` | `9:16` | Output aspect ratio (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Preferred source download max height (`max`, `1080`, `1440`, `2160`, etc.) |
 | `--ai-provider` | `gemini` | AI provider for analysis (`gemini`, `nvidia`, `vllm`, or `litellm`). See [provider settings](docs/providers.md). |
+| `--ai-chunk-mode` | `auto` | All layouts and providers. `auto` splits when needed, `always` splits when possible, and `off` keeps the transcript whole. `--vllm-chunk-transcript` aliases `always`. |
+| `--ai-strategy` | `auto` | `full` generates metadata per window. `shortlist` ranks candidates across windows before generating metadata for selected clips. |
+| `--ai-request-budget` | — | Total tokens per request including instructions, schema, output reserve and margin. See [profiles and quotas](docs/providers.md#universal-ai-pipeline). |
+| `--ai-resume` | off | Resume a compatible analysis from `ai_checkpoint.json`. Some profiles enable this by default. |
 | `--litellm-model` | `LITELLM_MODEL` | LiteLLM model name with provider prefix (e.g. `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Model name for NVIDIA NIM API (e.g. `deepseek-ai/deepseek-v3`). |
-| `--render-height` | `1080` | Target render output height (`1080`, `1440`, `2160`, `source`) |
+| `--render-height` | `1080` | Short edge of the output in pixels (`1080`, `1440`, `2160`, or `source` to use the source height) |
 | `--video-bitrate` | `auto` | Target video bitrate (e.g. 8M, 12M, auto). 'auto' scales based on resolution. |
 | `--video-sharpen` | — | Apply a subtle sharpening filter for clearer output. |
 | `--video-cq` | `23` | NVENC CQ quality target (lower is sharper). [Range: 15-20 (Ultra Sharp), 21-25 (Standard), 26-50 (Blurry)] |
@@ -458,9 +441,10 @@ python main.py --help
 | `--advanced-text` | `False` | Enable kinetic typography (word scaling & animation) |
 | `--advanced-text-hook` | `False` | Enable kinetic typography specifically on the hook teaser |
 | `--use-dlp-subs` | — | Use YouTube's built-in subtitles to speed up process (skips Whisper if found) |
+| `--no-replay-heatmap` | — | Disable YouTube replay hints and select highlights from the transcript alone. |
 | `--face-detector` | `mediapipe` | AI model for face tracking (`mediapipe` or `yolo`) |
 | `--box-face-detection` | `False` | Draw yellow bounding boxes for tracking debug |
-| `--dev-mode` | `False` | **[Experimental]** Enable 16:9 context visualization for 9:16 tracking/stabilization process |
+| `--dev-mode` | `False` | Preview 9:16 tracking on the source. In [Gaming Mode](#gaming-mode), inspect face detections and both crops. |
 | `--dev-mode-with-output` | `False` | **[Experimental]** Generates both the final production video and the dev dashboard video simultaneously. |
 | `--dev-mode-with-output-merge` | `False` | **[Experimental]** Generates a merged ultrawide side-by-side video of the final output and the dev dashboard with boxed framing (v0.9.3). |
 | `--track-lines` | `False` | Draw crosshair tracking lines extending from the face box to the boundaries |
@@ -470,8 +454,13 @@ python main.py --help
 | `--whisper-device` | `auto` | Whisper device (`cuda`, `cpu`, `auto`) |
 | `--whisper-compute-type` | `float16` | Whisper uses FP16 on CUDA and falls back to INT8 on CPU. You can also select `float32` or `int8`. |
 | `--gemini-model` | `gemini-3-flash-preview` | Gemini model name |
-| `--gemini-fallback-model` | `gemini-2.5-flash` | Gemini fallback model name if main model fails |
+| `--gemini-fallback-model` | `gemini-2.5-flash` | Fallback model for Gemini voiceover scripts and legacy clients. Shared clip analysis stays on the selected model. |
 | `--load-gemini-json` | `False` | Load the saved `gemini_response.json` from the output directory to bypass the Gemini API call |
+| `--layout` | `standard` | Use `gaming-split` for [Gaming Mode](#gaming-mode) in a 9:16 video |
+| `--facecam-roi` | `auto` | Detect a stable webcam near either side or provide `x:y:width:height` in source pixels |
+| `--top-ratio` | `0.35` | Facecam share of the output height, between 0 and 1 exclusive. Gameplay gets the rest. |
+| `--auto-facecam-height` | Off | Match the panel height to the webcam aspect ratio on each clip. Keeps the manual percentage. |
+| `--game-crop` | `1:1` | Center crop the gameplay to `1:1` or `3:4` before fitting the lower panel |
 | `--split-screen` | `False` | Enable split-screen mode for podcasts (9:16 only, requires `HF_TOKEN`). Supports 3+ speakers across multiple scenes |
 | `--dynamic-split` | `False` | Automatically switch between full-screen and split-screen based on activity (requires `--split-screen`) |
 | `--split-trigger` | `diarization` | Trigger for splitting: `diarization` (audio-based) or `face` (visual count) |
@@ -507,6 +496,30 @@ OpenSource Clipping supports **5 output aspect ratios**. All vertical/square rat
 
 > [!NOTE]
 > When using `16:9` output with a non-16:9 source (e.g., vertical video), the system applies **letterboxing** (black bars) to preserve the original proportions instead of stretching.
+
+## YouTube replay heatmap
+
+When you download a YouTube video, the AI gets up to eight replay peaks alongside the transcript. YouTube's **Most replayed** labels take priority when available. The scores show relative replay intensity within that video. The AI still chooses the start and end of each clip using the surrounding dialogue.
+
+This works in every layout, even with `--no-subs`. Missing or invalid heatmaps, local or reused MP4s and other platforms keep the transcript-only workflow. Reusing cached AI results skips selection entirely.
+
+To disable replay hints, turn off **YouTube replay heatmap** in Web Studio, set `USE_REPLAY_HEATMAP = False` in the notebook, or pass `use_replay_heatmap=False` to `ClipRequest`. The equivalent CLI command is
+
+```bash
+python main.py --url "https://www.youtube.com/watch?v=xn62VNS-IsM" --no-replay-heatmap
+```
+
+## Gaming Mode
+
+**Gaming Split** creates a 9:16 clip with the webcam above centered gameplay. By default, it detects the webcam, splits the height **35/65** and starts with a **1:1** gameplay crop. This command fits the top panel to the webcam instead.
+
+```bash
+python main.py --url "VIDEO_URL" --clips 1 --layout gaming-split --auto-facecam-height
+```
+
+**[Gaming Mode guide](docs/GAMING_MODE.md)** · [Kaggle notebook](notebooks/opensource-clipping-gaming.ipynb)
+
+Compare **1:1 and 3:4** on MiawAug and iShowSpeed clips, try manual splits and inspect face detection in Dev Mode.
 
 ## 🎙️ Podcast Modes
 

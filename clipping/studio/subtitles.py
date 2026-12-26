@@ -64,6 +64,8 @@ def buat_file_ass(
     gunakan_advanced=True,
     get_x_func=None,
     source_dim=None,
+    *,
+    gaming_split_y=None,
 ):
     """
     Build and write an Advanced SubStation Alpha (ASS) subtitle file for a video clip.
@@ -79,6 +81,7 @@ def buat_file_ass(
         gunakan_advanced (bool, optional): Whether to use advanced positioning and animations. Defaults to True.
         get_x_func (callable, optional): A function taking a timestamp and returning the X-coordinate for dynamic tracking.
         source_dim (tuple, optional): Source video dimension tuple `(width, height)`.
+        gaming_split_y (int, optional): Webcam/gameplay boundary in output pixels.
 
     Returns:
         None
@@ -130,6 +133,11 @@ def buat_file_ass(
     font_sz, align, margin_v, margin_lr = render_layout_core.caption_layout(
         rasio, play_res_y, font_size=size, align=alignment, margin=bottom,
     )
+    # Only a real split supplies a boundary. Center the whole caption at that
+    # height, leaving room for the text even for extreme manual panel sizes.
+    split_caption = gaming_split_y is not None and 0 < gaming_split_y < play_res_y
+    if split_caption:
+        align, margin_v = 5, 0
 
     header = (
         f"[Script Info]\n"
@@ -150,6 +158,11 @@ def buat_file_ass(
         return os.path.exists(path) and os.path.getsize(path) > min_valid_size
 
     if not pakai_advanced:
+        placement = ""
+        if split_caption:
+            half = (font_sz + 1) // 2
+            center_y = max(half, min(gaming_split_y, play_res_y - half))
+            placement = rf"{{\pos({play_res_x // 2},{center_y})}}"
         with open(nama_file_ass, "w", encoding="utf-8") as f:
             f.write(header)
             for seg in data_segmen:
@@ -180,7 +193,7 @@ def buat_file_ass(
                                     )
 
                         f.write(
-                            f"Dialogue: 0,{fmt_time(w_s)},{fmt_time(w_e)},Default,,0,0,0,,{' '.join(text_parts)}\n"
+                            f"Dialogue: 0,{fmt_time(w_s)},{fmt_time(w_e)},Default,,0,0,0,,{placement}{' '.join(text_parts)}\n"
                         )
         return
 
@@ -214,6 +227,7 @@ def buat_file_ass(
 
     max_line_width = play_res_x - (margin_lr * 2)
     line_spacing = 15
+    anchor = 5 if split_caption else 2
     with open(nama_file_ass, "w", encoding="utf-8") as f:
         f.write(header)
         for seg in data_segmen:
@@ -226,18 +240,20 @@ def buat_file_ass(
             windows = list(subtitle_core.karaoke_windows(times, seg_s, seg_e)) if pakai_karaoke else times
             lines = list(typography_core.wrap_words(measure_words(seg["words"]), max_line_width))
             stack_height = sum(line.height for line in lines) + (len(lines) - 1) * line_spacing
-            if rasio == "split":
+            if split_caption:
+                current_y = max(0, min(gaming_split_y - stack_height / 2, play_res_y - stack_height))
+            elif rasio == "split":
                 current_y = (play_res_y - stack_height) / 2
             else:
                 current_y = play_res_y - margin_v - stack_height
 
             for line in lines:
                 center = play_res_x / 2
-                if get_x_func and cfg.dev_mode and source_dim:
+                if not split_caption and get_x_func and cfg.dev_mode and source_dim:
                     ref = max(0, windows[line.first_index][0]) + start_clip
                     center = get_x_func(ref) * (play_res_x / source_dim[0])
                 start_x = center - line.width / 2
-                line_y = current_y + line.height
+                line_y = current_y + (line.height / 2 if split_caption else line.height)
                 for box, offset in line.words:
                     x, y = int(start_x + offset + box.width / 2), int(line_y)
                     begin, stop = windows[box.index]
@@ -253,6 +269,6 @@ def buat_file_ass(
                             color = rf"\c{warna_khusus}"
                         pos, tags = typography_core.plain_tags(style, x, y, rise=30, delay_ms=start_ms)
 
-                    event = rf"{{\an2{pos}{style.font_tag()}{color}{tags}}}{box.text}"
+                    event = rf"{{\an{anchor}{pos}{style.font_tag()}{color}{tags}}}{box.text}"
                     f.write(f"Dialogue: 0,{fmt_time(seg_s)},{fmt_time(seg_e)},Default,,0,0,0,,{event}\n")
                 current_y += line.height + line_spacing

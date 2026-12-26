@@ -3,11 +3,15 @@
 const el = id => document.getElementById(id);
 const text = (id, value) => { el(id).textContent = value; };
 const show = (id, visible) => { el(id).hidden = !visible; };
-const statuses = { queued: 'Mengantre', running: 'Diproses', completed: 'Selesai',
-  partial: 'Sebagian', cancelled: 'Dibatalkan', failed: 'Gagal' };
-const stages = { queue: 'Mengantre', source: 'Memeriksa sumber', configure: 'Menyiapkan job',
+const statuses = {
+  queued: 'Mengantre', running: 'Diproses', completed: 'Selesai',
+  partial: 'Sebagian', cancelled: 'Dibatalkan', failed: 'Gagal'
+};
+const stages = {
+  queue: 'Mengantre', source: 'Memeriksa sumber', configure: 'Menyiapkan job',
   download: 'Video', transcribe: 'Transkripsi', analyze: 'Analisis', metadata: 'Metadata',
-  prepare: 'Menyiapkan media', render: 'Render', finalize: 'Menyimpan hasil', done: 'Selesai' };
+  prepare: 'Menyiapkan media', render: 'Render', finalize: 'Menyimpan hasil', done: 'Selesai'
+};
 const messages = {
   INSUFFICIENT_CREDITS: 'Kredit uji tidak cukup untuk durasi video atau batas reservasi URL.',
   STUDIO_NOT_INCLUDED: 'Akun marketplace tidak memiliki akses Studio.',
@@ -256,6 +260,24 @@ el('local').onclick = () => mode(false);
 el('remote').onclick = () => mode(true);
 el('minus').onclick = () => el('count').stepDown();
 el('plus').onclick = () => el('count').stepUp();
+function updateLayout() {
+  const portrait = el('create').elements.ratio.value === '9:16';
+  show('portrait-layout', portrait);
+  el('gaming').disabled = el('gaming').hidden = !portrait || el('layout').value !== 'gaming-split';
+  const face = el('top-percent');
+  face.disabled = el('height-mode').value === 'auto';
+  if (face.disabled) {
+    text('gaming-share', 'Tinggi mengikuti webcam di setiap klip. Gameplay mengisi sisanya.');
+    return;
+  }
+  text('gaming-share', face.value && face.validity.valid
+    ? `Facecam ${face.valueAsNumber}% · Gameplay ${100 - face.valueAsNumber}%` : '');
+}
+el('top-percent').oninput = updateLayout;
+el('height-mode').onchange = updateLayout;
+el('layout').onchange = updateLayout;
+for (const ratio of el('create').elements.ratio) ratio.onchange = updateLayout;
+updateLayout();
 el('subtitles').onchange = () => { el('use_karaoke_effect').disabled = !el('subtitles').checked; };
 el('file').onchange = () => {
   text('filename', el('file').files[0]?.name || 'Pilih atau seret video ke sini');
@@ -267,6 +289,14 @@ el('create').onsubmit = async event => {
   if (busy) return;
   const file = el('file').disabled ? null : el('file').files[0];
   const options = { max_clips: Number(el('count').value), aspect_ratio: el('create').elements.ratio.value };
+  if (!el('gaming').disabled) {
+    options.layout = 'gaming-split';
+    options.facecam_roi = el('facecam').value.trim() || 'auto';
+    options.auto_facecam_height = el('height-mode').value === 'auto';
+    const percent = el('top-percent').valueAsNumber;
+    if (Number.isInteger(percent) && percent > 0 && percent < 100) options.top_ratio = percent / 100;
+    options.game_crop = el('game-crop').value;
+  }
   for (const input of el('create').querySelectorAll('[type=checkbox]')) {
     options[input.id] = !input.disabled && input.checked;
   }

@@ -35,6 +35,8 @@ Qwen mengurutkan momen menurut peringkat dan menyaring bagian yang tumpang tindi
 
 ### Menggunakan tautan publik
 
+Saat memilih klip YouTube secara otomatis, AI mempertimbangkan bagian yang sering diputar ulang bersama transkrip YouTube atau Whisper. Jika heatmap tidak tersedia, AI memakai transkrip saja. Tambahkan `"use_replay_heatmap": false` untuk mematikannya. Rentang manual dan hasil yang dipakai ulang tetap mengikuti waktu yang sudah ditentukan.
+
 Ganti lampiran video utama dengan `url`. Contoh ini meminta satu highlight dari YouTube dengan pengaturan bawaan.
 
 ```json

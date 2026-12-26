@@ -398,6 +398,22 @@ test('switching language updates text, attributes, dates and selectors without a
   assert.equal(provider.value, 'vllm');
 });
 
+test('YouTube replay context defaults on and can be disabled independently of captions', async () => {
+  const h = createHarness();
+  h.runPage('new-job.html');
+  assert.match(h.element('toggles-container').innerHTML, /id="toggle-use_replay_heatmap"[^>]*checked/);
+  h.api.setBackendUrl('https://tunnel.example');
+  h.api.checkConnection = async () => {};
+  h.element('input-url').value = 'https://www.youtube.com/watch?v=xn62VNS-IsM';
+  h.element('toggle-use_dlp_subs').checked = true;
+  h.element('toggle-use_replay_heatmap').checked = false;
+  let sent;
+  h.api.createJob = async payload => { sent = payload; return { id: 'job1' }; };
+  await vm.runInContext('handleSubmit({ preventDefault() {} })', h.context);
+  assert.equal(sent.use_replay_heatmap, false);
+  assert.equal(sent.use_dlp_subs, true);
+});
+
 test('validation and in-flight client errors translate again when the language changes', async () => {
   const h = createHarness();
   h.runPage('new-job.html');

@@ -20,13 +20,13 @@ from extension.agent.starwish.prepare_core import GENERATED, MODULES, build_full
 CORE = SOURCE.parents[3] / "clipping"
 
 
-def _workspace_config(install):
-    # Unlike the generated *_core modules, the installer downloads config.py
+def _workspace_module(install, relative="config.py"):
+    # Unlike the generated *_core modules, the installer downloads these files
     # from a fixed revision. Read that exact blob without fetching anything.
     revision = re.search(r"^project_url=\S+/([0-9a-f]{40})/clipping$", install, re.MULTILINE)
     assert revision, "Expected a pinned Studio revision in install_render.sh"
     return subprocess.check_output(
-        ["git", "cat-file", "blob", f"{revision[1]}:clipping/config.py"],
+        ["git", "cat-file", "blob", f"{revision[1]}:clipping/{relative}"],
         cwd=CORE, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
     ).replace(b"\r\n", b"\n")
 
@@ -34,7 +34,7 @@ def _workspace_config(install):
 def test_workspace_config_matches_live_caption_and_whisper_settings(tmp_path):
     from clipping import config
 
-    content = _workspace_config((SOURCE / "install_render.sh").read_text(encoding="utf-8"))
+    content = _workspace_module((SOURCE / "install_render.sh").read_text(encoding="utf-8"))
     pins = (SOURCE / "clipping_core.sha256").read_text(encoding="ascii").splitlines()
     assert [hashlib.sha256(content).hexdigest(), "config.py"] in [line.split() for line in pins]
     path = tmp_path / "config.py"
@@ -186,10 +186,7 @@ assert "clipping" not in sys.modules
         digest, relative = line.split()
         if profile == "manual" and relative.startswith(("providers/", "metadata.py")):
             continue
-        if relative == "config.py":
-            content = _workspace_config(install)
-        else:
-            content = (CORE / relative).read_bytes().replace(b"\r\n", b"\n")
+        content = _workspace_module(install, relative)
         assert hashlib.sha256(content).hexdigest() == digest, relative
         target = workspace / "clipping" / relative
         target.parent.mkdir(parents=True, exist_ok=True)

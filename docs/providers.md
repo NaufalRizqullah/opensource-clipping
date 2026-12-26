@@ -1,8 +1,120 @@
 # AI providers
 
-The application supports `gemini` (default), `nvidia`, and `vllm`. vLLM is a separate, self-hosted model server; installing the application installs its HTTP client, not the model server. Ollama is deferred.
+The application supports `gemini` (default), `nvidia`, `vllm`, and `litellm`. vLLM is a separate, self-hosted model server; installing the application installs its HTTP client, not the model server. Ollama is deferred.
 
-For the experimental single-GPU Kaggle setup, start with [Gemma 4 Q4 on Kaggle](KAGGLE_VLLM.md) and its [notebook](../notebooks/kaggle-vllm-gemma4.ipynb), or enable `START_LOCAL_VLLM=True` in the [regular Studio notebook](../notebooks/kaggle-studio-server.ipynb). Both notebooks prepare Python 3.12 separately when the kernel is Python 3.13. The supplied T4 log confirms the dedicated notebook completed one short-transcript evaluation after the attention workaround, with one returned clip and no metadata warnings. The new combined Studio flow, full video pipeline and regression suite still need validation in Kaggle. No tests, dependency installation, or inference were run on the development PC, as requested.
+## Universal AI pipeline
+
+vLLM, Gemini, NVIDIA NIM and LiteLLM share one transcript pipeline for normalization, token-aware
+window planning, shortlist and global ranking, metadata generation, schema and
+timestamp validation, quota scheduling, bounded recovery, and resumable
+checkpoints. Provider adapters keep only transport and model-specific details, so
+a small context window or a strict TPM quota no longer requires a provider-specific
+workaround.
+
+### Unified settings
+
+| CLI | Environment | Default | Meaning |
+|---|---|---|---|
+| `--ai-provider` | `AI_PROVIDER` | `gemini` | `gemini`, `nvidia`, `vllm` or `litellm` |
+| `--ai-model` | `AI_MODEL` | provider model | Unified model ID. An explicit unified flag wins over a legacy model flag. |
+| `--ai-chunk-mode` | `AI_CHUNK_MODE` | `auto` | `off`, `auto` (chunk only when the whole request does not fit) or `always` |
+| `--ai-strategy` | `AI_STRATEGY` | `auto` | `full`, `shortlist` or `auto` (full for one request, shortlist when chunked) |
+| `--ai-context-window` | `AI_CONTEXT_WINDOW` | unknown | Verified model context window in tokens |
+| `--ai-request-budget` | `AI_REQUEST_BUDGET` | unset | Operational cap for one complete request |
+| `--ai-max-output-tokens` | `AI_MAX_OUTPUT_TOKENS` | provider value / `2048` | Output reservation for analysis |
+| `--ai-shortlist-max-tokens` | `AI_SHORTLIST_MAX_TOKENS` | `512` | Output budget for shortlist selection |
+| `--ai-chunk-overlap` | `AI_CHUNK_OVERLAP` | `300` | Approximate overlap tokens between windows |
+| `--ai-tpm`, `--ai-rpm` | `AI_TPM`, `AI_RPM` | unknown | Per-minute token/request quotas |
+| `--ai-tpd`, `--ai-rpd` | `AI_TPD`, `AI_RPD` | unknown | Per-day token/request quotas |
+| `--ai-concurrency` | `AI_CONCURRENCY` | `1` | Reserved for future parallelism. Requests run sequentially. |
+| `--ai-request-timeout` | `AI_REQUEST_TIMEOUT` | provider timeout | Per-request timeout |
+| `--ai-job-timeout` | `AI_JOB_TIMEOUT` | unset | Overall deadline for the AI job |
+| `--ai-resume` | `AI_RESUME` | `false` | Resume a compatible checkpoint |
+| `--ai-profile` | `AI_PROFILE` | unset | Named profile from `clipping/providers/profiles/` |
+| `--ai-shortlist-candidates` | `AI_SHORTLIST_CANDIDATES` | `3` | Maximum candidates selected per window |
+| `--ai-safety-margin` | `AI_SAFETY_MARGIN` | `64` | Minimum token margin. The planner also reserves at least 2% |
+| `--ai-request-byte-limit` | `AI_REQUEST_BYTE_LIMIT` | unknown | Byte ceiling for the serialized messages and schema |
+
+### Choosing a mode
+
+All layouts use the same analysis settings. Transcript windows retain absolute video timestamps. YouTube replay hints are restricted to each window. Without replay data, analysis uses the transcript alone.
+
+```bash
+# Let the planner decide when to split.
+python main.py --url "VIDEO_URL" --ai-provider gemini --clips 3
+
+# Force windows and rank several candidates per window before generating metadata.
+python main.py --url "VIDEO_URL" --ai-provider nvidia --ai-chunk-mode always --ai-strategy shortlist --clips 3
+
+# Apply the example Groq budget to a gaming video. Check your actual account limits.
+python main.py --url "VIDEO_URL" --ai-profile groq-gpt-oss-120b --layout gaming-split --ratio 9:16 --auto-facecam-height --clips 3
+
+# Keep the transcript whole. Fail if the full request exceeds a known limit.
+python main.py --url "VIDEO_URL" --ai-provider vllm --ai-chunk-mode off --ai-strategy full
+```
+
+`--vllm-chunk-transcript` maps to `--ai-chunk-mode always` for all four providers. An explicit `--ai-chunk-mode` takes priority. `--vllm-shortlist` retains its one-clip vLLM restriction. Use `--ai-strategy shortlist` for any provider and clip count. A short transcript may only support one valid window.
+
+Precedence is explicit CLI > environment > selected profile > defaults. Quotas
+accept a positive number or `unlimited`; an unknown limit stays unknown and is
+never replaced by an invented number. `--vllm-chunk-transcript`, `--vllm-shortlist`,
+`--local-max-tokens`, `--litellm-model`, `--vllm-model`, `--gemini-model` and
+`--nvidia-model` keep working and translate into the unified settings. A conflict
+with an explicit `--ai-*` flag is reported instead of silently reinterpreting the
+operator's choice.
+
+Requests are sequential by default. `--ai-concurrency` is validated and recorded,
+but the current orchestrator still issues provider calls one at a time so quota
+accounting and checkpoints stay consistent across windows and videos.
+
+Example for an 8000 TPM free tier:
+
+```bash
+python main.py --url "VIDEO_URL" --clips 3 \
+  --ai-provider litellm --ai-model groq/openai/gpt-oss-120b \
+  --ai-request-budget 6000 --ai-tpm 8000 \
+  --ai-max-output-tokens 2048 --ai-shortlist-max-tokens 512 \
+  --ai-chunk-overlap 300 --ai-job-timeout 7200 --ai-resume
+```
+
+See [AI provider migration](AI_PROVIDER_MIGRATION.md) for the legacy-to-unified
+mapping and [example profiles](../clipping/providers/profiles).
+
+### Budgeting, recovery and checkpoints
+
+Each stage measures the complete serialized request: system prompt, instructions,
+transcript, schema, message formatting, reasoning reservation, output reservation
+and a safety margin. The planning bound is the smallest *known* value among the
+context window, the operational request budget and the applicable single-request
+quota. TPM is never treated as the context window.
+
+Recovery follows the underlying status code, not the SDK exception class:
+
+| Failure | Action |
+|---|---|
+| 400 context overflow | Split the window and replan (bounded) |
+| 413 / request too large | Split or reduce; the identical payload is never retried |
+| 429 temporary quota | Bounded exponential backoff with jitter and `Retry-After` |
+| Daily quota exhausted | Save a checkpoint and stop with a resumable status |
+| 400 invalid output cap, 401/403, invalid model | Fail fast with a configuration error |
+| 5xx / network / timeout | Bounded retry within the job deadline |
+| Invalid JSON, schema or truncation | Bounded repair or replan |
+
+Groq can wrap a 413 as a `RateLimitError`; the wrapped status and error code are
+inspected first. SDK retries are disabled where the shared orchestrator retries
+(`num_retries=0` for LiteLLM), so retry loops never stack.
+
+`ai_checkpoint.json` is written atomically beside the legacy
+`gemini_response.json` cache. Its cache key includes the transcript hash,
+provider/model, prompt and schema version, strategy, generation settings and
+window boundaries; incompatible checkpoints are ignored. `ai_run_meta.json`
+records the provider, model, resolved limits, token estimates and usage, window
+coverage, retries, waits, errors and the final clip count. It never contains API
+keys, hidden reasoning or transcript text. `--load-gemini-json` keeps its legacy
+cache-only behavior. There is no automatic provider switching or paid fallback.
+
+
+For the experimental single-GPU Kaggle setup, start with [Gemma 4 Q4 on Kaggle](KAGGLE_VLLM.md) and its [notebook](../notebooks/kaggle-vllm-gemma4.ipynb), or enable `START_LOCAL_VLLM=True` in the [regular Studio notebook](../notebooks/kaggle-studio-server.ipynb). Both notebooks prepare Python 3.12 separately when the kernel is Python 3.13. The supplied T4 log confirms the dedicated notebook completed one short-transcript evaluation after the attention workaround, with one returned clip and no metadata warnings. The new combined Studio flow, full video pipeline and regression suite still need validation in Kaggle. Offline tests cannot verify a live Kaggle deployment.
 
 ## Configuration
 
@@ -118,7 +230,7 @@ For an existing vLLM server, choose `AI_PROVIDER = "vllm"`, leave local startup 
 
 For a server in the same notebook, also set `START_LOCAL_VLLM = True` before installing dependencies. This skips installation into the kernel. After credentials are configured, run **Prepare** to check the GPU, select temporary storage, bootstrap Python 3.12, and install the application with CPU Torch and vLLM into separate environments using the existing helpers. Run **Start/Eval** to start the configured model and evaluate one short transcript. Clipping stays blocked until both steps succeed. The preset has the same experimental Linux/GPU restrictions as the [Kaggle vLLM guide](KAGGLE_VLLM.md); actual execution in these two notebooks still needs Kaggle/Colab validation.
 
-The pipeline forwards the selected provider and cookie file as separate process arguments. For vLLM it enables `--vllm-chunk-transcript` to handle long transcripts in windows. Local hosting forces Whisper to CPU/int8 so it does not compete with the server for GPU memory. The application runs through its isolated interpreter, while Gemini and external-server mode use the notebook's Python environment. Existing application Python/dependency requirements still apply to those modes.
+The pipeline forwards the selected provider and cookie file as separate process arguments. Quick Start, Lib and the gaming notebook expose `AI_CHUNK_MODE`, `AI_STRATEGY`, `AI_REQUEST_BUDGET` and `AI_RESUME`. Studio offers the same three chunking modes under **AI & Whisper**. Local hosting forces Whisper to CPU/int8 so it does not compete with the server for GPU memory. The application runs through its isolated interpreter, while Gemini and external-server mode use the notebook's Python environment. Existing application Python/dependency requirements still apply to those modes.
 
 Environment credentials take priority over Secrets, missing optional keys are tolerated, and only Gemini requires `GOOGLE_API_KEY`. Local vLLM generates an internal key in memory when none is available, retaining it across cell reruns without printing it or writing it to `.env`. The existing Gemini `.env` workflow is preserved.
 
@@ -126,23 +238,23 @@ For another video with the same server, rerun only the cookie/pipeline cells. Se
 
 ## Request and failure behavior
 
-- Gemini keeps its Developer API `v1beta` route, schema dialect, retry policy and fallback model. NVIDIA keeps its NIM request fields, SDK retry defaults and existing Gemini fallback. The OpenAI SDK is now a main dependency, fixing the previously missing NIM import.
+- Gemini uses the Developer API `v1beta` route. NVIDIA uses NIM guided JSON and requires `NVIDIA_API_KEY`. The shared pipeline retries within the selected provider and model. The legacy Python interfaces retain their original fallback behavior when used without unified settings.
 - vLLM never falls back to a cloud provider. Local CLI voiceover script generation follows vLLM; cloud voiceover remains Gemini. Studio does not expose voiceover. `edge-tts`, Pexels and downloads still use the network.
 - The client checks `/v1/models`, then calls `/tokenize` with the same chat messages and thinking setting as generation. Prompt tokens **plus output budget** must fit the smallest available server/client context limit. It fails clearly if no reliable limit is available; it does not silently truncate the transcript.
 - Generation uses `response_format: json_schema` with a `{"clips": [...]}` object. Complete thinking/fence wrappers can be removed before strict schema validation. The public analysis result remains a list.
 - Timestamp validation covers clip, hook, montage, keep-segment and B-roll bounds. Clips must be 20–179 seconds, within the transcript, and non-overlapping. Invalid timestamps are rejected rather than silently changed. Fewer valid clips are allowed with an explicit count message; empty output fails.
-- There are at most three attempts across transient failures and invalid-output repair. Authentication, missing model, connection refusal, context overflow and `finish_reason=length` fail without repeated inference. SDK retries are disabled for vLLM so the application budget is not multiplied. Probe/tokenization requests have shorter timeouts within the overall budget.
+- Each request allows up to three attempts for temporary failures and invalid output. Context overflow, HTTP 413 and truncation trigger bounded replanning when chunking is enabled. Authentication and configuration failures stop the run.
 - Clients do not follow redirects or inherit HTTP proxy environment settings. Use a directly reachable private endpoint or an operator-managed reverse proxy that exposes both `/v1` and `/tokenize`. Basic URL checks reject embedded credentials, query strings, literal metadata/link-local targets and unsupported schemes; these checks are not a DNS allowlist. Only trusted operators choose endpoints.
 
 The raw result cache remains `outputs/<job>/gemini_response.json` for compatibility. `ai_run_meta.json` records local model, attempts, token usage, duration and cache reuse without transcript text. A content hash ties successful provenance to the saved cache; a failed rerun cannot claim an older result. Historical cloud runs have unknown actual model/provider where no instrumentation exists; the file does not guess the outcome of internal fallbacks. Bypass AI requires an existing cache and fails if it is missing.
 
 ## When a transcript exceeds the context limit
 
-An 8,192-token server with **Output token limit** set to 2,048 has room for 6,144 input tokens, including the analysis instructions and chat template. For example, if Studio reports a 53,459-token prompt, the complete request needs 55,507 tokens. Reducing the output budget alone cannot fit that transcript.
+The planner reserves room for the instructions, chat template, response schema, output, any reasoning allowance and a safety margin. A vLLM server can lower the configured ceiling through `/v1/models` or `/tokenize`. If the full prompt exceeds the budget, `auto` measures a compact selection request separately. Every window must fit, and all windows must complete before the run succeeds.
 
-For one highlight, the Kaggle video test runs `--ai-provider vllm --clips 1 --vllm-shortlist`. Each window receives its transcript and a menu of candidate intervals in source-video seconds. The model returns a candidate number and score with an output budget of at most 128 tokens. Once every window succeeds, the highest-scoring candidate advances. Two requests generate editing and publishing details for that interval. The client validates the merged clip, including nested timestamps, before returning it. The report records `strategy: shortlist`. The choice is limited to the offered intervals.
+`shortlist` offers caption-aligned intervals with absolute timestamps. The model picks interval numbers and scores. The pipeline ranks the candidates across windows, skips overlapping picks, and generates editing and publishing metadata for the selected excerpts. If one candidate fails validation, the next eligible candidate can still be used. `full` instead requests complete metadata for each window.
 
-For one or more clips, `--ai-provider vllm --vllm-chunk-transcript` retains full metadata generation per window. A fitting prompt takes one request. When the initial prompt exceeds the limit, the client groups complete timestamped entries into overlapping windows and measures the actual model input for each. Each window proposes clips using absolute video timestamps. After all windows succeed, candidates are ordered by the model's viral score, with earlier timestamps breaking ties, and overlapping clips are excluded. A failed window fails the run. The timeout covers the entire analysis, and the output budget applies separately to each request.
+The CLI shares quota reservations across videos in one batch for the same provider and model. Other processes and independent jobs have separate counters. Check `ai_run_meta.json` for the actual strategy, request sizes, waits, coverage and clip count. `--ai-resume` verifies checkpoint compatibility using the transcript, model, instructions, replay context, schema, settings and window identifiers.
 
 When requesting one clip from a chunked transcript, a duration error can trigger a retry on the same window. The client finds a caption start near the proposed moment and offers up to 12 caption endings within the configured duration limits. The model sees the surrounding captions and regenerates the clip metadata for its chosen ending. The client verifies that choice and every nested timestamp before counting the window as complete. If the captions offer no valid ending or the focused prompt exceeds the context budget, the original window repair remains available within the same attempt limit. Rejected durations and their proposed timestamps appear in `ai_run_meta.json` under `failures`.
 

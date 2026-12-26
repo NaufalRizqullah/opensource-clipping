@@ -1,0 +1,12 @@
+{
+  "name": "gemini-default",
+  "provider": "gemini",
+  "model": "gemini-3-flash-preview",
+  "chunk_mode": "auto",
+  "strategy": "auto",
+  "max_output_tokens": 2048,
+  "shortlist_max_tokens": 512,
+  "chunk_overlap": 300,
+  "resume": true,
+  "notes": "Gemini uses its own configured model/account limits; add context_window, tpm, rpm, tpd and rpd only with values verified for your account."
+}

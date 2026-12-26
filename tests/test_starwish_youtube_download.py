@@ -82,6 +82,22 @@ def test_only_public_media_and_cues_leave_the_tool(downloader, monkeypatch, tmp_
     downloader.fetch(video_id, "skip", verification)
     assert {p.name for p in verification.iterdir()} == {video_id + ".parts.json", video_id + ".0000.part"}
 
+    # Replay hints are independent of the subtitle source. Never pass through arbitrary fields.
+    original = YDL.extract_info
+    def with_replay(self, *args, **kwargs):
+        return dict(original(self, *args, **kwargs), heatmap=[
+            dict(start_time=10, end_time=30, value=.95, url="private", note="not for the model"),
+        ])
+    monkeypatch.setattr(YDL, "extract_info", with_replay)
+    for enabled in (True, False):
+        out = tmp_path / f"replay-{enabled}"
+        out.mkdir()
+        downloader.fetch(video_id, "skip", out, use_replay_heatmap=enabled)
+        path = out / "replay.json"
+        assert path.exists() == enabled
+        if enabled:
+            assert json.loads(path.read_text()) == [dict(start=10, end=30, score=.95, marked=False)]
+
 
 @pytest.mark.parametrize(("tracks", "ready"), [
     ([{"vcodec": "avc1", "acodec": "mp4a", "height": 720, "ext": "mp4"}], True),

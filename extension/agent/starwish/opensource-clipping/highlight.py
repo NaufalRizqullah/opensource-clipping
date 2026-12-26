@@ -8,6 +8,7 @@ from clipping.providers.shortlist import choices_for, one_clip_schema, selection
 from clipping.providers.validation import _STAMP
 from clip_ranges import MIN_HIGHLIGHT_SECONDS as MIN_SECONDS, validate_clip_count
 from clip_batch import CALL_LIMIT, DIRECT_CLIPS, MAX_REMOTE_CALLS, TIME_LIMIT
+from studio_core import replay_module
 
 
 CONTEXT_LIMIT = 16384
@@ -60,7 +61,7 @@ def score_messages(window, choices):
 
 
 def select_highlights(transcript, model, requested_clips=1, *, social_metadata=False, video_id=None,
-                      selection_deadline=None, calls_per_clip=0):
+                      selection_deadline=None, calls_per_clip=0, replay_peaks=None):
     """Plan windows using the adapter's exact count or conservative estimate."""
     validate_clip_count(requested_clips)
     batch = requested_clips > DIRECT_CLIPS
@@ -69,14 +70,20 @@ def select_highlights(transcript, model, requested_clips=1, *, social_metadata=F
         length = max(float(s[2]) for s in stamps) - float(stamps[0][1]) if stamps else 0
         target = max(MIN_SECONDS, min(MAX_SECONDS, length // requested_clips))
 
+    def messages_for(window, options):
+        messages = (score_messages if batch else selection_messages)(window, options)
+        if replay_peaks:
+            messages[0]["content"] += replay_module().replay_context(replay_peaks, window.start, window.end)
+        return messages
+
     def fits(window):
         if batch:
             options = batch_options(window, target)
             return (len(options) <= 12 and
-                    model.token_count(score_messages(window, options)) + DESCRIPTION_BUDGET <= CONTEXT_LIMIT)
+                    model.token_count(messages_for(window, options)) + DESCRIPTION_BUDGET <= CONTEXT_LIMIT)
         # Reserve room for the longer description response as well, since even
         # a single dense excerpt can occupy most of a window.
-        return model.token_count(selection_messages(window, interval_options(window))) + DESCRIPTION_BUDGET <= CONTEXT_LIMIT
+        return model.token_count(messages_for(window, interval_options(window))) + DESCRIPTION_BUDGET <= CONTEXT_LIMIT
 
     windows = plan_windows(transcript, fits, min_duration=MIN_SECONDS, overlap_seconds=0 if batch else MAX_SECONDS)
     if batch and calls_per_clip and len(windows) + calls_per_clip > MAX_REMOTE_CALLS:
@@ -88,7 +95,7 @@ def select_highlights(transcript, model, requested_clips=1, *, social_metadata=F
             choices = batch_options(window, target)
             fields = {f"score_{i}": {"type": "integer", "minimum": 1, "maximum": 100}
                       for i in range(1, len(choices) + 1)}
-            scores = model.complete(score_messages(window, choices), one_clip_schema(fields), DESCRIPTION_BUDGET)
+            scores = model.complete(messages_for(window, choices), one_clip_schema(fields), DESCRIPTION_BUDGET)
             for key, excerpt in zip(fields, choices):
                 nominees.append({"start_time": excerpt.start, "end_time": excerpt.end,
                                  "viral_score": scores[key], "excerpt": excerpt.text})
@@ -99,7 +106,7 @@ def select_highlights(transcript, model, requested_clips=1, *, social_metadata=F
                 break
             fields = {"choice": {"type": "integer", "enum": list(range(1, len(choices) + 1))},
                       "viral_score": {"type": "integer", "enum": list(range(1, 101))}}
-            pick = model.complete(selection_messages(window, choices), one_clip_schema(fields), SELECTION_BUDGET)
+            pick = model.complete(messages_for(window, choices), one_clip_schema(fields), SELECTION_BUDGET)
             excerpt = choices[pick["choice"] - 1]
             nominees.append({"start_time": excerpt.start, "end_time": excerpt.end,
                              "viral_score": pick["viral_score"], "excerpt": excerpt.text})

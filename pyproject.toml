@@ -52,6 +52,7 @@ include = [
     "/main.py",
     "/clipping/*.py",
     "/clipping/providers/*.py",
+    "/clipping/providers/profiles/*.json",
     "/clipping/studio/*.py",
 ]
 

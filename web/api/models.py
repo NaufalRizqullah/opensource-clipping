@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import enum
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from clipping.contracts import DEFAULT_TOP_RATIO, validate_layout
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +87,11 @@ class JobCreateRequest(BaseModel):
     # Main settings
     clips: int = Field(7, ge=1, le=30, description="Number of clips to generate")
     ratio: AspectRatio = Field(AspectRatio.RATIO_9_16, description="Output aspect ratio")
+    layout: str = "standard"
+    facecam_roi: str = "auto"
+    top_ratio: float = Field(DEFAULT_TOP_RATIO, strict=True)
+    auto_facecam_height: bool = Field(False, strict=True)
+    game_crop: str = "1:1"
     source_height: str = Field("max", description="Source download max height")
     render_height: str = Field("1080", description="Target output height")
 
@@ -115,6 +122,7 @@ class JobCreateRequest(BaseModel):
     use_dlp_subs: bool = False
 
     # AI
+    use_replay_heatmap: bool = Field(True, strict=True)
     ai_provider: AIProvider = AIProvider.GEMINI
     gemini_model: str = "gemini-3-flash-preview"
     vllm_model: Optional[str] = Field(
@@ -137,8 +145,50 @@ class JobCreateRequest(BaseModel):
         None, strict=True, ge=1, le=131072,
         description="LiteLLM output token limit",
     )
+    # Unified AI settings; legacy provider fields above still work.
+    ai_model: Optional[str] = Field(
+        None, min_length=1, max_length=256, pattern=r"^[A-Za-z0-9._:/@+-]+$",
+        description="Unified model id for the selected provider",
+    )
+    ai_chunk_mode: Optional[Literal["off", "auto", "always"]] = None
+    ai_strategy: Optional[Literal["auto", "full", "shortlist"]] = None
+    ai_context_window: Optional[int] = Field(None, strict=True, ge=1, le=10_000_000)
+    ai_request_budget: Optional[int] = Field(None, strict=True, ge=1, le=10_000_000)
+    ai_max_output_tokens: Optional[int] = Field(None, strict=True, ge=1, le=131072)
+    ai_shortlist_max_tokens: Optional[int] = Field(None, strict=True, ge=1, le=131072)
+    ai_chunk_overlap: Optional[int] = Field(None, strict=True, ge=0, le=100_000)
+    ai_tpm: Optional[Union[int, Literal["unlimited"]]] = None
+    ai_rpm: Optional[Union[int, Literal["unlimited"]]] = None
+    ai_tpd: Optional[Union[int, Literal["unlimited"]]] = None
+    ai_rpd: Optional[Union[int, Literal["unlimited"]]] = None
+    ai_concurrency: Optional[int] = Field(None, strict=True, ge=1, le=32)
+    ai_request_timeout: Optional[float] = Field(None, gt=0, le=86_400)
+    ai_job_timeout: Optional[float] = Field(None, gt=0, le=604_800)
+    ai_shortlist_candidates: Optional[int] = Field(None, strict=True, ge=1, le=50)
+    ai_safety_margin: Optional[int] = Field(None, strict=True, ge=0, le=1_000_000)
+    ai_request_byte_limit: Optional[Union[int, Literal["unlimited"]]] = None
+    ai_resume: bool = False
+    ai_profile: Optional[Literal["groq-gpt-oss-120b", "vllm-local", "gemini-default"]] = None
     face_detector: FaceDetector = FaceDetector.MEDIAPIPE
     load_gemini_json: bool = False
+
+    @model_validator(mode="after")
+    def resolve_profile_provider(self):
+        # Job payloads may select bundled profiles only, never a server file.
+        if self.ai_profile:
+            from clipping.providers.capabilities import load_profile
+            provider = AIProvider(load_profile(self.ai_profile)["provider"])
+            if "ai_provider" in self.model_fields_set and self.ai_provider != provider:
+                raise ValueError("AI provider and profile must match")
+            self.ai_provider = provider
+        return self
+
+    @model_validator(mode="after")
+    def check_layout(self):
+        validate_layout(self.layout, self.ratio, self.facecam_roi, self.top_ratio, self.game_crop,
+                        auto_facecam_height=self.auto_facecam_height,
+                        other_camera=self.use_split_screen or self.use_camera_switch)
+        return self
 
     @field_validator("upload_filename")
     @classmethod

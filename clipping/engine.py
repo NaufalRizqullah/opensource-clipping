@@ -4,6 +4,7 @@ clipping.engine — Download, Transcription & Gemini AI Analysis
 Maps to Cell 2 (The Engine) of the notebook.
 """
 
+import glob
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import time
 
 from yt_dlp import YoutubeDL
 from clipping import subtitle_core
+from clipping.replay_core import configured_peaks, extract_with_replay, replay_context
 from clipping.config import WHISPER_COMPUTE_TYPE, WHISPER_DEVICE, WHISPER_MODEL, whisper_runtime_compute_type
 
 
@@ -157,6 +159,107 @@ def _remove_stale_source_files(output_path: str) -> None:
             os.remove(path)
 
 
+def _json3_files(output_path: str) -> list[str]:
+    """Find downloaded YouTube subtitle files without assuming a lowercase extension."""
+    stem = os.path.splitext(output_path)[0]
+    return sorted(glob.glob(glob.escape(stem) + ".*.json3"))
+
+
+def _subtitle_language_candidates(info) -> list[str]:
+    """Prefer the original/manual track, then any available automatic translation."""
+    if not isinstance(info, dict):
+        return []
+    manual = info.get("subtitles") if isinstance(info.get("subtitles"), dict) else {}
+    auto = info.get("automatic_captions") if isinstance(info.get("automatic_captions"), dict) else {}
+    ordered = []
+
+    def add(lang):
+        if isinstance(lang, str) and lang and lang != "live_chat" and lang not in ordered:
+            ordered.append(lang)
+
+    original = info.get("language")
+    if isinstance(original, str):
+        add(original)
+    for lang in ("en", "id", "en-orig"):
+        if lang in manual or lang in auto:
+            add(lang)
+    for lang in auto:
+        if lang.endswith("-orig"):
+            add(lang)
+    for lang in manual:
+        add(lang)
+    for lang in auto:
+        add(lang)
+    return ordered
+
+
+def download_youtube_subtitles(url: str, output_path: str, yt_cookies: str | bytes | None = None,
+                               *, ydl_opts: dict | None = None, preferred=("en", "id")) -> list[str]:
+    """Download JSON3 captions, falling back to any language track YouTube provides."""
+    base_opts = dict(ydl_opts or {
+        "outtmpl": output_path,
+        "quiet": True,
+        "remote_components": ["ejs:github"],
+        "extractor_args": {"youtube": ["player_client=android,web"]},
+    })
+    base_opts["outtmpl"] = output_path
+    existing = _json3_files(output_path)
+    if existing:
+        return existing
+
+    tried = []
+
+    def attempt(lang):
+        if not lang or lang in tried:
+            return None
+        tried.append(lang)
+        opts = dict(base_opts)
+        _apply_cookies(opts, yt_cookies)
+        opts.update({
+            "writesubtitles": True,
+            "writeautomaticsub": True,
+            "subtitleslangs": [lang],
+            "subtitlesformat": "json3",
+            "skip_download": True,
+        })
+        try:
+            with YoutubeDL(opts) as ydl:
+                ydl.download([url])
+        except Exception as exc:
+            print(f"      ⚠️ Gagal menarik subtitle '{lang}' ({exc}). Mencoba opsi selanjutnya...")
+            return None
+        files = _json3_files(output_path)
+        if files:
+            print(f"      ✅ Subtitle '{lang}' ditemukan. Melanjutkan ke video...")
+        return files or None
+
+    for lang in preferred:
+        files = attempt(lang)
+        if files:
+            return files
+
+    # en/id were unavailable. Inspect the tracks once and try the best remaining one.
+    try:
+        probe_opts = dict(base_opts)
+        _apply_cookies(probe_opts, yt_cookies)
+        probe_opts.update({"skip_download": True, "quiet": True})
+        with YoutubeDL(probe_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        print(f"      ⚠️ Gagal memeriksa daftar subtitle ({exc}).")
+        return []
+
+    for lang in _subtitle_language_candidates(info):
+        if lang in tried:
+            continue
+        files = attempt(lang)
+        if files:
+            return files
+        if len(tried) >= len(preferred) + 4:
+            break
+    return []
+
+
 def download_video(
     url: str,
     output_path: str,
@@ -164,9 +267,10 @@ def download_video(
     download_source_height: str | int = "max",
     source_platform: str = "youtube",
     yt_cookies: str | bytes | None = None,
-) -> None:
+    use_replay_heatmap: bool = True,
+) -> list[dict]:
     """
-    Download a video to *output_path* with configurable source height.
+    Download a video and return any YouTube replay peaks from its metadata.
 
     Parameters
     ----------
@@ -192,7 +296,7 @@ def download_video(
                 f"❌ Download dari Google Drive gagal — file tidak ditemukan di {output_path}"
             )
         print(f"      ✅ Video berhasil didownload dari Google Drive.", flush=True)
-        return
+        return []
 
     # --- Build yt-dlp options per platform ---
     if uses_youtube_format:
@@ -221,38 +325,20 @@ def download_video(
     # --- Subtitle download — only supported for YouTube ---
     if use_dlp_subs and uses_youtube_format:
         print("      Mencoba mencari subtitle bahasa otomatis (en / id)...")
-        import glob
-
-        for lang in ["en", "id"]:
-            ydl_opts_subs = ydl_opts.copy()
-            _apply_cookies(ydl_opts_subs, yt_cookies)
-            ydl_opts_subs.update({
-                "writesubtitles": True,
-                "writeautomaticsub": True,
-                "subtitleslangs": [lang],
-                "subtitlesformat": "json3",
-                "skip_download": True,  # Hanya fokus download subtitle
-            })
-
-            try:
-                with YoutubeDL(ydl_opts_subs) as ydl:
-                    ydl.download([url])
-
-                # Cek apakah json3 untuk bahasa ini benar-benar terdownload
-                if glob.glob(output_path.replace(".mp4", f".*.json3")):
-                    print(f"      ✅ Subtitle '{lang}' ditemukan. Melanjutkan ke video...")
-                    break
-            except Exception as e:
-                print(f"      ⚠️ Gagal menarik subtitle '{lang}' ({e}). Mencoba opsi selanjutnya...")
+        download_youtube_subtitles(url, output_path, yt_cookies, ydl_opts=ydl_opts)
     elif use_dlp_subs and not uses_youtube_format:
         print(f"      ℹ️ {platform_label} tidak menyediakan subtitle otomatis. Whisper akan digunakan.")
 
     # Jalankan download video terpisah dari urusan subtitle
     _apply_cookies(ydl_opts, yt_cookies)
+    peaks = []
     with YoutubeDL(ydl_opts) as ydl:
         # Extra step to verify resolution before downloading
         try:
-            info = ydl.extract_info(url, download=False)
+            if uses_youtube_format and use_replay_heatmap:
+                info, peaks = extract_with_replay(ydl, url)
+            else:
+                info = ydl.extract_info(url, download=False)
             best_h = info.get("height", "unknown")
             v_codec = info.get("vcodec", "unknown")
             print(f"      ✅ Mendownload: {best_h}p (Codec: {v_codec})", flush=True)
@@ -267,6 +353,7 @@ def download_video(
             f"❌ Download dari {platform_label} gagal — file video tidak ditemukan di {output_path}.\n"
             "      Pastikan URL valid dan bisa diakses secara publik."
         )
+    return peaks
 
 
 # ==============================================================================
@@ -523,7 +610,8 @@ MIN_CLIP_DURATION = 20
 MAX_CLIP_DURATION = 179
 
 def get_analysis_prompt(transkrip_lengkap: str, jumlah_clip: int, durasi_hook: int, cfg=None) -> str:
-    """Centralized prompt for both Gemini and NVIDIA providers."""
+    """Shared clip-selection prompt. Keep the transcript suffix unchanged."""
+    replay = replay_context(configured_peaks(cfg))
     # Build optional Hook V2 prompt section
     _hook_v2_prompt = ""
     if cfg and getattr(cfg, "hook_v2", False):
@@ -849,7 +937,7 @@ STRUKTUR JSON WAJIB (Ikuti nama field ini secara kaku):
     }}
   }}
 ]
-
+{replay}
 Transkrip:
 {transkrip_lengkap}
 """
@@ -861,7 +949,16 @@ def analyze_with_nvidia(transkrip_lengkap: str, cfg) -> list[dict]:
     from clipping.providers.schema import build_clips_schema
 
     prompt = get_analysis_prompt(transkrip_lengkap, cfg.jumlah_clip, cfg.durasi_hook, cfg=cfg)
-    return NvidiaNimProvider.from_cfg(cfg).generate_clips(prompt, build_clips_schema(TARGET_ACCOUNTS))
+    schema = build_clips_schema(TARGET_ACCOUNTS)
+    if getattr(cfg, "ai_settings", None) is not None:
+        from clipping.providers.nvidia import NvidiaAdapter
+        from clipping.providers.orchestrator import analyze_shared
+        return analyze_shared(
+            NvidiaAdapter(cfg), cfg, prompt, schema, transcript=transkrip_lengkap,
+            requested_clips=cfg.jumlah_clip, min_duration=MIN_CLIP_DURATION,
+            max_duration=MAX_CLIP_DURATION,
+        )
+    return NvidiaNimProvider.from_cfg(cfg).generate_clips(prompt, schema)
 
 
 def analyze_with_vllm(transkrip_lengkap: str, cfg) -> list[dict]:
@@ -907,6 +1004,8 @@ def analyze_with_ai(transkrip_lengkap: str, cfg) -> list[dict]:
         return analyze_with_litellm(transkrip_lengkap, cfg)
 
     if provider == "nvidia":
+        if getattr(cfg, "ai_settings", None) is not None:
+            return analyze_with_nvidia(transkrip_lengkap, cfg)
         if not cfg.api_key_nvidia:
             print("⚠️ NVIDIA_API_KEY tidak ditemukan! Mencoba fallback ke Gemini...")
         else:
@@ -921,7 +1020,7 @@ def analyze_with_ai(transkrip_lengkap: str, cfg) -> list[dict]:
 def analyze_with_gemini(transkrip_lengkap: str, cfg) -> list[dict]:
     """Legacy Gemini facade; live retry and prompt patch points remain here."""
     from clipping.providers.gemini import GeminiProvider
-    from clipping.providers.schema import build_gemini_schema
+    from clipping.providers.schema import build_clips_schema, build_gemini_schema
 
     prompt = get_analysis_prompt(transkrip_lengkap, cfg.jumlah_clip, cfg.durasi_hook, cfg=cfg)
     provider = GeminiProvider(
@@ -929,4 +1028,10 @@ def analyze_with_gemini(transkrip_lengkap: str, cfg) -> list[dict]:
         generate_json=_generate_json_with_retry,
         timeout_ms=REQUEST_TIMEOUT_MS,
     )
+    if getattr(cfg, "ai_settings", None) is not None:
+        return provider.generate_clips_shared(
+            prompt, build_clips_schema(TARGET_ACCOUNTS), transcript=transkrip_lengkap,
+            requested_clips=cfg.jumlah_clip,
+            min_duration=MIN_CLIP_DURATION, max_duration=MAX_CLIP_DURATION,
+        )
     return provider.generate_clips(prompt, build_gemini_schema(TARGET_ACCOUNTS))

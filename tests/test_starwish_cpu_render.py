@@ -302,6 +302,7 @@ def test_broll_covers_exact_frames_after_trim_without_importing_audio(tmp_path, 
                                      pytest.param({"subtitle_source": "youtube"}, id="transcription-youtube"),
                                      pytest.param({"use_dlp_subs": False}, id="transcription-studio-whisper"),
                                      pytest.param({"use_dlp_subs": True}, id="transcription-studio-auto"),
+                                     pytest.param({"clips": 1, "use_replay_heatmap": False}, id="replay-disabled"),
                                      pytest.param({"hook_v2": True, "hook_v2_items": 6, "words_per_sub": 15},
                                                   id="manual-caption-hook-limits"),
                                      pytest.param({"clips": 2, "hook_v2": True, "hook_v2_items": 2, "words_per_sub": 1},
@@ -347,7 +348,8 @@ def test_harness_calls_workspace_and_propagates_failed_render(tmp_path, monkeypa
     assert calls[-2][1] == {"name": "youtube-source", "arguments": {
         "action": "download", "params": {"video_id": "kR8bhkVAgBY", "language": "skip" if skip else "en",
                                          "source_height": str(quality.get("source_height", 1080)),
-                                         "height_mode": "exact" if quality.get("exact_source_height") else "up-to"}}}
+                                         "height_mode": "exact" if quality.get("exact_source_height") else "up-to",
+                                         "replay_mode": "auto" if "clips" in quality and quality.get("use_replay_heatmap", True) else "off"}}}
     assert calls[0][1]["clientInfo"]["name"] == "opensource-clipping"
     call = calls[-1][1]
     assert call["name"] == "run_command"

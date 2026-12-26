@@ -1,0 +1,15 @@
+{
+  "name": "vllm-local",
+  "provider": "vllm",
+  "chunk_mode": "auto",
+  "strategy": "auto",
+  "max_output_tokens": 2048,
+  "shortlist_max_tokens": 512,
+  "chunk_overlap": 300,
+  "tpm": "unlimited",
+  "rpm": "unlimited",
+  "tpd": "unlimited",
+  "rpd": "unlimited",
+  "resume": true,
+  "notes": "Local vLLM does not inherit cloud quotas. Context and model limits are resolved from the served server; keep VLLM_CONTEXT_LIMIT as an optional ceiling."
+}
