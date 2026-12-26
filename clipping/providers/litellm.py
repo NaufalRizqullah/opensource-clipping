@@ -38,7 +38,6 @@ class LiteLLMProvider:
         self.model = options["litellm_model"]
         self.max_tokens = options["litellm_max_tokens"]
         self.timeout = options["litellm_timeout"]
-
         if completion is None:
             try:
                 import litellm

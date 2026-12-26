@@ -3,11 +3,15 @@
 const el = id => document.getElementById(id);
 const text = (id, value) => { el(id).textContent = value; };
 const show = (id, visible) => { el(id).hidden = !visible; };
-const statuses = { queued: 'Mengantre', running: 'Diproses', completed: 'Selesai',
-  partial: 'Sebagian', cancelled: 'Dibatalkan', failed: 'Gagal' };
-const stages = { queue: 'Mengantre', source: 'Memeriksa sumber', configure: 'Menyiapkan job',
+const statuses = {
+  queued: 'Mengantre', running: 'Diproses', completed: 'Selesai',
+  partial: 'Sebagian', cancelled: 'Dibatalkan', failed: 'Gagal'
+};
+const stages = {
+  queue: 'Mengantre', source: 'Memeriksa sumber', configure: 'Menyiapkan job',
   download: 'Video', transcribe: 'Transkripsi', analyze: 'Analisis', metadata: 'Metadata',
-  prepare: 'Menyiapkan media', render: 'Render', finalize: 'Menyimpan hasil', done: 'Selesai' };
+  prepare: 'Menyiapkan media', render: 'Render', finalize: 'Menyimpan hasil', done: 'Selesai'
+};
 const messages = {
   INSUFFICIENT_CREDITS: 'Kredit uji tidak cukup untuk durasi video atau batas reservasi URL.',
   STUDIO_NOT_INCLUDED: 'Akun marketplace tidak memiliki akses Studio.',
