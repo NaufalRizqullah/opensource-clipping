@@ -1,0 +1,15 @@
+{
+  "name": "groq-gpt-oss-120b",
+  "provider": "litellm",
+  "model": "groq/openai/gpt-oss-120b",
+  "chunk_mode": "auto",
+  "strategy": "auto",
+  "request_budget": 6000,
+  "max_output_tokens": 2048,
+  "shortlist_max_tokens": 512,
+  "chunk_overlap": 300,
+  "tpm": 8000,
+  "job_timeout": 7200,
+  "resume": true,
+  "notes": "Conservative request budget for the example Groq 8000 TPM free-tier setup. Confirm RPM/RPD/TPD and model availability for your own account before relying on them."
+}

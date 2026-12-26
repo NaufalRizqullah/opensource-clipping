@@ -133,20 +133,26 @@ def _locked_facecam(cfg, source, start, end, samples, locate=None):
     source is left alone as well: a fixed area is predictable, while following
     zooms and scene changes would lock onto whatever is on screen at that
     moment. A failed detection is retried on the next highlight, and the dev
-    preview always runs its own pass because it draws this clip's boxes.
+    preview samples this clip's boxes without changing the locked crop.
     """
     locate = locate or face_detection.locate_facecam
-    if samples is not None:
-        return locate(cfg, source, start, end, debug_samples=samples)
     lock = getattr(cfg, "facecam_roi_lock", None)
     if lock is None:
         lock = {}
         cfg.facecam_roi_lock = lock
-    key = os.path.abspath(cfg.file_video_asli)
-    if key not in lock:
-        roi = locate(cfg, source, start, end)
-        if roi is not None:
-            lock[key] = roi
+    key = os.path.normcase(os.path.abspath(cfg.file_video_asli))
+    if key not in lock or samples is not None:
+        try:
+            kwargs = {"debug_samples": samples} if samples is not None else {}
+            roi = locate(cfg, source, start, end, **kwargs)
+        except Exception:
+            if key not in lock:
+                raise
+            # An unavailable debug pass must not change the clean render.
+            print("   ⚠️ Deteksi preview gagal. Tetap memakai area facecam terkunci.")
+        else:
+            if roi is not None:
+                lock.setdefault(key, roi)
     return lock.get(key)
 
 

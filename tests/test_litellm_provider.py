@@ -104,7 +104,8 @@ def test_request_uses_strict_schema_drop_params_and_model(provider_factory, sche
     call = state.calls[0]
     assert call["model"] == "anthropic/claude-sonnet-4-5"
     assert call["drop_params"] is True
-    assert call["num_retries"] == 2
+    # Retries belong to the shared orchestrator; the SDK must not stack its own.
+    assert call["num_retries"] == 0
     assert call["max_tokens"] == 16384
     assert call["temperature"] == 0.5
     assert call["timeout"] == 900

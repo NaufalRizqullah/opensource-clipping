@@ -111,41 +111,33 @@ def build_config_from_payload(
 
     # Resolve AI provider
     ai_provider = payload.get("ai_provider", "gemini")
-    vllm_values = {}
-    litellm_values = {}
+    ai_fields = (
+        "provider", "model", "chunk_mode", "strategy", "context_window",
+        "request_budget", "max_output_tokens", "shortlist_max_tokens", "chunk_overlap",
+        "tpm", "rpm", "tpd", "rpd", "concurrency", "request_timeout", "job_timeout",
+        "resume", "profile", "shortlist_candidates", "safety_margin", "request_byte_limit",
+    )
+    def _present(value):
+        return value is not None and value is not False and value != ""
+
+    explicit_ai = {
+        name for name in ai_fields
+        if name != "provider" and _present(payload.get(f"ai_{name}"))
+    }
+    if payload.get("ai_provider") is not None:
+        explicit_ai.add("provider")
+    legacy_models = set()
+    if payload.get("vllm_model") is not None:
+        legacy_models.add("vllm")
+    if payload.get("litellm_model") is not None:
+        legacy_models.add("litellm")
+    if (payload.get("gemini_model") is not None
+            and payload.get("gemini_model") != "gemini-3-flash-preview"):
+        legacy_models.add("gemini")
+    if (payload.get("nvidia_model") is not None
+            and payload.get("nvidia_model") != "deepseek-ai/deepseek-v4-pro"):
+        legacy_models.add("nvidia")
     cache_only = payload.get("load_gemini_json", False) and not payload.get("voiceover", False)
-    
-    if ai_provider == "vllm" and not cache_only:
-        from clipping.providers.config import vllm_config_values
-
-        # Endpoint and key are operator-controlled, never supplied by a job.
-        operator_env = dict(os.environ)
-        operator_env.update(env)
-        vllm_values = vllm_config_values(
-            {name: payload[name] for name in ("vllm_model", "local_max_tokens")
-             if payload.get(name) is not None},
-            environ=operator_env,
-        )
-    
-    if ai_provider == "litellm" and not cache_only:
-        from clipping.providers.config import litellm_config_values
-
-        # LiteLLM config: model and tokens from payload
-        litellm_config = {}
-        if payload.get("litellm_model"):
-            litellm_config["litellm_model"] = payload["litellm_model"]
-        if payload.get("litellm_max_tokens"):
-            litellm_config["litellm_max_tokens"] = payload["litellm_max_tokens"]
-        
-        # Operator environment for default credentials
-        operator_env = dict(os.environ)
-        operator_env.update(env)
-        
-        litellm_values = litellm_config_values(litellm_config, environ=operator_env)
-        
-        # Studio runs jobs in threads. Keep the key on this invocation only.
-        if payload.get("litellm_api_key"):
-            litellm_values["litellm_api_key"] = payload["litellm_api_key"]
 
     # Resolve render height
     render_height = payload.get("render_height", str(RENDER_OUTPUT_HEIGHT))
@@ -169,8 +161,6 @@ def build_config_from_payload(
 
     cookie_path = operator_file(PROJECT_ROOT)
     cfg = SimpleNamespace(
-        **vllm_values,
-        **litellm_values,
         # Paths
         base_dir=base_dir,
         outputs_dir=outputs_dir,
@@ -267,9 +257,18 @@ def build_config_from_payload(
         whisper_compute_type=payload.get("whisper_compute_type", "float16"),
         # AI
         ai_provider=ai_provider,
+        ai_cli_explicit=explicit_ai,
+        ai_legacy_model_explicit=legacy_models,
+        **{
+            f"ai_{name}": payload.get(f"ai_{name}")
+            for name in ai_fields
+            if name != "provider" and payload.get(f"ai_{name}") is not None
+        },
         api_key_nvidia=env.get("NVIDIA_API_KEY", os.environ.get("NVIDIA_API_KEY", "")),
         nvidia_model=payload.get("nvidia_model", "deepseek-ai/deepseek-v4-pro"),
         gemini_model=payload.get("gemini_model", "gemini-3-flash-preview"),
+        litellm_model=payload.get("litellm_model"),
+        vllm_model=payload.get("vllm_model"),
         gemini_fallback_model=payload.get("gemini_fallback_model", GEMINI_FALLBACK_MODEL),
         load_gemini_json=payload.get("load_gemini_json", False),
         # Tracking Tuning (use defaults for web GUI)
@@ -301,7 +300,61 @@ def build_config_from_payload(
         story_output_dir=None,
         skip_download=False,
     )
+    if payload.get("local_max_tokens") is not None:
+        cfg.local_max_tokens = payload["local_max_tokens"]
+    if payload.get("litellm_max_tokens") is not None:
+        cfg.litellm_max_tokens = payload["litellm_max_tokens"]
 
+    # Resolve unified AI settings once for both the shared runner and Studio.
+    from clipping.providers.ai_config import attach_ai_settings
+    from dataclasses import replace
+    attach_ai_settings(
+        cfg, environ={**os.environ, **env},
+        warn=lambda message: print(f"[AI config] {message}", flush=True),
+    )
+    model_attr = {
+        "vllm": "vllm_model", "litellm": "litellm_model",
+        "gemini": "gemini_model", "nvidia": "nvidia_model",
+    }.get(cfg.ai_provider)
+    if model_attr and cfg.ai_settings.model:
+        setattr(cfg, model_attr, cfg.ai_settings.model)
+
+    operator_env = dict(os.environ)
+    operator_env.update(env)
+    if cfg.ai_provider == "vllm" and not cache_only:
+        from clipping.providers.config import vllm_config_values
+
+        # Endpoint and key are operator-controlled, never supplied by a job.
+        local_values = {}
+        if payload.get("vllm_model") is not None:
+            local_values["vllm_model"] = payload["vllm_model"]
+        if payload.get("local_max_tokens") is not None:
+            local_values["local_max_tokens"] = payload["local_max_tokens"]
+        if cfg.ai_settings.model:
+            local_values["vllm_model"] = cfg.ai_settings.model
+        vars(cfg).update(vllm_config_values(local_values, environ=operator_env))
+    elif cfg.ai_provider == "litellm" and not cache_only:
+        from clipping.providers.config import litellm_config_values
+
+        litellm_config = {}
+        if payload.get("litellm_max_tokens") is not None:
+            litellm_config["litellm_max_tokens"] = payload["litellm_max_tokens"]
+        if cfg.ai_settings.model:
+            litellm_config["litellm_model"] = cfg.ai_settings.model
+        elif payload.get("litellm_model"):
+            litellm_config["litellm_model"] = payload["litellm_model"]
+        litellm_values = litellm_config_values(litellm_config, environ=operator_env)
+        # Studio runs jobs in threads. Keep the key on this invocation only.
+        if payload.get("litellm_api_key"):
+            litellm_values["litellm_api_key"] = payload["litellm_api_key"]
+        vars(cfg).update(litellm_values)
+
+    resolved_model = getattr(cfg, model_attr, None) if model_attr else None
+    if cfg.ai_settings.model is None and resolved_model:
+        cfg.ai_model = resolved_model
+        cfg.ai_settings = replace(cfg.ai_settings, model=resolved_model)
+    elif model_attr and cfg.ai_settings.model:
+        setattr(cfg, model_attr, cfg.ai_settings.model)
     return cfg
 
 

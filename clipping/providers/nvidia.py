@@ -1,7 +1,56 @@
-"""NVIDIA NIM transport; its request, SDK retry defaults and parsing stay unchanged."""
+"""NVIDIA NIM transport for shared analysis and the legacy Python interface."""
 
 import json
 import re
+
+from .adapter import (
+    Completion, ProviderAdapter, normalize_finish_reason, normalize_transport_error,
+    response_headers, usage_dict,
+)
+from .base import InvalidOutputError, ProviderConfigError
+from .capabilities import resolve_capabilities
+
+
+class NvidiaAdapter(ProviderAdapter):
+    name = "nvidia"
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self._capabilities = resolve_capabilities(cfg)
+
+    def capabilities(self):
+        return self._capabilities
+
+    def complete(self, messages, *, max_tokens, temperature, top_p, schema=None):
+        from openai import OpenAI
+
+        if not self.cfg.api_key_nvidia:
+            raise ProviderConfigError("NVIDIA_API_KEY tidak ditemukan.")
+        extra = {"chat_template_kwargs": {"thinking": False}}
+        if schema is not None:
+            extra["nvext"] = {"guided_json": schema}
+        options = {"timeout": self.request_timeout} if self.request_timeout else {}
+        with OpenAI(base_url="https://integrate.api.nvidia.com/v1",
+                    api_key=self.cfg.api_key_nvidia, max_retries=0, **options) as client:
+            response = client.chat.completions.create(
+                model=self._capabilities.model, messages=messages, temperature=temperature,
+                top_p=top_p, max_tokens=max_tokens, extra_body=extra,
+            )
+        if not response.choices:
+            raise InvalidOutputError("NVIDIA tidak mengembalikan pilihan.")
+        choice = response.choices[0]
+        return Completion(
+            text=choice.message.content or "",
+            finish_reason=normalize_finish_reason(choice.finish_reason),
+            usage=usage_dict(getattr(response, "usage", None)),
+            headers=response_headers(response),
+        )
+
+    def normalize_error(self, exc):
+        return normalize_transport_error(
+            exc, provider="NVIDIA", config_hint="Periksa NVIDIA_API_KEY, model NIM, dan schema.",
+            transport_hint="Periksa koneksi dan batas waktu NVIDIA.",
+        )
 
 
 class NvidiaNimProvider:

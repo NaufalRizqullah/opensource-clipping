@@ -8,7 +8,7 @@
 
 1. Pilih **iShowSpeed** dan ubah **Crop game** dari **1:1** ke **3:4**. Perhatikan garis biru dan ukuran perahu di pratinjau.
 2. Nonaktifkan **Sesuaikan tinggi panel dengan rasio webcam** dan geser tinggi ke **50%**. Centang **Gunakan koordinat hasil deteksi sebagai crop manual** untuk membandingkan tepi buram dengan tampilan webcam yang lebih dekat.
-3. Pilih **MiawAug** untuk mencoba webcam di sisi lain. Klik **Salin opsi** lalu tempel hasilnya setelah `python main.py --url "URL_VIDEO" --clips 1`. Hasil deteksi otomatis bisa berbeda antarklip.
+3. Pilih **MiawAug** untuk mencoba webcam di sisi lain. Klik **Salin opsi** lalu tempel hasilnya setelah `python main.py --url "URL_VIDEO" --clips 1`. Deteksi pertama yang meyakinkan mengunci area webcam untuk semua klip berikutnya dari video yang sama dalam satu proses. Jika belum ditemukan, klip itu memakai crop tengah 9:16 dan deteksi dicoba lagi pada klip berikutnya. Pratinjau debug tetap mendeteksi wajah untuk kotak kuning tanpa mengubah area terkunci. Jika posisi webcam berubah di tengah rekaman, periksa pratinjau atau tentukan area manual.
 
 ## Mulai cepat
 

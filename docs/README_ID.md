@@ -375,6 +375,10 @@ python main.py --help
 | `--ratio`, `-r` | `9:16` | Rasio aspek output (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Batas tinggi resolusi source saat download (`max`, `1080`, `1440`, `2160`, dst.) |
 | `--ai-provider` | `gemini` | Provider analisis (`gemini`, `nvidia`, `vllm`, atau `litellm`). Lihat [konfigurasi provider](providers.md). |
+| `--ai-chunk-mode` | `auto` | Semua mode dan provider. `auto` membagi transkrip saat perlu, `always` memaksa pembagian jika memungkinkan, `off` memakai transkrip utuh. `--vllm-chunk-transcript` sama dengan `always`. |
+| `--ai-strategy` | `auto` | `full` membuat metadata per bagian. `shortlist` menilai kandidat dari semua bagian lalu membuat metadata untuk klip terpilih. |
+| `--ai-request-budget` | — | Batas total token per permintaan, termasuk instruksi, skema, cadangan jawaban, dan margin. Lihat [profil dan kuota](providers.md#universal-ai-pipeline). |
+| `--ai-resume` | nonaktif | Lanjutkan analisis yang cocok dari `ai_checkpoint.json`. Profil tertentu mengaktifkannya. |
 | `--litellm-model` | `LITELLM_MODEL` | Nama model LiteLLM beserta prefix provider (misal `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Nama model untuk NVIDIA NIM API (misal `deepseek-ai/deepseek-v3`). |
 | `--render-height` | `1080` | Panjang sisi pendek hasil render dalam piksel (`1080`, `1440`, `2160`, atau `source` untuk memakai tinggi video sumber) |
@@ -421,7 +425,7 @@ python main.py --help
 | `--whisper-device` | `auto` | Device Whisper (`cuda`, `cpu`, `auto`) |
 | `--whisper-compute-type` | `float16` | Whisper memakai FP16 di CUDA dan INT8 di CPU. Anda juga bisa memilih `float32` atau `int8`. |
 | `--gemini-model` | `gemini-3-flash-preview` | Nama model Gemini |
-| `--gemini-fallback-model` | `gemini-2.5-flash` | Nama model fallback Gemini jika model utama gagal |
+| `--gemini-fallback-model` | `gemini-2.5-flash` | Model cadangan untuk naskah voiceover Gemini dan klien lama. Analisis klip tetap memakai model pilihan. |
 | `--load-gemini-json` | `False` | Memuat file `gemini_response.json` dari folder output untuk melewati pemanggilan API Gemini AI (berguna untuk reproduksi/debug) |
 | `--layout` | `standard` | Pilih `gaming-split` untuk [Mode Gaming](#mode-gaming) dengan rasio 9:16 |
 | `--facecam-roi` | `auto` | Deteksi webcam di sisi kiri atau kanan, atau masukkan `x:y:lebar:tinggi` dalam piksel sumber |

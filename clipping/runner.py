@@ -118,6 +118,8 @@ def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, in
     from . import engine
 
     source_platform = getattr(cfg, "source_platform", "youtube")
+    # A new job may overwrite the previous source at the very same path.
+    cfg.facecam_roi_lock = {}
     cfg.replay_peaks = []
     use_replay = (source_platform == "youtube" and getattr(cfg, "use_replay_heatmap", True)
                   and not getattr(cfg, "load_gemini_json", False))

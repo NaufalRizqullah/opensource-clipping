@@ -50,7 +50,7 @@ def save_run_metadata(cfg, *, cached=False):
             "actual_provider": None, "model": None, "instrumented": False,
             "status": "completed",
         })
-        meta["cache_hit"] = False
+        meta.setdefault("cache_hit", False)
         meta.pop("response_sha256", None)
         if meta.get("status") == "completed":
             response_hash = _response_hash(response_path)

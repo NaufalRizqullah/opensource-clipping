@@ -16,6 +16,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = [ROOT / "main.py", *sorted((ROOT / "clipping").rglob("*.py"))]
+PROFILES = sorted((ROOT / "clipping/providers/profiles").glob("*.json"))
+PAYLOAD = [*CORE, *PROFILES]
 FORBIDDEN = {
     "web", "fastapi", "uvicorn", "extension", "scripts", "starwish", "youtube_tracker",
     "facebook_uploader", "youtube_uploader", "googleapiclient", "google_auth_oauthlib",
@@ -61,7 +63,7 @@ def build_wheel(source, work, env):
 def test_direct_wheel_ignores_local_files(wheel, tmp_path):
     # A direct wheel build can use different inclusion rules from an sdist.
     source = tmp_path / "source"
-    for path in [*CORE, ROOT / "pyproject.toml", ROOT / "README.md", ROOT / "LICENSE"]:
+    for path in [*PAYLOAD, ROOT / "pyproject.toml", ROOT / "README.md", ROOT / "LICENSE"]:
         dest = source / path.relative_to(ROOT)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
@@ -78,7 +80,7 @@ def test_wheel_allowlist_and_dependencies(wheel):
     with ZipFile(wheel[0]) as archive:
         files = archive.namelist()
         payload = {n for n in files if ".dist-info/" not in n}
-        assert payload == {p.relative_to(ROOT).as_posix() for p in CORE}
+        assert payload == {p.relative_to(ROOT).as_posix() for p in PAYLOAD}
         assert "clipping/studio.py" in payload and "clipping/studio/core.py" in payload
         assert "clipping/providers/validation.py" in payload
         assert any(n.endswith(".dist-info/licenses/LICENSE") for n in files)

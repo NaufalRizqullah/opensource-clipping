@@ -404,6 +404,10 @@ python main.py --help
 | `--ratio`, `-r` | `9:16` | Output aspect ratio (`9:16`, `16:9`, `1:1`, `3:4`, `4:5`) |
 | `--source-height` | `max` | Preferred source download max height (`max`, `1080`, `1440`, `2160`, etc.) |
 | `--ai-provider` | `gemini` | AI provider for analysis (`gemini`, `nvidia`, `vllm`, or `litellm`). See [provider settings](docs/providers.md). |
+| `--ai-chunk-mode` | `auto` | All layouts and providers. `auto` splits when needed, `always` splits when possible, and `off` keeps the transcript whole. `--vllm-chunk-transcript` aliases `always`. |
+| `--ai-strategy` | `auto` | `full` generates metadata per window. `shortlist` ranks candidates across windows before generating metadata for selected clips. |
+| `--ai-request-budget` | — | Total tokens per request including instructions, schema, output reserve and margin. See [profiles and quotas](docs/providers.md#universal-ai-pipeline). |
+| `--ai-resume` | off | Resume a compatible analysis from `ai_checkpoint.json`. Some profiles enable this by default. |
 | `--litellm-model` | `LITELLM_MODEL` | LiteLLM model name with provider prefix (e.g. `openai/gpt-4o`). |
 | `--nvidia-model` | `deepseek...` | Model name for NVIDIA NIM API (e.g. `deepseek-ai/deepseek-v3`). |
 | `--render-height` | `1080` | Short edge of the output in pixels (`1080`, `1440`, `2160`, or `source` to use the source height) |
@@ -450,7 +454,7 @@ python main.py --help
 | `--whisper-device` | `auto` | Whisper device (`cuda`, `cpu`, `auto`) |
 | `--whisper-compute-type` | `float16` | Whisper uses FP16 on CUDA and falls back to INT8 on CPU. You can also select `float32` or `int8`. |
 | `--gemini-model` | `gemini-3-flash-preview` | Gemini model name |
-| `--gemini-fallback-model` | `gemini-2.5-flash` | Gemini fallback model name if main model fails |
+| `--gemini-fallback-model` | `gemini-2.5-flash` | Fallback model for Gemini voiceover scripts and legacy clients. Shared clip analysis stays on the selected model. |
 | `--load-gemini-json` | `False` | Load the saved `gemini_response.json` from the output directory to bypass the Gemini API call |
 | `--layout` | `standard` | Use `gaming-split` for [Gaming Mode](#gaming-mode) in a 9:16 video |
 | `--facecam-roi` | `auto` | Detect a stable webcam near either side or provide `x:y:width:height` in source pixels |

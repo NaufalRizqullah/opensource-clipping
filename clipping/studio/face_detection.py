@@ -209,7 +209,7 @@ def _nearest_edge(score, candidates, center, size):
     # A face sits well inside its webcam, so distance only breaks near ties.
     weight = score[candidates] / (1 + (np.abs(candidates - center) / (3 * size)) ** 2)
     best = int(candidates[np.argmax(weight)])
-    if score[best] < max(MIN_EDGE, 0.2 * score.max()):
+    if score[best] < max(MIN_EDGE, 0.2 * score[candidates].max()):
         return None
     return best
 
@@ -236,19 +236,26 @@ def _panel_roi(roi, frames):
     edge = int(positions[eligible][np.argmax(columns[eligible])])
     if columns[edge] < MIN_EDGE:
         return None
-    left, right = (0, edge + 1) if inner_right else (edge, width)
-    if right - left < 2:
+    left, right = (0, edge + 1) if inner_right else (edge + 1, width)
+    if right - left < 2 or width - (right - left) < 2:
         return None
 
     lines = _edge_profile(frames, False, left, right)
-    outside = (_edge_profile(frames, False, right, width)
-               if right < width - 1 else np.zeros_like(lines))
+    # Compare with the game on the opposite side for both left and right overlays.
+    outside = (_edge_profile(frames, False, right, width) if inner_right
+               else _edge_profile(frames, False, 0, left))
     score = np.maximum(lines - 0.6 * outside, 0)
-    line_positions = np.arange(len(score))
-    top_edge = _nearest_edge(score, line_positions[line_positions < cy - 0.62 * size], cy, size)
-    bottom_edge = _nearest_edge(score, line_positions[line_positions > cy + 0.62 * size], cy, size)
-    top = 0 if top_edge is None else top_edge
-    bottom = height if bottom_edge is None else bottom_edge + 1
+    # A soft border may be spread across two pixels. Only consider rows near
+    # the face, so a distant HUD line cannot suppress a valid webcam edge.
+    score = np.maximum(score, 0.75 * (score + np.r_[0, score[:-1]]))
+    positions = np.arange(len(score))
+    nearby = positions[np.abs(positions - cy) <= 3.5 * size]
+    top_edge = _nearest_edge(score, nearby[nearby < cy - 0.62 * size], cy, size)
+    bottom_edge = _nearest_edge(score, nearby[nearby > cy + 0.62 * size], cy, size)
+    # A diff at index n separates pixels n and n+1. Keep both sides of
+    # softened transitions, and snap compression noise at a flush edge.
+    top = 0 if top_edge is None or top_edge < 2 else top_edge
+    bottom = height if bottom_edge is None or bottom_edge >= height - 3 else bottom_edge + 1
 
     if right - left < 1 or bottom - top < 1:
         return None
@@ -280,13 +287,22 @@ def refine_facecam(roi, frames):
     panel = _panel_roi(roi, frames)
     # A face covers only part of a large webcam. Keep the precise trim unless
     # the detected panel is clearly bigger and still surrounds the face.
-    if panel is not None and panel.width * panel.height >= 1.5 * trimmed.width * trimmed.height:
-        return panel
+    if panel is not None:
+        # A clamped estimate can already have the correct horizontal edge.
+        # Recover the missing forehead even if the area grows by less than 50%.
+        same_corner = ((panel.x == trimmed.x == 0
+                        or panel.x + panel.width == trimmed.x + trimmed.width == width)
+                       and (panel.y == trimmed.y == 0
+                            or panel.y + panel.height == trimmed.y + trimmed.height == height))
+        extends_height = (same_corner and 0.8 * trimmed.width <= panel.width <= 1.05 * trimmed.width
+                          and trimmed.height + 2 < panel.height <= 1.35 * trimmed.height)
+        if extends_height or panel.width * panel.height >= 1.5 * trimmed.width * trimmed.height:
+            return panel
     return trimmed
 
 
 def locate_facecam(cfg, source, start, end, *, debug_samples=None):
-    """Estimate once per highlight, so a later highlight can use a new overlay."""
+    """Estimate from one highlight. The renderer owns the per-source lock."""
     detector = load_yolo(cfg) if cfg.face_detector == "yolo" else get_face_detector(cfg)
     cap = cv2.VideoCapture(cfg.file_video_asli)
     count = min(12, max(5, math.ceil(end - start)))

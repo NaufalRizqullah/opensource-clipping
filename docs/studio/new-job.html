@@ -225,6 +225,14 @@
                                         <option value="vllm" data-i18n="new.selfHosted">vLLM (Self-hosted)</option>
                                     </select>
                                 </div>
+                                <div>
+                                    <label for="input-ai-chunk" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5" data-i18n="new.aiChunk">Transcript processing</label>
+                                    <select id="input-ai-chunk" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/50 text-slate-900 dark:text-white">
+                                        <option value="auto" data-i18n="new.aiChunkAuto">Auto · Split when needed</option>
+                                        <option value="always" data-i18n="new.aiChunkAlways">Always split when possible</option>
+                                        <option value="off" data-i18n="new.aiChunkOff">Keep the whole transcript</option>
+                                    </select>
+                                </div>
                                 <div id="vllm-fields" class="hidden space-y-5">
                                     <div>
                                         <label for="input-vllm-model" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"><span data-i18n="new.vllmModel">vLLM Model</span></label>
@@ -557,6 +565,7 @@
                     whisper_model: document.getElementById('input-whisper').value,
                     whisper_device: document.getElementById('input-device').value,
                     ai_provider: document.getElementById('input-ai').value,
+                    ai_chunk_mode: document.getElementById('input-ai-chunk').value || 'auto',
                 };
                 if (!gamingFields.disabled) {
                     payload.layout = 'gaming-split';

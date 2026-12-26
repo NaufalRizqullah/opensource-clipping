@@ -8,7 +8,7 @@
 
 1. Pick **iShowSpeed** and switch **Game crop** between **1:1** and **3:4**. Watch the blue outline and the boat in the preview.
 2. Turn off **Match the panel height to the webcam** and drag the slider to **50%**. Toggle **Use the detected coordinates as a manual crop** to compare blurred margins with a tighter webcam crop.
-3. Select **MiawAug** to try a webcam on the other side. Click **Copy options** and paste the result after `python main.py --url "VIDEO_URL" --clips 1`. Automatic detection can vary between highlights.
+3. Select **MiawAug** to try a webcam on the other side. Click **Copy options** and paste the result after `python main.py --url "VIDEO_URL" --clips 1`. The first reliable webcam detection locks the rectangle for the rest of this video in the current run. Until then, each missed highlight uses the centered 9:16 crop and the next highlight tries again. Debug views keep sampling faces for the yellow boxes while the locked crop stays fixed. For edited footage with moving overlays, check the preview or choose a manual rectangle.
 
 ## Quick start
 

@@ -949,7 +949,16 @@ def analyze_with_nvidia(transkrip_lengkap: str, cfg) -> list[dict]:
     from clipping.providers.schema import build_clips_schema
 
     prompt = get_analysis_prompt(transkrip_lengkap, cfg.jumlah_clip, cfg.durasi_hook, cfg=cfg)
-    return NvidiaNimProvider.from_cfg(cfg).generate_clips(prompt, build_clips_schema(TARGET_ACCOUNTS))
+    schema = build_clips_schema(TARGET_ACCOUNTS)
+    if getattr(cfg, "ai_settings", None) is not None:
+        from clipping.providers.nvidia import NvidiaAdapter
+        from clipping.providers.orchestrator import analyze_shared
+        return analyze_shared(
+            NvidiaAdapter(cfg), cfg, prompt, schema, transcript=transkrip_lengkap,
+            requested_clips=cfg.jumlah_clip, min_duration=MIN_CLIP_DURATION,
+            max_duration=MAX_CLIP_DURATION,
+        )
+    return NvidiaNimProvider.from_cfg(cfg).generate_clips(prompt, schema)
 
 
 def analyze_with_vllm(transkrip_lengkap: str, cfg) -> list[dict]:
@@ -995,6 +1004,8 @@ def analyze_with_ai(transkrip_lengkap: str, cfg) -> list[dict]:
         return analyze_with_litellm(transkrip_lengkap, cfg)
 
     if provider == "nvidia":
+        if getattr(cfg, "ai_settings", None) is not None:
+            return analyze_with_nvidia(transkrip_lengkap, cfg)
         if not cfg.api_key_nvidia:
             print("⚠️ NVIDIA_API_KEY tidak ditemukan! Mencoba fallback ke Gemini...")
         else:
@@ -1009,7 +1020,7 @@ def analyze_with_ai(transkrip_lengkap: str, cfg) -> list[dict]:
 def analyze_with_gemini(transkrip_lengkap: str, cfg) -> list[dict]:
     """Legacy Gemini facade; live retry and prompt patch points remain here."""
     from clipping.providers.gemini import GeminiProvider
-    from clipping.providers.schema import build_gemini_schema
+    from clipping.providers.schema import build_clips_schema, build_gemini_schema
 
     prompt = get_analysis_prompt(transkrip_lengkap, cfg.jumlah_clip, cfg.durasi_hook, cfg=cfg)
     provider = GeminiProvider(
@@ -1017,4 +1028,10 @@ def analyze_with_gemini(transkrip_lengkap: str, cfg) -> list[dict]:
         generate_json=_generate_json_with_retry,
         timeout_ms=REQUEST_TIMEOUT_MS,
     )
+    if getattr(cfg, "ai_settings", None) is not None:
+        return provider.generate_clips_shared(
+            prompt, build_clips_schema(TARGET_ACCOUNTS), transcript=transkrip_lengkap,
+            requested_clips=cfg.jumlah_clip,
+            min_duration=MIN_CLIP_DURATION, max_duration=MAX_CLIP_DURATION,
+        )
     return provider.generate_clips(prompt, build_gemini_schema(TARGET_ACCOUNTS))

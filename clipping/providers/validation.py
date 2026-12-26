@@ -15,6 +15,9 @@ def validate_analysis_config(cfg, *, probe=False, check_cache=True):
         raise ProviderConfigError("Cached AI JSON tidak ditemukan. Nonaktifkan Bypass AI untuk analisis baru.")
     if cached and not voiceover:
         return
+    if not cached and getattr(cfg, "ai_settings", None) is not None:
+        from .capabilities import resolve_capabilities
+        resolve_capabilities(cfg)  # Fail before downloading for unsupported models.
     if provider == "vllm":
         from .config import vllm_config_values
         vllm_config_values(vars(cfg))
@@ -39,8 +42,11 @@ def validate_analysis_config(cfg, *, probe=False, check_cache=True):
         raise ProviderConfigError("GOOGLE_API_KEY diperlukan untuk voiceover provider cloud.")
     if cached:
         return
-    if provider == "nvidia" and getattr(cfg, "api_key_nvidia", ""):
-        return
+    if provider == "nvidia":
+        if getattr(cfg, "api_key_nvidia", ""):
+            return
+        if getattr(cfg, "ai_settings", None) is not None:
+            raise ProviderConfigError("NVIDIA_API_KEY tidak ditemukan. Set via Settings atau environment.")
     if not getattr(cfg, "api_key_gemini", ""):
         key = "NVIDIA_API_KEY atau GOOGLE_API_KEY" if provider == "nvidia" else "GOOGLE_API_KEY"
         raise ProviderConfigError(f"{key} tidak ditemukan. Set via Settings atau environment.")

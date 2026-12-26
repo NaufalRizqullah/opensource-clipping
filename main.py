@@ -214,17 +214,22 @@ def main():
     
     # Pre-load Whisper model for batch mode to avoid reloading per URL
     global_whisper_model = None
-    try:
-        from faster_whisper import WhisperModel
-        print(f"⏳ Pre-loading Whisper model '{cfg.whisper_model}' for batch processing...")
-        global_whisper_model = WhisperModel(
-            cfg.whisper_model, 
-            device=cfg.whisper_device, 
-            compute_type=whisper_runtime_compute_type(cfg.whisper_device, cfg.whisper_compute_type)
-        )
-    except Exception as e:
-        print(f"⚠️ Failed to pre-load Whisper model: {e}")
+    # Keep the GPU free when YouTube captions are preferred. The runner
+    # can still load Whisper on demand for videos without usable subtitles.
+    if not getattr(cfg, "use_dlp_subs", False):
+        try:
+            from faster_whisper import WhisperModel
+            print(f"⏳ Pre-loading Whisper model '{cfg.whisper_model}' for batch processing...")
+            global_whisper_model = WhisperModel(
+                cfg.whisper_model,
+                device=cfg.whisper_device,
+                compute_type=whisper_runtime_compute_type(cfg.whisper_device, cfg.whisper_compute_type)
+            )
+        except Exception as e:
+            print(f"⚠️ Failed to pre-load Whisper model: {e}")
 
+    # Each shallow copy shares reservations for the same provider and model.
+    cfg.ai_quota_schedulers = {}
     for idx, url in enumerate(url_list):
         t_start = time.time()
 

@@ -274,6 +274,23 @@ def test_small_face_estimate_grows_to_a_large_flush_webcam(studio):
     assert roi == (0, 0, 200, 160)
 
 
+@pytest.mark.parametrize("right", [False, True])
+def test_soft_horizontal_edge_near_face_beats_distant_hud(studio, right):
+    import numpy as np
+
+    frame = np.zeros((540, 960), dtype=np.uint8)
+    frame[12:24, :220] = 230
+    frame[352:, :220] = 5
+    frame[353:, :220] = 11
+    frame[365:, :220] = 45
+    frame[365:, :219] = 11
+    x = 740 if right else 0
+    if right:
+        frame = frame[:, ::-1].copy()
+    roi = studio.face_detection.refine_facecam(Rect(x, 370, 220, 170), [frame] * 3)
+    assert abs(roi.y - 352) <= 1 and roi.y + roi.height == 540
+
+
 def test_nearly_full_frame_rectangle_is_not_a_webcam(studio):
     import numpy as np
 
@@ -323,8 +340,14 @@ def test_facecam_detection_is_locked_for_every_highlight_of_a_video(studio, tmp_
     assert studio._locked_facecam(cfg, SOURCE, 20, 30, None, locate=locate) == (24, 480, 400, 240)
     assert len(calls) == 1
     # The dev preview keeps its own per-clip pass for the detection boxes.
-    studio._locked_facecam(cfg, SOURCE, 40, 50, [], locate=locate)
-    assert len(calls) == 2
+    def moved(*args, debug_samples):
+        debug_samples.append("current")
+        return (100, 50, 200, 120)
+
+    samples = []
+    assert studio._locked_facecam(cfg, SOURCE, 40, 50, samples, locate=moved) == (24, 480, 400, 240)
+    assert samples == ["current"]
+    assert studio._locked_facecam(cfg, SOURCE, 60, 70, [], locate=lambda *a, **k: None) == (24, 480, 400, 240)
 
 
 def test_failed_facecam_detection_is_retried_and_videos_do_not_share_a_lock(studio, tmp_path):

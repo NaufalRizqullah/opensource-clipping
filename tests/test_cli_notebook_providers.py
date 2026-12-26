@@ -262,11 +262,14 @@ def test_pipeline_passes_provider_cookies_and_correct_whisper_mode(notebook, mon
     assert cfg.yt_cookies == cookie_path
     assert cfg.whisper_device == ("cpu" if local else "cuda")
     assert cfg.whisper_compute_type == ("int8" if local else "float16")
-    assert cfg.vllm_chunk_transcript is (provider == "vllm")
+    assert cfg.ai_settings.chunk_mode == "auto"
+    scope.update(AI_CHUNK_MODE="always", AI_STRATEGY="shortlist", AI_REQUEST_BUDGET=6000)
     assert cfg.use_replay_heatmap is True
     scope["USE_REPLAY_HEATMAP"] = False
     execute(notebook, RUN, scope)
     assert "--no-replay-heatmap" in calls[-1][0]
+    changed = build_config(calls[-1][0][2:]).ai_settings
+    assert (changed.chunk_mode, changed.strategy, changed.request_budget) == ("always", "shortlist", 6000)
     assert argv[0] == scope["APP_PYTHON"]
     assert kwargs["check"] is True
     assert "synthetic-google-key" not in argv
