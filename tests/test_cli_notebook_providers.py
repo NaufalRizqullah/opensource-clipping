@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 
@@ -16,6 +17,7 @@ from scripts import kaggle_python, kaggle_storage, kaggle_studio
 
 ROOT = Path(__file__).resolve().parents[1]
 GAMING_COLAB = ROOT / "notebooks" / "opensource-clipping-gaming-view-colab.ipynb"
+GAMING_KAGGLE = ROOT / "notebooks" / "opensource-clipping-gaming.ipynb"
 CONFIG = "# AI provider configuration"
 CREDENTIALS = "# Load provider credentials"
 PREPARE = "# Prepare isolated application"
@@ -49,27 +51,31 @@ def configure(notebook, provider="gemini", local=False):
     return scope
 
 
-@pytest.fixture
-def gaming_colab(tmp_path, monkeypatch):
+@pytest.fixture(params=[GAMING_COLAB, GAMING_KAGGLE], ids=["colab", "kaggle"])
+def gaming_notebook(request, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(os, "environ", {"PYTHON_DOTENV_DISABLED": "1"})
     scope = dict(
+        WORKSPACE=tmp_path,
         Path=Path, PROJECT_DIR=tmp_path, OUTPUT_DIR=tmp_path / "outputs", APP_PYTHON=sys.executable,
         app_environment=dict, provider_environment=lambda: {"GOOGLE_API_KEY": "fake-secret"},
         cookie_source=lambda: None, subprocess=SimpleNamespace(run=lambda *args, **kwargs: None),
     )
-    execute(GAMING_COLAB, "# CLIPS_PER_VIDEO applies", scope)
-    execute(GAMING_COLAB, "def build_command(", scope)
-    return scope
+    execute(request.param, "# CLIPS_PER_VIDEO applies", scope)
+    execute(request.param, "def build_command(", scope)
+    return request.param, scope
 
 
-def test_gaming_colab_output_limits_and_chunking(gaming_colab):
+def test_gaming_output_limits_and_chunking(gaming_notebook):
     from clipping.config import build_config
 
-    scope = gaming_colab
+    _, scope = gaming_notebook
     build = scope["build_command"]
     cfg = build_config(build(sys.executable)[3:])
     assert cfg.ai_chunk_mode == cfg.ai_strategy == "auto"
+    assert cfg.ai_resume and cfg.use_replay_heatmap and not scope["RETRY_FAILED_BATCH"]
+    assert cfg.layout == "gaming-split" and cfg.face_detector == "mediapipe"
+    assert cfg.auto_facecam_height and cfg.game_crop == "1:1"
     assert (cfg.ai_max_output_tokens, cfg.ai_shortlist_max_tokens) == (16384, 4096)
     scope.update(AI_TPM=8000, AI_REQUEST_BUDGET=6000)
     limited = build_config(build(sys.executable)[3:])
@@ -81,10 +87,10 @@ def test_gaming_colab_output_limits_and_chunking(gaming_colab):
         build(sys.executable)
 
 
-def test_gaming_colab_retry_uses_only_failed_local_sources(gaming_colab, monkeypatch, capsys):
+def test_gaming_retry_uses_only_failed_local_sources(gaming_notebook, monkeypatch, capsys):
     from clipping.config import build_config
 
-    scope = gaming_colab
+    notebook, scope = gaming_notebook
     out = scope["OUTPUT_DIR"]
     scope.update(RETRY_FAILED_BATCH=True, URL_LIST=[f"https://example.test/{i}" for i in range(4)])
     jobs = []
@@ -113,12 +119,78 @@ def test_gaming_colab_retry_uses_only_failed_local_sources(gaming_colab, monkeyp
         return subprocess.CompletedProcess(cmd, 1)
 
     scope["subprocess"].run = render
-    execute(GAMING_COLAB, "def retry_failed_batch(", scope)
-    execute(GAMING_COLAB, "def show_clips(", scope)
+    execute(notebook, "def retry_failed_batch(", scope)
+    execute(notebook, "def show_clips(", scope)
     assert calls == [[jobs[2]["url"]]]  # Stop on failure before spending quota on the next URL.
     assert manifest.read_text() == original and scope["CLIP_FILES"] == []
     log = capsys.readouterr().out
     assert "CHUNK_TRANSCRIPT" in log and "AI_MAX_OUTPUT_TOKENS" in log and "fake-secret" not in log
+
+
+def test_kaggle_gaming_secrets_and_private_inputs(tmp_path, monkeypatch, capsys):
+    reads = []
+
+    def get_secret(name):
+        reads.append(name)
+        return "test-private-value"
+
+    client = SimpleNamespace(get_secret=get_secret)
+    monkeypatch.setitem(sys.modules, "kaggle_secrets", SimpleNamespace(UserSecretsClient=lambda: client))
+    scope = {}
+    execute(GAMING_KAGGLE, "# CLIPS_PER_VIDEO applies", scope)
+    execute(GAMING_KAGGLE, "def provider_environment(", scope)
+    scope.update(INPUT_DIR=tmp_path / "input", GOOGLE_KEY_NAME="custom-key")
+    source = scope["INPUT_DIR"] / "private" / "youtube_cookies.txt"
+    source.parent.mkdir(parents=True)
+    source.write_text("test-cookie-value")
+    assert scope["cookie_source"]() == source and not reads
+    copy = scope["copy_cookies"](tmp_path)
+    assert copy != source and copy.read_text().strip() == source.read_text()
+    assert scope["provider_environment"]() == {"GOOGLE_API_KEY": "test-private-value"}
+    scope.update(AI_PROVIDER="litellm", COOKIES_SECRET_NAME="cookies-secret")
+    assert scope["provider_environment"]() == {"GROQ_API_KEY": "test-private-value"}
+    assert scope["copy_cookies"](tmp_path).read_text().strip() == "test-private-value"
+    assert reads == ["custom-key", "GROQ_API_KEY", "cookies-secret"]
+    assert source.read_text() == "test-cookie-value"
+    log = capsys.readouterr().out
+    assert "test-private-value" not in log and "test-cookie-value" not in log
+
+
+def test_kaggle_gaming_recovers_older_download_and_archives_only_rendered_video(tmp_path):
+    project = tmp_path / "opensource-clipping-gaming"
+    old = tmp_path / "opensource-clipping-gaming-subtitles" / "outputs"
+    slug = "video_1_test"
+    source = old / slug / "video_asli.mp4"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"source")
+    calls = []
+
+    def render(cmd, cwd, env):
+        calls.append(cmd)
+        assert Path(cmd[cmd.index("--reuse-source-video") + 1]) == source
+        assert "--yt-cookies" not in cmd and "--no-replay-heatmap" in cmd
+        output = cwd / "outputs"
+        output.mkdir()
+        clip = output / "clip.mp4"
+        clip.write_bytes(b"rendered")
+        (output / "render_manifest.json").write_text(json.dumps([dict(status="success", video_path=str(clip))]))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    scope = dict(Path=Path, WORKSPACE=tmp_path, PROJECT_DIR=project, OUTPUT_DIR=project / "outputs",
+                 APP_PYTHON=sys.executable, app_environment=dict, provider_environment=dict,
+                 subprocess=SimpleNamespace(run=lambda *args, **kwargs: None))
+    execute(GAMING_KAGGLE, "# CLIPS_PER_VIDEO applies", scope)
+    scope.update(RETRY_FAILED_BATCH=True)
+    job = dict(url=scope["URL_LIST"][0], slug=slug, status="failed")
+    (old / "batch_manifest.json").write_text(json.dumps({"results": [job]}))
+    execute(GAMING_KAGGLE, "def build_command(", scope)
+    scope["subprocess"].run = render
+    execute(GAMING_KAGGLE, "def retry_failed_batch(", scope)
+    execute(GAMING_KAGGLE, "def show_clips(", scope)
+    execute(GAMING_KAGGLE, "DOWNLOAD_ZIP =", scope, [("DOWNLOAD_ZIP = False", "DOWNLOAD_ZIP = True")])
+    assert len(calls) == 1 and source.read_bytes() == b"source"
+    with ZipFile(tmp_path / "gaming-clips.zip") as bundle:
+        assert bundle.namelist() == [f"retries/{slug}/outputs/clip.mp4"]
 
 
 @pytest.fixture(params=["Quick_Start.ipynb", "Lib_OpenSource_Clipping.ipynb"])

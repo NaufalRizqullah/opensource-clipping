@@ -30,6 +30,13 @@
 
 ---
 
+## 🤝 Sponsor
+
+Terima kasih kepada para sponsor yang telah mendukung proyek ini.<br>
+[Jadi sponsor](mailto:m.naufalrizqullah17@gmail.com?subject=Pengajuan%20Sponsor%20OpenSource%20Clipping)
+
+---
+
 ## ✨ Fitur Utama
 
 | Fitur | Deskripsi |

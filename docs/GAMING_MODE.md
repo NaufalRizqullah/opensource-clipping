@@ -162,6 +162,7 @@ Choose at most one dev flag. Gaming Split cannot be combined with `--split-scree
 
 ## Kaggle, Studio and Python
 
-- **Kaggle** — open the [Gaming Split notebook](../notebooks/opensource-clipping-gaming.ipynb). Keep one URL and set `CLIPS_PER_VIDEO = 1` for a quick test. The notebook starts with YOLO and automatic height. To match these examples, select `FACE_DETECTOR = "mediapipe"`. Set `GAME_CROP` to `"1:1"` or `"3:4"`. With `AUTO_FACECAM_HEIGHT = False`, `TOP_RATIO = 0.35` means 35/65 and `0.50` means 50/50. Choose `DEV_MODE = "off"`, `"preview"`, `"both"` or `"merge"`.
+- **Kaggle** — open the [Gaming Split notebook](../notebooks/opensource-clipping-gaming.ipynb). Keep one URL and set `CLIPS_PER_VIDEO = 1` for a quick test. The defaults use MediaPipe, automatic webcam height and `CHUNK_TRANSCRIPT = "auto"`. Configure Kaggle Secrets in section 2. Enable `RETRY_FAILED_BATCH` only when the previous batch manifest and videos are still available.
+  Set `GAME_CROP` to `"1:1"` or `"3:4"`. With `AUTO_FACECAM_HEIGHT = False`, `TOP_RATIO = 0.35` means 35/65 and `0.50` means 50/50. Choose `DEV_MODE = "off"`, `"preview"`, `"both"` or `"merge"`.
 - **Web Studio** — choose **Aspect Ratio → 9:16 · Gaming Split**. In **Managed Studio**, choose **9:16 → Layout → Gaming Split**. Leave the webcam area blank for detection. Choose automatic height or enter a percentage such as `50`.
 - **Python** — pass `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True` and `game_crop="1:1"` to `ClipRequest`. Set `auto_facecam_height=False` to apply `top_ratio`.

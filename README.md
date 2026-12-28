@@ -30,7 +30,8 @@
 
 ## 🤝 Sponsors
 
-Special thanks to our sponsors for supporting this project.
+Special thanks to our sponsors for supporting this project.<br>
+[Become a sponsor](mailto:m.naufalrizqullah17@gmail.com?subject=Sponsoring%20OpenSource%20Clipping)
 
 ---
 

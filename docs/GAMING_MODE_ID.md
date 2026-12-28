@@ -162,6 +162,7 @@ Pilih maksimal satu opsi dev mode. Gaming Split tidak bisa digabung dengan `--sp
 
 ## Kaggle, Studio, dan Python
 
-- **Kaggle** — buka [notebook Gaming Split berbahasa Inggris](../notebooks/opensource-clipping-gaming.ipynb). Untuk uji cepat, sisakan satu URL dan atur `CLIPS_PER_VIDEO = 1`. Notebook memakai YOLO dan tinggi otomatis secara bawaan. Gunakan `FACE_DETECTOR = "mediapipe"` untuk mengikuti contoh di atas. Isi `GAME_CROP` dengan `"1:1"` atau `"3:4"`. Saat `AUTO_FACECAM_HEIGHT = False`, `TOP_RATIO = 0.35` berarti 35/65 dan `0.50` berarti 50/50. Pilih `DEV_MODE = "off"`, `"preview"`, `"both"` atau `"merge"`.
+- **Kaggle** — buka [notebook Gaming Split berbahasa Inggris](../notebooks/opensource-clipping-gaming.ipynb). Untuk uji cepat, sisakan satu URL dan atur `CLIPS_PER_VIDEO = 1`. Pengaturan bawaan memakai MediaPipe, tinggi webcam otomatis, dan `CHUNK_TRANSCRIPT = "auto"`. Atur Kaggle Secrets di bagian 2. Aktifkan `RETRY_FAILED_BATCH` hanya jika manifest dan video dari batch sebelumnya masih tersedia.
+  Isi `GAME_CROP` dengan `"1:1"` atau `"3:4"`. Saat `AUTO_FACECAM_HEIGHT = False`, `TOP_RATIO = 0.35` berarti 35/65 dan `0.50` berarti 50/50. Pilih `DEV_MODE = "off"`, `"preview"`, `"both"` atau `"merge"`.
 - **Web Studio** — pilih **Rasio Aspek → 9:16 · Gaming Split**. Di **Managed Studio**, pilih **9:16 → Tata letak → Gaming Split**. Kosongkan area webcam untuk deteksi otomatis. Pilih tinggi otomatis atau masukkan persentase manual seperti `50`.
 - **Python** — gunakan `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True`, dan `game_crop="1:1"` pada `ClipRequest`. Atur `auto_facecam_height=False` untuk memakai `top_ratio`.
