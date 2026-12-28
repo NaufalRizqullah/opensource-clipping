@@ -13,7 +13,7 @@ import pytest
 import clipping
 from clipping import ClipError, ClipRequest, ClipResult, ClippingEngine, ExecutionContext
 from clipping import config, runner
-from clipping.providers.base import ProviderUnavailableError
+from clipping.providers.base import ContextOverflowError, ProviderUnavailableError
 from clipping.render_context import scratch_path, video_scale_algo
 
 
@@ -204,6 +204,23 @@ def test_provider_errors_keep_retryability_without_diagnostics(pipeline, context
         ClippingEngine().run(request_data, context=context)
     assert error.value.code == "PROVIDER_FAILED" and error.value.stage == "analyze"
     assert error.value.retryable and "private" not in json.dumps(error.value.to_dict())
+    assert not pipeline.calls.render
+
+
+@pytest.mark.parametrize(("code", "hint"), [
+    ("output_truncated", "--ai-max-output-tokens"),
+    (None, "--ai-chunk-mode auto"),
+])
+def test_token_failure_reports_safe_recovery_hint(pipeline, context, request_data, monkeypatch, code, hint):
+    def fail(*args):
+        raise ContextOverflowError("private", code=code)
+
+    monkeypatch.setattr(clipping.engine, "analyze_with_ai", fail)
+    with pytest.raises(ClipError) as error:
+        ClippingEngine().run(request_data, context=context)
+    assert error.value.code == "PROVIDER_FAILED"
+    assert hint in str(error.value)
+    assert "private" not in json.dumps(error.value.to_dict())
     assert not pipeline.calls.render
 
 

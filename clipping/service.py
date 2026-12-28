@@ -218,12 +218,20 @@ def _result(context, rows, started, *, cancelled=False, interrupted=False) -> Cl
 
 
 def _failure(exc, stage, context, partial_result) -> ClipError:
-    from .providers.base import ProviderConfigError, ProviderError
+    from .providers.base import ContextOverflowError, ProviderConfigError, ProviderError
 
     if isinstance(exc, _CallbackError):
         code, message = "CALLBACK_FAILED", "Callback job gagal."
     elif isinstance(exc, ProviderConfigError):
         code, message = "PROVIDER_CONFIG", "Periksa konfigurasi dan akses provider."
+    elif isinstance(exc, ContextOverflowError) and exc.code == "output_truncated":
+        code = "PROVIDER_FAILED"
+        message = ("Jawaban AI terpotong pada batas token. Naikkan --ai-max-output-tokens "
+                   "atau --ai-shortlist-max-tokens saat seleksi. Periksa ai_run_meta.json.")
+    elif isinstance(exc, ContextOverflowError):
+        code = "PROVIDER_FAILED"
+        message = ("Permintaan AI terlalu besar. Coba --ai-chunk-mode auto "
+                   "dan periksa batas permintaan di ai_run_meta.json.")
     elif isinstance(exc, ProviderError):
         code, message = "PROVIDER_FAILED", "Provider gagal menyelesaikan analisis."
     elif stage in ("analyze", "metadata") and context.use_cached_analysis:

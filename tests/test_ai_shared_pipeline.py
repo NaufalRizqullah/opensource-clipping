@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from clipping.providers.adapter import Completion, ProviderAdapter
+from clipping.providers.adapter import Completion, ProviderAdapter, usage_dict
 from clipping.providers.ai_config import AiSettings, resolve_ai_settings
 from clipping.providers.base import (
     ContextOverflowError, DailyQuotaExceededError, InvalidOutputError,
@@ -79,6 +79,8 @@ class FakeAdapter(ProviderAdapter):
     def complete(self, messages, *, max_tokens, temperature, top_p, schema=None):
         self.calls.append({"messages": messages, "max_tokens": max_tokens, "schema": schema})
         outcome = self.responses.pop(0)
+        if isinstance(outcome, Completion):
+            return outcome
         if isinstance(outcome, BaseException):
             raise outcome
         if callable(outcome):
@@ -529,6 +531,31 @@ def _shortlist_answer(messages, schema):
         item["klasifikasi_akun"]["tipe_akun"] = account
         item["klasifikasi_akun"]["alternatif_akun"]["tipe_akun"] = account
     return {"clips": [{name: item[name] for name in fields}]}
+
+
+@pytest.mark.parametrize("mode", ["off", "auto"])
+def test_truncated_gemini_output_is_reported_and_auto_replans(mode):
+    counts = dict(prompt_token_count=19719, candidates_token_count=883, thoughts_token_count=1150)
+    usage = usage_dict(counts)
+    assert usage == usage_dict(dict(counts, total_token_count=21752))
+    assert usage["total_tokens"] == 21752 and usage["reasoning_tokens"] == 1150
+    truncated = Completion(text="private response", finish_reason="length", usage=usage)
+    job, adapter = make_orchestrator(
+        [truncated] + [_shortlist_answer] * 15,
+        settings={"chunk_mode": mode, "strategy": "auto", "max_output_tokens": 2048},
+    )
+    if mode == "off":
+        with pytest.raises(ContextOverflowError) as error:
+            run(job, clips=3)
+        assert error.value.code == "output_truncated"
+        assert len(adapter.calls) == 1
+    else:
+        assert run(job, clips=3)
+        assert job.run_meta["strategy"] == "shortlist"
+        assert job.run_meta["requests"][-1]["finish_reason"] == "stop"
+    assert job.run_meta["failures"][0]["kind"] == "output_truncated"
+    assert job.run_meta["requests"][0]["finish_reason"] == "length"
+    assert "private response" not in json.dumps(job.run_meta)
 
 
 def test_real_groq_prompt_uses_compact_menu_for_all_windows(tmp_path):

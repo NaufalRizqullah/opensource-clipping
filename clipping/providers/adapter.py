@@ -77,16 +77,19 @@ def usage_dict(usage) -> dict:
 
     prompt = read(("prompt_tokens", "prompt_token_count", "input_tokens"))
     completion = read(("completion_tokens", "candidates_token_count", "output_tokens"))
+    thoughts = read(("thoughts_token_count",))
     total = read(("total_tokens", "total_token_count"))
     result = {}
     if prompt is not None:
         result["prompt_tokens"] = prompt
     if completion is not None:
         result["completion_tokens"] = completion
+    if isinstance(thoughts, int):
+        result["reasoning_tokens"] = thoughts
     if total is not None:
         result["total_tokens"] = total
     elif isinstance(prompt, int) and isinstance(completion, int):
-        result["total_tokens"] = prompt + completion
+        result["total_tokens"] = prompt + completion + result.get("reasoning_tokens", 0)
     return result
 
 

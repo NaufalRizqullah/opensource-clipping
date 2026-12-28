@@ -15,6 +15,7 @@ from scripts import kaggle_python, kaggle_storage, kaggle_studio
 
 
 ROOT = Path(__file__).resolve().parents[1]
+GAMING_COLAB = ROOT / "notebooks" / "opensource-clipping-gaming-view-colab.ipynb"
 CONFIG = "# AI provider configuration"
 CREDENTIALS = "# Load provider credentials"
 PREPARE = "# Prepare isolated application"
@@ -46,6 +47,78 @@ def configure(notebook, provider="gemini", local=False):
         ("START_LOCAL_VLLM = False", f"START_LOCAL_VLLM = {local!r}"),
     ])
     return scope
+
+
+@pytest.fixture
+def gaming_colab(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", {"PYTHON_DOTENV_DISABLED": "1"})
+    scope = dict(
+        Path=Path, PROJECT_DIR=tmp_path, OUTPUT_DIR=tmp_path / "outputs", APP_PYTHON=sys.executable,
+        app_environment=dict, provider_environment=lambda: {"GOOGLE_API_KEY": "fake-secret"},
+        cookie_source=lambda: None, subprocess=SimpleNamespace(run=lambda *args, **kwargs: None),
+    )
+    execute(GAMING_COLAB, "# CLIPS_PER_VIDEO applies", scope)
+    execute(GAMING_COLAB, "def build_command(", scope)
+    return scope
+
+
+def test_gaming_colab_output_limits_and_chunking(gaming_colab):
+    from clipping.config import build_config
+
+    scope = gaming_colab
+    build = scope["build_command"]
+    cfg = build_config(build(sys.executable)[3:])
+    assert cfg.ai_chunk_mode == cfg.ai_strategy == "auto"
+    assert (cfg.ai_max_output_tokens, cfg.ai_shortlist_max_tokens) == (16384, 4096)
+    scope.update(AI_TPM=8000, AI_REQUEST_BUDGET=6000)
+    limited = build_config(build(sys.executable)[3:])
+    assert (limited.ai_max_output_tokens, limited.ai_shortlist_max_tokens) == (2000, 2000)
+    scope.update(AI_PROVIDER="litellm")
+    assert "--ai-max-output-tokens" not in build(sys.executable)
+    scope.update(AI_MAX_OUTPUT_TOKENS=6000)
+    with pytest.raises(ValueError, match="prompt"):
+        build(sys.executable)
+
+
+def test_gaming_colab_retry_uses_only_failed_local_sources(gaming_colab, monkeypatch, capsys):
+    from clipping.config import build_config
+
+    scope = gaming_colab
+    out = scope["OUTPUT_DIR"]
+    scope.update(RETRY_FAILED_BATCH=True, URL_LIST=[f"https://example.test/{i}" for i in range(4)])
+    jobs = []
+    for i, url in enumerate(scope["URL_LIST"]):
+        slug = f"video_{i + 1}_test"
+        jobs.append(dict(url=url, slug=slug, status="success" if i == 0 else "failed"))
+        (out / slug).mkdir(parents=True)
+        if i != 1:
+            (out / slug / "video_asli.mp4").write_bytes(b"sample")
+    manifest = out / "batch_manifest.json"
+    original = json.dumps({"results": jobs})
+    manifest.write_text(original)
+    calls = []
+
+    def render(cmd, cwd, env):
+        assert env["GOOGLE_API_KEY"] == "fake-secret" and "fake-secret" not in cmd
+        monkeypatch.chdir(cwd)
+        cfg = build_config(cmd[3:])
+        calls.append(cfg.url_list)
+        assert Path(cfg.reuse_source_video) == out / jobs[2]["slug"] / "video_asli.mp4"
+        assert cfg.use_dlp_subs and not cfg.use_replay_heatmap
+        assert Path(cfg.outputs_dir) == out / "retries" / jobs[2]["slug"] / "outputs"
+        meta = {"status": "failed", "failures": [{"kind": "context_overflow"}],
+                "settings": {"chunk_mode": "off"}, "usage": [{"total_tokens": 21752}]}
+        (Path(cfg.outputs_dir) / "ai_run_meta.json").write_text(json.dumps(meta))
+        return subprocess.CompletedProcess(cmd, 1)
+
+    scope["subprocess"].run = render
+    execute(GAMING_COLAB, "def retry_failed_batch(", scope)
+    execute(GAMING_COLAB, "def show_clips(", scope)
+    assert calls == [[jobs[2]["url"]]]  # Stop on failure before spending quota on the next URL.
+    assert manifest.read_text() == original and scope["CLIP_FILES"] == []
+    log = capsys.readouterr().out
+    assert "CHUNK_TRANSCRIPT" in log and "AI_MAX_OUTPUT_TOKENS" in log and "fake-secret" not in log
 
 
 @pytest.fixture(params=["Quick_Start.ipynb", "Lib_OpenSource_Clipping.ipynb"])

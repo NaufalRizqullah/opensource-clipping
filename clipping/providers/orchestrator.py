@@ -314,6 +314,10 @@ class AiOrchestrator:
         self.scheduler.reconcile(measurement.total, actual)
 
     def _record_failure(self, error, attempt, stage, kind) -> None:
+        # Both conditions can trigger replanning, but the operator fixes them
+        # differently. Never copy arbitrary SDK messages or model output here.
+        if isinstance(error, ContextOverflowError) and error.code == "output_truncated":
+            kind = "output_truncated"
         failure = {
             "attempt": attempt, "stage": stage, "kind": kind,
             "error_type": type(error).__name__,
@@ -346,6 +350,8 @@ class AiOrchestrator:
                     top_p=top_p, schema=wire_schema,
                 )
                 self._reconcile(measurement, completion)
+                if completion.finish_reason in {"stop", "length"}:
+                    self.run_meta["requests"][-1]["finish_reason"] = completion.finish_reason
                 self.scheduler.note_headers(completion.headers)
                 self._remaining()
                 usage = completion.usage or {}
@@ -693,6 +699,8 @@ class AiOrchestrator:
                     raise
                 split = self._split(window) if depth < MAX_SPLIT_DEPTH else None
                 if split is None:
+                    if exc.code == "output_truncated":
+                        raise
                     raise ProviderConfigError(
                         f"Bagian transkrip {window.start:g}–{window.end:g} detik tetap tidak muat "
                         "setelah dipecah. Periksa anggaran output, instruksi, dan schema."
