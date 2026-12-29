@@ -6,14 +6,21 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:editor": "node --test tests/words.test.js",
+    "test:editor:e2e": "playwright test tests/editor.spec.js --workers=1"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.2.8",
+    "jassub": "2.5.41",
+    "lucide-react": "0.552.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-router-dom": "^7.6.0"
+    "react-router-dom": "^7.6.0",
+    "wavesurfer.js": "7.12.12"
   },
   "devDependencies": {
+    "@playwright/test": "1.58.2",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",

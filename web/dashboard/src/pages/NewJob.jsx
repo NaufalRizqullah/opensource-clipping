@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { createJob, uploadVideo, fetchSettings } from '../api'
 
-function NewJob() {
+function NewJob({editor}) {
   const navigate = useNavigate()
   const location = useLocation()
   const fileRef = useRef(null)
@@ -186,6 +186,7 @@ function NewJob() {
           <h2>New Clipping Job</h2>
           <p>Generate viral short clips dari video panjang</p>
         </div>
+        {editor && <Link className="btn btn-secondary" to="/local">Buka video lokal</Link>}
       </div>
 
       <form onSubmit={handleSubmit}>

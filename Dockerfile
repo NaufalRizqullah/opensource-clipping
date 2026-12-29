@@ -1,3 +1,25 @@
+# Standalone CPU editor. Keep the existing generation image as the default.
+FROM python:3.11-slim-bookworm AS offline-base
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconfig \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements/editor.txt /tmp/editor.txt
+RUN pip install --no-cache-dir -r /tmp/editor.txt
+
+FROM offline-base AS offline
+COPY clipping /app/clipping
+COPY web/__init__.py /app/web/
+COPY web/api /app/web/api
+COPY scripts/studio_logging.py /app/scripts/
+COPY web/fonts /opt/osc/assets/fonts
+RUN groupadd -r appuser && useradd -r -g appuser -d /app appuser \
+    && mkdir -p uploads outputs custom_fonts /var/lib/osc/editor \
+    && chown -R appuser:appuser /app /var/lib/osc
+USER appuser
+ENV PYTHONUNBUFFERED=1 OSC_OFFLINE=1 OSC_WEB_EDITOR=1 OSC_ASSETS_DIR=/opt/osc/assets OSC_EDITOR_ROOT=/var/lib/osc/editor
+EXPOSE 8000
+CMD ["uvicorn", "web.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+
 # Multi-stage build for smaller final image
 FROM python:3.11-slim AS builder
 
@@ -48,7 +70,8 @@ COPY . .
 RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser
 
 # Create required directories
-RUN mkdir -p /app/uploads /app/outputs /app/custom_fonts /tmp/Ultralytics
+RUN mkdir -p /app/uploads /app/outputs /app/custom_fonts /tmp/Ultralytics /var/lib/osc/editor \
+    && chown appuser:appuser /var/lib/osc/editor
 RUN chown -R appuser:appuser /app /tmp/Ultralytics
 
 # Switch to non-root user

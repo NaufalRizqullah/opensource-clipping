@@ -1,0 +1,45 @@
+name: osc-local
+services:
+  backend:
+    image: osc-backend:editor-v2
+    pull_policy: never
+    build:
+      context: .
+      target: offline
+    environment:
+      OSC_WEB_EDITOR: "1"
+      OSC_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      MAX_CONCURRENT_JOBS: "1"
+    volumes:
+      - uploads:/app/uploads
+      - outputs:/app/outputs
+      - editor:/var/lib/osc/editor
+      - fonts:/app/custom_fonts
+    networks: [media]
+    healthcheck:
+      test: ["CMD", "python", "-m", "web.api.editor.check_ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+  frontend:
+    image: osc-dashboard:editor-v2
+    pull_policy: never
+    build:
+      context: ./web/dashboard
+      target: offline
+    ports: ["127.0.0.1:${OSC_WEB_PORT:-5173}:8080"]
+    networks: [edge, media]
+    depends_on:
+      backend:
+        condition: service_healthy
+networks:
+  media:
+    internal: true
+  edge: {}
+volumes:
+  uploads: {}
+  outputs: {}
+  editor: {}
+  fonts: {}

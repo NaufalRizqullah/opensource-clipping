@@ -96,7 +96,13 @@ async def upload_video(file: UploadFile = File(...)) -> dict:
         raise
 
     size_mb = total_written / (1024 * 1024)
+    extra = {}
+    from ..editor import enabled
+    if enabled():
+        from ..editor.store import remember_upload
+        extra["upload_id"] = remember_upload(safe_name)
     return {
+        **extra,
         "filename": safe_name,
         "size_mb": round(size_mb, 2),
         "message": f"Upload berhasil: {safe_name} ({size_mb:.1f} MB)",

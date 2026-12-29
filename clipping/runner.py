@@ -236,6 +236,10 @@ def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, in
                 )
                 raise whisper_error
 
+    capture = getattr(cfg, "editor_capture", None)
+    if capture is not None:
+        capture.source(cfg.file_video_asli, data_segmen, "json3" if locals().get("file_json3") else "whisper")
+
     # Step 3 — AI analysis
     checkpoint("analyze", "Menentukan kandidat klip", 40)
     gemini_output_path = os.path.join(cfg.outputs_dir, "gemini_response.json")
