@@ -39,6 +39,72 @@ def test_cli_render_crash_preserves_source_even_after_one_saved_clip(pipeline, m
     assert Path(cfg.file_video_asli).read_bytes() == b"video"
 
 
+@pytest.mark.parametrize("partial", [False, True], ids=["no-highlights", "partial-render"])
+def test_cli_cleanup_keeps_source_for_incomplete_render(pipeline, monkeypatch, partial):
+    monkeypatch.chdir(pipeline.root)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    cfg = build_config(["--url", URL, "--cleanup-source"])
+    pipeline.state.clips = [{"rank": 1}, {"rank": 2}] if partial else []
+    pipeline.state.results = [
+        dict(rank=1, status="success", video_exists=True, video_path="clip #1.mp4"),
+        dict(rank=2, status="failed", video_exists=False),
+    ]
+
+    main._run_single_url(cfg, URL, "test")
+
+    assert Path(cfg.file_video_asli).read_bytes() == b"video"
+
+
+def test_cli_cleanup_warning_does_not_fail_saved_clips(pipeline, monkeypatch, capsys):
+    monkeypatch.chdir(pipeline.root)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    cfg = build_config(["--url", URL, "--cleanup-source"])
+    unlink = Path.unlink
+
+    def deny_source_delete(path, *args, **kwargs):
+        if path == Path(cfg.file_video_asli):
+            raise PermissionError("file in use")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", deny_source_delete)
+    rows = main._run_single_url(cfg, URL, "test")
+    assert Path(rows[0]["video_path"]).read_bytes() == b"clip"
+    assert "Could not delete video_asli.mp4" in capsys.readouterr().out
+
+
+def test_cli_batch_cleans_each_source_before_next_download(pipeline, monkeypatch):
+    monkeypatch.chdir(pipeline.root)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    urls = ["https://example.test/first", "https://example.test/second"]
+    monkeypatch.setattr(sys, "argv", ["main.py", "--url", *urls, "--use-dlp-subs", "--cleanup-source"])
+    out = pipeline.root / "outputs"
+    pipeline.state.clips = [{"rank": 1}, {"rank": 2}]
+    sources_at_download = []
+
+    def record_sources():
+        sources_at_download.append(list(out.glob("*/video_asli.mp4")))
+
+    def check_render():
+        source, = out.glob("*/video_asli.mp4")
+        source.with_suffix(".en-orig.json3").write_text("captions")
+        source.with_name("video_asli_audio.wav").write_bytes(b"audio")
+        source.with_name("thumbnail_rank_1.jpg").write_bytes(b"cover")
+
+    pipeline.state.on_download = record_sources
+    pipeline.state.on_render = check_render
+    main.main()
+
+    jobs = json.loads((out / "batch_manifest.json").read_text(encoding="utf-8"))["results"]
+    assert sources_at_download == [[Path(job["output_dir"]) / "video_asli.mp4"] for job in jobs]
+    assert not list(out.glob("*/video_asli*"))
+    for job in jobs:
+        folder = Path(job["output_dir"])
+        assert job["status"] == "success" and job["clips_rendered"] == 2
+        assert (folder / "render_manifest.json").is_file()
+        assert (folder / "thumbnail_rank_1.jpg").read_bytes() == b"cover"
+        assert all(Path(row["video_path"]).read_bytes() == b"clip" for row in job["manifest"])
+
+
 @pytest.mark.parametrize("mixed", [True, False])
 def test_worker_hides_output_rejected_by_engine(pipeline, mixed):
     pipeline.state.clips = [{"rank": 1}, {"rank": 2}] if mixed else [{"rank": 1}]

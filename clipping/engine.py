@@ -13,6 +13,7 @@ import time
 
 from yt_dlp import YoutubeDL
 from clipping import subtitle_core
+from clipping.usage import source_info
 from clipping.replay_core import configured_peaks, extract_with_replay, replay_context
 from clipping.config import WHISPER_COMPUTE_TYPE, WHISPER_DEVICE, WHISPER_MODEL, whisper_runtime_compute_type
 
@@ -339,6 +340,7 @@ def download_video(
                 info, peaks = extract_with_replay(ydl, url)
             else:
                 info = ydl.extract_info(url, download=False)
+            source_info(info)
             best_h = info.get("height", "unknown")
             v_codec = info.get("vcodec", "unknown")
             print(f"      ✅ Mendownload: {best_h}p (Codec: {v_codec})", flush=True)

@@ -12,11 +12,13 @@ Usage:
 import copy
 import json
 import os
+from pathlib import Path
 import sys
 import time
 
 from clipping import __version__
 from clipping.config import build_config, _make_url_slug, whisper_runtime_compute_type
+from clipping.usage import UsageReport, record_result
 
 
 def _print_banner(cfg, version, url, idx=None, total=None):
@@ -73,23 +75,19 @@ def _print_banner(cfg, version, url, idx=None, total=None):
 
 def _cleanup_source_video(cfg):
     """Remove downloaded source video and associated subtitle files to free disk."""
-    video_path = cfg.file_video_asli
-    if os.path.exists(video_path):
-        size_mb = os.path.getsize(video_path) / (1024 * 1024)
-        os.remove(video_path)
-        print(f"   🗑️ Deleted source video: {os.path.basename(video_path)} ({size_mb:.1f} MB freed)")
-
-    # Also clean up subtitle files (*.json3)
-    import glob
-    json3_pattern = video_path.replace(".mp4", ".*.json3")
-    for f in glob.glob(json3_pattern):
-        os.remove(f)
-        print(f"   🗑️ Deleted subtitle: {os.path.basename(f)}")
-
-    # Clean up temp audio if exists
-    audio_path = video_path.replace(".mp4", "_audio.wav")
-    if os.path.exists(audio_path):
-        os.remove(audio_path)
+    video = Path(cfg.file_video_asli)
+    audio = video.with_name(f"{video.stem}_audio.wav")
+    for path in (video, audio, *video.parent.glob(f"{video.stem}.*.json3")):
+        try:
+            size_mb = path.stat().st_size / (1024 * 1024)
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            # A cleanup error must not turn a finished render into a failed job.
+            print(f"   ⚠️ Could not delete {path.name}: {exc}")
+        else:
+            print(f"   🗑️ Deleted {path.name} ({size_mb:.1f} MB freed)")
 
 
 def _job_inputs(cfg, url, job_id, whisper_model_instance=None):
@@ -161,21 +159,28 @@ def _run_single_url(cfg, url, version, idx=None, total=None, whisper_model_insta
         if exc.code != "NO_HIGHLIGHTS":
             raise
         result = exc.partial_result
+    record_result(result)
     manifest = _rows_from_result(result)
 
-    # Cleanup source video if requested
+    # The engine validates every rendered MP4 before reporting completion.
     if getattr(cfg, "cleanup_source", False):
-        print("\n🧹 Cleaning up source video...")
-        _cleanup_source_video(cfg)
+        if manifest and result.status == "completed":
+            print("\n🧹 Cleaning up source video...")
+            _cleanup_source_video(cfg)
+        else:
+            print("   Keeping source video because the render was incomplete or produced no clips.")
 
     return manifest
 
 
 def main():
     cfg = build_config(sys.argv[1:])
+    url_list = getattr(cfg, "url_list", [cfg.url_youtube] if isinstance(cfg.url_youtube, str) else cfg.url_youtube)
+    with UsageReport(cfg, len(url_list)) as usage:
+        _run_urls(cfg, __version__, url_list, usage)
 
-    version = __version__
 
+def _run_urls(cfg, version, url_list, usage):
     # ── Normal Auto-Clip Mode ────────────────────────────────────────
     from clipping.providers.validation import validate_analysis_config
     try:
@@ -185,12 +190,12 @@ def main():
         print(f"❌ ERROR: {exc}")
         sys.exit(1)
 
-    url_list = getattr(cfg, "url_list", [cfg.url_youtube] if isinstance(cfg.url_youtube, str) else cfg.url_youtube)
     is_batch = len(url_list) > 1
 
     # ── Single URL Mode (backward-compatible) ────────────────────────
     if not is_batch:
-        _run_single_url(cfg, url_list[0], version)
+        with usage.video(0):
+            _run_single_url(cfg, url_list[0], version)
         print("\n✅ Selesai! Semua klip telah dirender.")
         return
 
@@ -252,10 +257,11 @@ def main():
         print(f"{'━' * 70}")
 
         try:
-            manifest = _run_single_url(
-                url_cfg, url, version, idx + 1, total,
-                whisper_model_instance=global_whisper_model,
-            )
+            with usage.video(idx):
+                manifest = _run_single_url(
+                    url_cfg, url, version, idx + 1, total,
+                    whisper_model_instance=global_whisper_model,
+                )
 
             elapsed = time.time() - t_start
             clip_count = len(manifest) if manifest else 0

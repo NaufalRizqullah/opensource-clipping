@@ -24,6 +24,7 @@ from .parsing import clean_text, parse_clips
 from .quota import classify_details, error_headers, inspect_error
 from .validation import ClipDurationError, transcript_end, validate_clips
 from ..replay_core import configured_peaks, replay_context
+from ..usage import RequestSeries, observe_response
 
 
 MAX_ATTEMPTS = 3
@@ -223,6 +224,7 @@ class VllmProvider:
         try:
             raw = self._client.chat.completions.with_raw_response.create(**kwargs)
             response = raw.parse()
+            observe_response(response)
             headers = headers_dict(getattr(raw, "headers", None))
         except openai.APITimeoutError:
             raise ProviderUnavailableError("Inference vLLM timeout.", retryable=True) from None
@@ -279,6 +281,8 @@ class VllmProvider:
             self._begin_run(started)
         stage = "model_probe"
 
+        calls = RequestSeries("voiceover_inference" if parse is None else "single_inference",
+                              self.name, self.model)
         try:
             current = list(messages)
             current_schema = schema
@@ -300,30 +304,31 @@ class VllmProvider:
                         self._preflight_tokens(current, max_tokens)
                     stage = "inference"
                     self.run_meta["attempts"] += 1
-                    response = self._completion(
-                        current, max_tokens=max_tokens, temperature=temperature,
-                        top_p=top_p, schema=current_schema,
-                    )
-                    stage = "output_validation"
-                    usage = getattr(response, "usage", None)
-                    if usage is not None:
-                        self.run_meta["usage"].append({
-                            k: getattr(usage, k, None)
-                            for k in ("prompt_tokens", "completion_tokens", "total_tokens")
-                        })
-                    if not response.choices:
-                        raise InvalidOutputError("vLLM mengembalikan choices kosong.")
-                    choice = response.choices[0]
-                    if choice.finish_reason == "length":
-                        # Repeating the same bounded request cannot fix truncation.
-                        raise ContextOverflowError("Output vLLM terpotong pada batas token. Kurangi jumlah klip atau naikkan budget output dan konteks yang tersedia.")
-                    if choice.finish_reason != "stop":
-                        raise InvalidOutputError("vLLM tidak menyelesaikan jawaban teks normal.")
-                    result = parse(choice.message.content, current_schema) if parse else clean_text(choice.message.content)
-                    self._remaining()
-                    if not _shared_run:
-                        self.run_meta["status"] = "completed"
-                    return result
+                    with calls.attempt():
+                        response = self._completion(
+                            current, max_tokens=max_tokens, temperature=temperature,
+                            top_p=top_p, schema=current_schema,
+                        )
+                        stage = "output_validation"
+                        usage = getattr(response, "usage", None)
+                        if usage is not None:
+                            self.run_meta["usage"].append({
+                                k: getattr(usage, k, None)
+                                for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+                            })
+                        if not response.choices:
+                            raise InvalidOutputError("vLLM mengembalikan choices kosong.")
+                        choice = response.choices[0]
+                        if choice.finish_reason == "length":
+                            # Repeating the same bounded request cannot fix truncation.
+                            raise ContextOverflowError("Output vLLM terpotong pada batas token. Kurangi jumlah klip atau naikkan budget output dan konteks yang tersedia.")
+                        if choice.finish_reason != "stop":
+                            raise InvalidOutputError("vLLM tidak menyelesaikan jawaban teks normal.")
+                        result = parse(choice.message.content, current_schema) if parse else clean_text(choice.message.content)
+                        self._remaining()
+                        if not _shared_run:
+                            self.run_meta["status"] = "completed"
+                        return result
                 except InvalidOutputError as exc:
                     self._record_failure(exc, attempt + 1, stage)
                     if attempt == MAX_ATTEMPTS - 1:

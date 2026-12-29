@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .contracts import ClipProgress
 from .render_context import video_scale_algo
+from .usage import pipeline_stage, record_candidates
 
 
 class PipelineCancelled(Exception):
@@ -85,6 +86,7 @@ def run_pipeline(cfg, whisper_model_instance=None, *, on_progress=None, is_cance
         # a progress event for a stage that never actually started.
         if is_cancelled and is_cancelled():
             raise PipelineCancelled
+        pipeline_stage(stage)
         if on_progress:
             on_progress(ClipProgress(stage, message, percent, clip_index, clip_rank))
 
@@ -278,6 +280,8 @@ def _run_pipeline(cfg, whisper_model_instance, checkpoint, on_clip, event, *, in
     hasil_json = metadata.normalize_and_validate(hasil_json)
     if getattr(cfg, "max_render_clips", None) is not None:
         hasil_json = hasil_json[:cfg.max_render_clips]
+    run_meta = getattr(cfg, "ai_run_meta", None) or {}
+    record_candidates(hasil_json, cache_hit=run_meta.get("cache_hit") is True)
     metadata.print_preview(hasil_json)
 
     metadata_path = os.path.join(cfg.outputs_dir, "metadata_preview.json")

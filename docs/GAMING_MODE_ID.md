@@ -152,6 +152,7 @@ python main.py --url "URL_VIDEO" --clips 1 --layout gaming-split --ratio 9:16 \
 | `--face-detector` | `mediapipe` | Gunakan MediaPipe di CPU atau pasang paket tambahan `yolo` dan pilih `yolo` untuk memakai GPU. Hanya berlaku untuk deteksi otomatis. |
 | `--yolo-size` | `8m` | Varian model YOLO. Pilih `8n`, `8s`, `8m`, `8n_v2` atau `9c`. |
 | `--source-height` | `max` | Batas tinggi video yang diunduh. Periksa resolusi aktual sebelum mengisi koordinat manual. |
+| `--cleanup-source` | Nonaktif | Hapus video unduhan, subtitle sumber, dan audio sementara setelah semua klip terpilih tersimpan, sebelum mengunduh video berikutnya. |
 | `--render-height` | `1080` | Menghasilkan 1080×1920 pada rasio 9:16. Pilih `source` agar sisi pendek mengikuti tinggi video sumber. |
 | `--no-hook`, `--no-broll`, `--no-bgm`, `--no-subs` | Nonaktif | Lewati cuplikan pembuka, B-roll, musik latar, atau subtitle. Setiap opsi bisa dipakai sendiri. |
 | `--dev-mode` | Nonaktif | Simpan pratinjau deteksi saja sebagai `*_dev_mode_ready.mp4` (1920×1080). |
@@ -163,6 +164,7 @@ Pilih maksimal satu opsi dev mode. Gaming Split tidak bisa digabung dengan `--sp
 ## Kaggle, Studio, dan Python
 
 - **Kaggle** — buka [notebook Gaming Split berbahasa Inggris](../notebooks/opensource-clipping-gaming.ipynb). Untuk uji cepat, sisakan satu URL dan atur `CLIPS_PER_VIDEO = 1`. Pengaturan bawaan memakai MediaPipe, tinggi webcam otomatis, dan `CHUNK_TRANSCRIPT = "auto"`. Atur Kaggle Secrets di bagian 2. Aktifkan `RETRY_FAILED_BATCH` hanya jika manifest dan video dari batch sebelumnya masih tersedia.
+  Notebook mengaktifkan `CLEANUP_SOURCE = True` secara bawaan. Jika render gagal, hanya selesai sebagian, atau tidak menghasilkan klip, video sumber tetap disimpan. Mode percobaan ulang juga mempertahankan file yang dipakai kembali. Atur `CLEANUP_SOURCE = False` untuk menyimpan semua unduhan.
   Isi `GAME_CROP` dengan `"1:1"` atau `"3:4"`. Saat `AUTO_FACECAM_HEIGHT = False`, `TOP_RATIO = 0.35` berarti 35/65 dan `0.50` berarti 50/50. Pilih `DEV_MODE = "off"`, `"preview"`, `"both"` atau `"merge"`.
 - **Web Studio** — pilih **Rasio Aspek → 9:16 · Gaming Split**. Di **Managed Studio**, pilih **9:16 → Tata letak → Gaming Split**. Kosongkan area webcam untuk deteksi otomatis. Pilih tinggi otomatis atau masukkan persentase manual seperti `50`.
 - **Python** — gunakan `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True`, dan `game_crop="1:1"` pada `ClipRequest`. Atur `auto_facecam_height=False` untuk memakai `top_ratio`.

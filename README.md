@@ -815,6 +815,7 @@ For each clip, the pipeline creates an `outputs/` directory and generates:
 | `outputs/highlight_rank_N_ready.mp4` | Final rendered clip with subtitles, B-roll, BGM |
 | `outputs/thumbnail_rank_N.jpg` | Auto-generated thumbnail with title text |
 | `outputs/render_manifest.json` | Manifest with metadata for all clips |
+| `outputs/llm_usage.json` | [LLM usage and cost report](docs/plans/llm-usage-cost-analytics.md) for single and batch CLI runs, with per-video tokens, retries, USD costs and local history |
 | `outputs/metadata_preview.json` | Gemini-generated metadata (titles, tags, captions) |
 
 ---

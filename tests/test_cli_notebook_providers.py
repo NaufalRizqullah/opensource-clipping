@@ -87,6 +87,16 @@ def test_gaming_output_limits_and_chunking(gaming_notebook):
         build(sys.executable)
 
 
+def test_gaming_source_cleanup_defaults_to_kaggle_only(gaming_notebook):
+    from clipping.config import build_config
+
+    notebook, scope = gaming_notebook
+    build = scope["build_command"]
+    assert build_config(build(sys.executable)[3:]).cleanup_source is (notebook == GAMING_KAGGLE)
+    scope["CLEANUP_SOURCE"] = False
+    assert not build_config(build(sys.executable)[3:]).cleanup_source
+
+
 def test_gaming_retry_uses_only_failed_local_sources(gaming_notebook, monkeypatch, capsys):
     from clipping.config import build_config
 
@@ -111,7 +121,7 @@ def test_gaming_retry_uses_only_failed_local_sources(gaming_notebook, monkeypatc
         cfg = build_config(cmd[3:])
         calls.append(cfg.url_list)
         assert Path(cfg.reuse_source_video) == out / jobs[2]["slug"] / "video_asli.mp4"
-        assert cfg.use_dlp_subs and not cfg.use_replay_heatmap
+        assert cfg.use_dlp_subs and not cfg.use_replay_heatmap and not cfg.cleanup_source
         assert Path(cfg.outputs_dir) == out / "retries" / jobs[2]["slug"] / "outputs"
         meta = {"status": "failed", "failures": [{"kind": "context_overflow"}],
                 "settings": {"chunk_mode": "off"}, "usage": [{"total_tokens": 21752}]}

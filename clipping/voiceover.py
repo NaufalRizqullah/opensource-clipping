@@ -11,6 +11,7 @@ import asyncio
 from google import genai
 from google.genai import types
 from clipping import voiceover_core
+from clipping.usage import RequestSeries, observe_response
 
 try:
     import edge_tts
@@ -235,7 +236,9 @@ def generate_commentary_script(transcript_snippet: str, cfg, style="analysis", l
         api_key=api_key,
         vertexai=False,
         # Keep preview-model routing consistent with transcript analysis.
-        http_options=types.HttpOptions(api_version="v1beta"),
+        http_options=types.HttpOptions(
+            api_version="v1beta", retry_options=types.HttpRetryOptions(attempts=1),
+        ),
     )
     prompt = get_commentary_prompt(transcript_snippet, style, language, length)
     
@@ -247,12 +250,18 @@ def generate_commentary_script(transcript_snippet: str, cfg, style="analysis", l
     model = getattr(cfg, "gemini_model", "gemini-3-flash-preview")
     fallback = getattr(cfg, "gemini_fallback_model", "gemini-2.5-flash")
     
+    calls = RequestSeries("voiceover_inference", "gemini", model)
+
+    def generate(selected):
+        with calls.attempt(selected):
+            result = client.models.generate_content(
+                model=selected, contents=prompt, config=gemini_config
+            )
+            observe_response(result)
+            return result
+
     try:
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=gemini_config
-        )
+        response = generate(model)
         if response.text:
             script = response.text.strip().strip('"').strip()
             print(f"   ✅ Script generated ({len(script)} chars)")
@@ -260,11 +269,7 @@ def generate_commentary_script(transcript_snippet: str, cfg, style="analysis", l
     except Exception as e:
         print(f"   ⚠️ Gemini main model failed: {e}. Trying fallback...")
         try:
-            response = client.models.generate_content(
-                model=fallback,
-                contents=prompt,
-                config=gemini_config
-            )
+            response = generate(fallback)
             if response.text:
                 script = response.text.strip().strip('"').strip()
                 print(f"   ✅ Script generated via fallback ({len(script)} chars)")

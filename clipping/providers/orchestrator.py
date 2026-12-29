@@ -15,6 +15,7 @@ import json
 import time
 
 from ..replay_core import configured_peaks, replay_context
+from ..usage import RequestSeries, observe_response
 from .adapter import Completion, _local_prompt, split_reasoning
 from .ai_config import resolve_ai_settings
 from .base import (
@@ -331,6 +332,7 @@ class AiOrchestrator:
     def _request(self, messages, *, schema, max_tokens, temperature, top_p, parse,
                  stage, repair_messages=None, duration_repair=None, window=None):
         current, current_schema = list(messages), schema
+        calls = RequestSeries(stage, self.capabilities.provider, self.capabilities.model)
         last_error = None
         for attempt in range(MAX_REPAIRS):
             self._remaining()
@@ -345,25 +347,27 @@ class AiOrchestrator:
                 wire_messages, wire_schema = self._transport(current, current_schema)
                 reserved = True
                 self.run_meta["attempts"] += 1
-                completion = self.adapter.complete(
-                    wire_messages, max_tokens=max_tokens, temperature=temperature,
-                    top_p=top_p, schema=wire_schema,
-                )
-                self._reconcile(measurement, completion)
-                if completion.finish_reason in {"stop", "length"}:
-                    self.run_meta["requests"][-1]["finish_reason"] = completion.finish_reason
-                self.scheduler.note_headers(completion.headers)
-                self._remaining()
-                usage = completion.usage or {}
-                if usage:
-                    self.run_meta["usage"].append(dict(usage))
-                self.adapter.require_finish(completion)
-                text, _ = split_reasoning(completion.text)
-                if not text:
-                    raise InvalidOutputError(
-                        f"{self.capabilities.provider} tidak menghasilkan jawaban final."
+                with calls.attempt():
+                    completion = self.adapter.complete(
+                        wire_messages, max_tokens=max_tokens, temperature=temperature,
+                        top_p=top_p, schema=wire_schema,
                     )
-                return parse(text, current_schema) if parse else clean_text(text)
+                    observe_response(completion)
+                    self._reconcile(measurement, completion)
+                    if completion.finish_reason in {"stop", "length"}:
+                        self.run_meta["requests"][-1]["finish_reason"] = completion.finish_reason
+                    self.scheduler.note_headers(completion.headers)
+                    self._remaining()
+                    usage = completion.usage or {}
+                    if usage:
+                        self.run_meta["usage"].append(dict(usage))
+                    self.adapter.require_finish(completion)
+                    text, _ = split_reasoning(completion.text)
+                    if not text:
+                        raise InvalidOutputError(
+                            f"{self.capabilities.provider} tidak menghasilkan jawaban final."
+                        )
+                    return parse(text, current_schema) if parse else clean_text(text)
             except Exception as exc:  # normalized below; SDK classes never trusted
                 raw_kind = classify_error(exc)
                 error = exc if isinstance(exc, ProviderError) else self.adapter.normalize_error(exc)

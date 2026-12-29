@@ -3,6 +3,7 @@
 import json
 import re
 
+from ..usage import observe_response
 from .adapter import (
     Completion, ProviderAdapter, normalize_finish_reason, normalize_transport_error,
     response_headers, usage_dict,
@@ -36,6 +37,7 @@ class NvidiaAdapter(ProviderAdapter):
                 model=self._capabilities.model, messages=messages, temperature=temperature,
                 top_p=top_p, max_tokens=max_tokens, extra_body=extra,
             )
+        observe_response(response)
         if not response.choices:
             raise InvalidOutputError("NVIDIA tidak mengembalikan pilihan.")
         choice = response.choices[0]

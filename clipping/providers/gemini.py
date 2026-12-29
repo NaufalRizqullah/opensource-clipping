@@ -1,5 +1,6 @@
 """Gemini transport with the established Developer API routing."""
 
+from ..usage import observe_response
 from .adapter import (
     Completion, ProviderAdapter, normalize_finish_reason, normalize_transport_error,
     response_headers, usage_dict,
@@ -100,6 +101,7 @@ class GeminiAdapter(ProviderAdapter):
             contents=contents,
             config=types.GenerateContentConfig(**options),
         )
+        observe_response(response)
         candidates = getattr(response, "candidates", None) or []
         usage = getattr(response, "usage_metadata", None)
         return Completion(

@@ -8,6 +8,7 @@ and temporal validation as the vLLM provider.
 
 from copy import deepcopy
 
+from ..usage import RequestSeries, observe_response
 from .adapter import (
     Completion, ProviderAdapter, _local_prompt, normalize_finish_reason, normalize_transport_error,
     response_headers, usage_dict,
@@ -57,7 +58,7 @@ class LiteLLMProvider:
         # Leave the SDK's normal operator credential lookup intact for CLI jobs.
         if api_key := getattr(self.cfg, "litellm_api_key", None):
             extra["api_key"] = api_key
-        return self._completion_fn(
+        response = self._completion_fn(
             model=self.model, messages=messages, max_tokens=max_tokens,
             temperature=temperature, top_p=top_p,
             timeout=self.timeout if timeout is None else timeout,
@@ -66,6 +67,8 @@ class LiteLLMProvider:
             # from breaking a routed provider.
             num_retries=0, drop_params=True, **extra,
         )
+        observe_response(response)
+        return response
 
     def _complete(self, messages, *, max_tokens, temperature, top_p, **extra):
         response = self._call(
@@ -110,17 +113,21 @@ class LiteLLMProvider:
             {"role": "user", "content": _local_prompt(prompt)},
         ]
         messages = base
+        calls = RequestSeries("single_inference", self.name, self.model)
         for attempt in range(MAX_ATTEMPTS):
-            content = self._complete(
-                messages, max_tokens=self.max_tokens, temperature=0.5, top_p=1, response_format=response_format,
-            )
+            validating = False
             try:
-                return validate_clips(
-                    parse_clips(content, wrapped), source_end=end, requested_clips=requested_clips,
-                    min_duration=min_duration, max_duration=max_duration,
-                )
+                with calls.attempt():
+                    content = self._complete(
+                        messages, max_tokens=self.max_tokens, temperature=0.5, top_p=1, response_format=response_format,
+                    )
+                    validating = True
+                    return validate_clips(
+                        parse_clips(content, wrapped), source_end=end, requested_clips=requested_clips,
+                        min_duration=min_duration, max_duration=max_duration,
+                    )
             except InvalidOutputError as exc:
-                if attempt == MAX_ATTEMPTS - 1:
+                if not validating or attempt == MAX_ATTEMPTS - 1:
                     raise
                 # Trusted diagnostic only; never echo model text into the repair prompt.
                 messages = base + [{"role": "user", "content": (
@@ -129,12 +136,13 @@ class LiteLLMProvider:
                 )}]
 
     def generate_text(self, prompt, *, temperature=0.7, top_p=0.9, max_tokens=None):
-        content = self._complete(
-            [{"role": "user", "content": prompt}],
-            max_tokens=self.max_tokens if max_tokens is None else max_tokens,
-            temperature=temperature, top_p=top_p,
-        )
-        return clean_text(content)
+        with RequestSeries("voiceover_inference", self.name, self.model).attempt():
+            content = self._complete(
+                [{"role": "user", "content": prompt}],
+                max_tokens=self.max_tokens if max_tokens is None else max_tokens,
+                temperature=temperature, top_p=top_p,
+            )
+            return clean_text(content)
 
 
 class LiteLLMAdapter(ProviderAdapter):

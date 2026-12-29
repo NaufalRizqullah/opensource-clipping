@@ -152,6 +152,7 @@ python main.py --url "VIDEO_URL" --clips 1 --layout gaming-split --ratio 9:16 \
 | `--face-detector` | `mediapipe` | Use MediaPipe on CPU or install the `yolo` extra and choose `yolo` for GPU support. Only used with automatic detection. |
 | `--yolo-size` | `8m` | YOLO model variant. Choose `8n`, `8s`, `8m`, `8n_v2` or `9c`. |
 | `--source-height` | `max` | Download up to this height. Check the actual resolution before entering manual coordinates. |
+| `--cleanup-source` | Off | Delete the downloaded video, source captions and temporary audio once all selected clips have been saved, before downloading the next video. |
 | `--render-height` | `1080` | Produces 1080×1920 in 9:16. Use `source` to set the short side from the source height. |
 | `--no-hook`, `--no-broll`, `--no-bgm`, `--no-subs` | Off | Skip the teaser, B-roll, background music or subtitles. Each flag works independently. |
 | `--dev-mode` | Off | Render the annotated source only as `*_dev_mode_ready.mp4` (1920×1080). |
@@ -163,6 +164,7 @@ Choose at most one dev flag. Gaming Split cannot be combined with `--split-scree
 ## Kaggle, Studio and Python
 
 - **Kaggle** — open the [Gaming Split notebook](../notebooks/opensource-clipping-gaming.ipynb). Keep one URL and set `CLIPS_PER_VIDEO = 1` for a quick test. The defaults use MediaPipe, automatic webcam height and `CHUNK_TRANSCRIPT = "auto"`. Configure Kaggle Secrets in section 2. Enable `RETRY_FAILED_BATCH` only when the previous batch manifest and videos are still available.
+  The notebook enables `CLEANUP_SOURCE = True` by default. Failed, partial and empty renders keep their source files. Retry mode also keeps reused files. Set `CLEANUP_SOURCE = False` to keep every download.
   Set `GAME_CROP` to `"1:1"` or `"3:4"`. With `AUTO_FACECAM_HEIGHT = False`, `TOP_RATIO = 0.35` means 35/65 and `0.50` means 50/50. Choose `DEV_MODE = "off"`, `"preview"`, `"both"` or `"merge"`.
 - **Web Studio** — choose **Aspect Ratio → 9:16 · Gaming Split**. In **Managed Studio**, choose **9:16 → Layout → Gaming Split**. Leave the webcam area blank for detection. Choose automatic height or enter a percentage such as `50`.
 - **Python** — pass `layout="gaming-split"`, `facecam_roi="auto"`, `auto_facecam_height=True` and `game_crop="1:1"` to `ClipRequest`. Set `auto_facecam_height=False` to apply `top_ratio`.

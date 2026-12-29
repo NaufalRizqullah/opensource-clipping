@@ -785,6 +785,7 @@ Untuk setiap klip, pipeline akan membuat folder `outputs/` dan menghasilkan:
 | `outputs/highlight_rank_N_ready.mp4` | Klip final dengan subtitle, B-roll, BGM |
 | `outputs/thumbnail_rank_N.jpg` | Thumbnail otomatis dengan teks judul |
 | `outputs/render_manifest.json` | Manifest berisi metadata semua klip |
+| `outputs/llm_usage.json` | [Laporan penggunaan dan biaya LLM](plans/llm-usage-cost-analytics.md) untuk satu video dan batch, lengkap dengan riwayat lokal, token, retry dan biaya USD per video |
 | `outputs/metadata_preview.json` | Metadata dari Gemini (judul, tag, caption) |
 
 ---
