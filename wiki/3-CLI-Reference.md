@@ -1,6 +1,6 @@
 # ⚙️ CLI Reference
 
-Complete reference for all command-line arguments. Run `python main.py --help` for a quick overview.
+For every `main.py` flag, default and example, see the [complete CLI reference](../docs/CLI_REFERENCE.md). Run `python main.py --help` for a quick overview.
 
 ---
 

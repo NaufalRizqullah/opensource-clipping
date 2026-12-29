@@ -387,6 +387,8 @@ for more information.
 
 ## ⚙️ CLI Options
 
+See the [complete CLI reference](docs/CLI_REFERENCE.md) for every `main.py` flag, its default, supported values and examples, including `--cleanup-source` and `--reuse-source-video`.
+
 ```
 python main.py --help
 ```
@@ -597,7 +599,7 @@ The introduction freezes the first retained image and shows a waveform, ambient 
 
 **Examples**
 ```bash
-# Basic voice-over (Uses default en-US-AvaNeural and English language)
+# English voice-over with the default voice (en-GB-MaisieNeural)
 python main.py --url "VIDEO_URL" --voiceover
 
 # Voice-over in Indonesian with reaction style

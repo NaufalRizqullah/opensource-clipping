@@ -2,10 +2,22 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 from clipping import config
+
+
+def test_cli_references_list_every_option_and_alias_once():
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    expected = sorted(flag for action in config._build_parser()._actions for flag in action.option_strings)
+    for name in ("CLI_REFERENCE.md", "CLI_REFERENCE_ID.md"):
+        lines = (docs / name).read_text(encoding="utf-8").splitlines()
+        # Count only the option column, excluding examples and cross-references.
+        options = [line.split("|", 2)[1] for line in lines if line.startswith("| `-")]
+        documented = re.findall(r"`(-[^`]+)`", "\n".join(options))
+        assert sorted(documented) == expected, name
 
 
 def test_cli_help_does_not_require_fastapi_or_gpu(tmp_path):

@@ -359,6 +359,8 @@ untuk informasi lebih lanjut.
 
 ## ⚙️ Opsi CLI
 
+Lihat [referensi lengkap CLI](CLI_REFERENCE_ID.md) untuk semua opsi `main.py`, nilai bawaan, pilihan yang tersedia, dan contoh penggunaan, termasuk `--cleanup-source` dan `--reuse-source-video`.
+
 ```
 python main.py --help
 ```
@@ -567,7 +569,7 @@ Pembuka memakai gambar diam dari awal bagian yang dipertahankan, gelombang suara
 
 **Contoh penggunaan**
 ```bash
-# Voice-over bahasa Inggris (Menggunakan default en-US-AvaNeural dan bahasa Inggris)
+# Narasi bahasa Inggris dengan suara bawaan (en-GB-MaisieNeural)
 python main.py --url "URL_VIDEO" --voiceover
 
 # Voice-over bahasa Indonesia dengan gaya reaksi
