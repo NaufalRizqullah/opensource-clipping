@@ -139,8 +139,18 @@ class Capture:
                     seam=round((manifest.get("effective_top_ratio") or 0)*info["height"]),
                     advanced=cfg.use_advanced_text, hook_advanced=cfg.use_advanced_text_on_hook,
                     typography=manifest.get("typography_plan") or [],
-                    layout={k:manifest[k] for k in ("ratio","layout","facecam_roi","game_crop","effective_top_ratio")
-                            if k in manifest},
+                    custom_hook=bool(timing["custom_hook"]),
+                    camera_switch=bool(not split and manifest.get("ratio") != "16:9"
+                                       and getattr(cfg, "use_camera_switch", False)
+                                       and len({s.get("speaker") for s in speakers or []}) >= 2),
+                    layout=dict(ratio=manifest.get("ratio"), layout=manifest.get("layout", "standard"),
+                                render_height=str(getattr(cfg, "render_output_height", "1080")),
+                                facecam_roi=manifest.get("facecam_roi"),
+                                requested_roi=getattr(cfg, "facecam_roi", "auto"),
+                                game_crop=manifest.get("game_crop", "1:1"),
+                                top_ratio=manifest.get("top_ratio", .35),
+                                auto_facecam_height=manifest.get("auto_facecam_height", False),
+                                effective_top_ratio=manifest.get("effective_top_ratio")),
                     speakers=[{k:s[k] for k in ("start","end","speaker") if k in s} for s in (speakers or [])],
                     bgm=render.fingerprint(Path(bgm)) if bgm else None, overlays=[])
         for item in overlays:

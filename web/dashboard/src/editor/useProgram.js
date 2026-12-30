@@ -6,26 +6,28 @@ export default function useProgram(base, draft, initial) {
   const [proxy, setProxy] = useState(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const cuts = draft.cuts
-  const key = JSON.stringify(cuts || null)
-  const latest = useRef(cuts)
-  latest.current = cuts
-  const info = cuts ? {...initial.info, duration:ms(initial.source.intro+cuts.reduce((n,c)=>n+length(c),0))} : initial.info
+  const {cuts,framing} = draft
+  const latest = useRef(null)
+  latest.current = cuts || framing ? {cuts,framing} : null
+  const key = JSON.stringify(latest.current)
+  const info = {...initial.info}
+  if (cuts) info.duration = ms(initial.source.intro+cuts.reduce((n,c)=>n+length(c),0))
+  if (framing && proxy?.key === key) Object.assign(info,{width:proxy.width,height:proxy.height})
   useEffect(() => {
     setError('')
     if (!latest.current) return
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const result = await request(base+'/program', {cuts:latest.current}, {signal:controller.signal})
-        if (!controller.signal.aborted && result.id) setProxy({key,id:result.id})
+        const result = await request(base+'/program', latest.current, {signal:controller.signal})
+        if (!controller.signal.aborted && result.id) setProxy({key,...result})
       } catch (err) {
         if (!controller.signal.aborted) setError(err.message)
       }
     }, 220)
     return () => {clearTimeout(timer); controller.abort()}
   }, [base,key,refresh])
-  const stale = !!cuts && proxy?.key !== key
-  const src = base+(cuts && proxy ? '/program/'+proxy.id : '/media/master')
-  return {src,info,stale,error,retry:()=>setRefresh(n=>n+1)}
+  const stale = !!latest.current && proxy?.key !== key
+  const src = base+(latest.current && proxy ? '/program/'+proxy.id : '/media/master')
+  return {src,info,stale,error,layouts:framing && !stale ? proxy?.layouts : null,retry:()=>setRefresh(n=>n+1)}
 }

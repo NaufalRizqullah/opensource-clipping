@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Captions, Check, Download, History, Redo2, RotateCcw, Scissors, Undo2, X } from 'lucide-react'
+import { ArrowLeft, Captions, Check, Crop, Download, History, Redo2, RotateCcw, Scissors, Undo2, X } from 'lucide-react'
 import { request } from './http'
 import useDraft from './useDraft'
 import Preview from './Preview'
 import Transcript from './Transcript'
 import StylePanel from './StylePanel'
 import CutPanel from './CutPanel'
+import FramePanel from './FramePanel'
 import useProgram from './useProgram'
 
 const processing = item => ['queued','running','verifying'].includes(item.status)
@@ -20,6 +21,7 @@ function Workspace({base, initial, fonts, jobId}) {
   const [versions, setVersions] = useState(initial.versions)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [invalidFrame, invalid] = useState(false)
   const [source, setSource] = useState(initial.source)
   const [view, setView] = useState(null)
   const video = useRef()
@@ -28,6 +30,7 @@ function Workspace({base, initial, fonts, jobId}) {
   const program = useProgram(base,draft,initial)
   const {info} = program
   const cutting = tab === 'Potongan'
+  const framing = tab === 'Bingkai'
   const pause = () => video.current?.pause()
   const toggle = () => {
     if (!video.current || program.stale) return
@@ -82,14 +85,18 @@ function Workspace({base, initial, fonts, jobId}) {
     <header className="ed-row">
       <Link to={'/job/' + jobId} aria-label="Kembali ke klip"><ArrowLeft size={19}/></Link>
       <div className="ed-title"><strong>Edit klip</strong><small>{info.width} × {info.height} · MP4</small></div>
-      <button className="ed-mode" disabled={!source?.baseline?.length} aria-pressed={cutting} onClick={() => {pause();setTab(cutting ? 'Subtitle' : 'Potongan')}}>
+      <button className="ed-mode" disabled={busy || !source?.baseline?.length} aria-pressed={cutting} onClick={() => {pause();setTab(cutting ? 'Subtitle' : 'Potongan')}}>
         {cutting ? <><Captions/> Subtitle</> : <><Scissors/> Potongan</>}
+      </button>
+      <button className="ed-mode" disabled={busy || !source?.baseline?.length} aria-pressed={framing}
+        onClick={() => {pause();setTab(framing ? 'Subtitle' : 'Bingkai')}}>
+        {framing ? <><Captions/> Subtitle</> : <><Crop/> Bingkai</>}
       </button>
       <button title="Urungkan" disabled={!data.canUndo} onClick={data.undo}><Undo2/></button>
       <button title="Ulangi" disabled={!data.canRedo} onClick={data.redo}><Redo2/></button>
       <span className="ed-row ed-status">{data.status === 'Tersimpan' && <Check size={15}/>}{data.status}</span>
       <button className="ed-history-btn" aria-pressed={tab === 'Riwayat'} onClick={() => setTab(tab === 'Riwayat' ? 'Tampilan' : 'Riwayat')}><History/> Riwayat</button>
-      <button className="ed-primary" disabled={!!task || busy || !!data.error} onClick={() => exportVideo()}>
+      <button className="ed-primary" disabled={!!task || busy || !!data.error || invalidFrame} onClick={() => exportVideo()}>
         <Download/>{task ? task.progress + '%' : 'Ekspor MP4'}</button>
     </header>
     {(data.error || error) && <div className="ed-row ed-warning" role="alert">{data.error?.message || error}
@@ -97,6 +104,7 @@ function Workspace({base, initial, fonts, jobId}) {
         data.error ? <button onClick={() => run(data.flush)}>Simpan lagi</button> : <button onClick={() => setError('')}>Tutup</button>}
     </div>}
     {cutting ? <CutPanel {...{base,source,setSource,data,time,seek,toggle,video,program}}>{preview}</CutPanel> :
+    framing ? <FramePanel {...{base,source,initial,data,time,seek,pause,program,invalid}}>{preview}</FramePanel> :
     <div className="ed-grid">
       {preview}
       <nav className="ed-tabs">
@@ -112,6 +120,8 @@ function Workspace({base, initial, fonts, jobId}) {
             <div className="ed-row"><strong>{i ? 'Ekspor ' + (versions.length-i+1) + ' · Draf ' + item.version : 'Video asli'}</strong>
               <small>{labels[item.status]}</small></div>
             {item.error && <p>{item.error}</p>}
+            {item.thumbnail && item.status === 'succeeded' &&
+              <img className="ed-thumb" alt="Cuplikan ekspor" loading="lazy" src={base+'/versions/'+item.id+'/thumbnail'}/>}
             {processing(item) ? <>
               <progress max="100" value={item.progress}/>
               <button onClick={() => run(() => request(base + '/tasks/' + item.id + '/cancel', {}))}>Batalkan ekspor</button>

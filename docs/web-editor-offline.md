@@ -49,7 +49,31 @@ Di kartu hasil, pilih **Edit subtitle → Potongan**. Monitor **Sumber** mengiku
 
 Untuk proyek tahap 1, editor memulihkan konteks dari materi yang masih tersimpan. SRT lama hanya memiliki kata dalam rentang impor awal. Impor baru menyimpan SRT sepanjang sumber. Saat sumber hilang, gunakan **Hubungkan video asli** dengan berkas yang fingerprint-nya sama. Potongan yang seluruhnya berada di master tetap bisa dipangkas.
 
-Intro yang sudah dirender dipertahankan. Pada klip generasi yang memiliki campuran musik atau B-roll permanen, penyusunan ulang yang membutuhkan aset terpisah diblokir. Penambahan materi di luar master juga diblokir bila memerlukan rekonstruksi layout split, musik, atau overlay. Materi sumber standar disesuaikan ke dimensi hasil dengan crop tengah. Penggantian framing dan remix audio termasuk tahap berikutnya. Paket ini tidak menjalankan transkripsi AI otomatis.
+Intro yang sudah dirender dipertahankan. Pada klip generasi yang memiliki campuran musik atau B-roll permanen, penyusunan ulang yang membutuhkan aset terpisah diblokir. Penambahan materi di luar master juga diblokir bila memerlukan rekonstruksi layout split, musik, atau overlay. Paket ini tidak menjalankan transkripsi AI otomatis.
+
+## Tahap 3 · Bingkai dan Gaming Split
+
+1. Buka **Edit subtitle → Bingkai**. Monitor **Sumber** menampilkan piksel video setelah rotasi. **Hasil** mengikuti posisi pemutaran klip. Pada ponsel, ketuk nama monitor untuk berpindah. Gunakan penggeser di bawah sumber untuk memeriksa bagian tertentu.
+2. Pilih **9:16**, **16:9**, **1:1**, **3:4** atau **4:5**. Resolusi menyatakan sisi pendek. **Tinggi sumber** memakai tinggi video yang sudah diputar sebagai sisi pendek. Misalnya sumber 1920 × 1080 menghasilkan 1080 × 1920 pada 9:16. Ukuran hasil dibulatkan ke piksel genap. Rasio dan resolusi berlaku untuk seluruh klip. Perubahan rasio memusatkan ulang kotak manual dan mengakhiri Gaming Split.
+3. Untuk klip dengan beberapa potongan, pilih **Bagian aktif**, lalu **Bagian ini** atau **Semua bagian** sebelum mengubah komposisi. **Salin ke semua bagian** mengganti pengaturan bagian lain. Duplikasi dan pemisahan mewarisi bingkai induk. **Asli** memulihkan komposisi awal tanpa menghapus potongan atau koreksi teks.
+4. Di **Komposisi**, pilih **Crop tengah** atau **Crop manual**. Geser kotak ungu atau tarik sudutnya. Kotak yang sedang fokus dapat digeser dengan panah, Shift untuk sepuluh piksel, Alt untuk mengubah ukuran. Koordinat numerik mengikuti urutan x, y, lebar dan tinggi, dipisahkan tanda titik dua. Ukuran crop manual minimal 16 piksel per sisi.
+5. Untuk **Gaming Split**, pilih rasio **9:16**. Klik **Kamera manual**, lalu tentukan kotak webcam atau masukkan koordinat, misalnya `24:480:400:240` untuk sumber yang cukup besar. Garis putus-putus hijau menunjukkan area gameplay. Pilih crop gameplay **1:1** atau **3:4** dan tinggi kamera **1–99%** atau **Otomatis**. Bila tinggi alami tidak menyisakan ruang untuk gameplay, persentase manual berlaku. Subtitle mengikuti batas panel aktual. **Reset posisi subtitle** mengembalikan posisi kustom ke sana.
+6. Setelah dilepas, kotak menentukan frame lokal saat video pratinjau masih dirender. Tunggu video siap sebelum memutarnya. Periksa hasil dan pilih **Ekspor MP4**. Setiap ekspor baru memiliki thumbnail tersendiri di **Riwayat**. Teks, posisi panel dan thumbnail mengikuti dimensi hasil. Rangkaian gambar memakai sumber asli dan campuran audio tetap mengikuti potongan.
+
+**Batas bahan.** Jika sumber hilang, hubungkan kembali berkas yang sama melalui **Potongan**. **Bingkai asli** mempertahankan split screen dan camera switch yang sudah dirender. Crop baru memakai gambar sumber tanpa efek kamera lama. Tidak ada diarization baru. Hook dari sumber yang sama mengikuti bagian pertama yang mencakup awal hook, atau bagian pertama klip jika potongan itu sudah hilang. Hook kustom, flash, glitch dan narasi yang sudah menyatu tetap memakai gambar master. Klip dengan B-roll permanen tetap dapat diperbaiki subtitlenya. Pembingkaian ulang klip tersebut memerlukan lapisan B-roll terpisah yang dijadwalkan pada tahap 4.
+
+### Deteksi wajah opsional
+
+Paket dasar berjalan tanpa model. **Otomatis** di Gaming Split memakai hasil yang sudah tersimpan jika tersedia. Tanpa hasil yang meyakinkan, video tetap berupa crop tengah 9:16 dengan posisi subtitle normal. Pemilihan kamera manual tersedia sepanjang sumber ada.
+
+Untuk menambahkan deteksi lokal CPU, muat arsip tambahan dan gunakan kedua file Compose. Ganti kembali ke perintah Compose dasar untuk menonaktifkan detektor. Volume pustaka sama.
+
+```powershell
+docker image load -i osc-editor-v3-vision.tar
+docker compose -p osc-local -f docker-compose.offline.yml -f docker-compose.vision.yml up -d --no-build --pull never --wait
+```
+
+Setelah `capabilities.detector` bernilai `true`, pilih **Wajah otomatis** atau **Gaming Split → Otomatis** dan klik **Deteksi lokal**. OpenCV memeriksa hingga sembilan frame bagian aktif. Hasilnya satu kotak tetap untuk komposisi tersebut. Wajah kecil, bergerak atau lebih dari satu dapat menyulitkan deteksi. Periksa hasil sebelum menyalinnya ke semua bagian. Draf menyimpan kotak hasil dan pilihan otomatis secara terpisah. Perubahan teks dan ekspor ulang tidak menjalankan deteksi. Image memuat OpenCV headless 4.11.0.86 dan NumPy 1.26.4, termasuk model `haarcascade_frontalface_default.xml` sebesar 930127 byte dengan SHA-256 `0f7d4527844eb514d4a4948e822da90fbb16a34a0bbbbc6adc6498747a5aafb0`.
 
 ## Persiapan image di mesin dengan internet
 
@@ -58,11 +82,14 @@ Dari root repositori, jalankan sekali atau setelah mengubah kode. Build memerluk
 ```powershell
 docker compose -p osc-local -f docker-compose.offline.yml config --quiet
 docker compose -p osc-local -f docker-compose.offline.yml build
-docker image save -o osc-editor-v2.tar osc-backend:editor-v2 osc-dashboard:editor-v2
-Get-FileHash -Algorithm SHA256 osc-editor-v2.tar
+docker image save -o osc-editor-v3.tar osc-backend:editor-v3 osc-dashboard:editor-v3
+Get-FileHash -Algorithm SHA256 osc-editor-v3.tar
+# Opsional untuk deteksi wajah lokal
+docker compose -p osc-local -f docker-compose.offline.yml -f docker-compose.vision.yml build backend
+docker image save -o osc-editor-v3-vision.tar osc-backend:editor-v3-vision
 ```
 
-Untuk mesin Linux Docker dengan arsitektur yang sama, salin tar, checksum, Compose, dokumen ini dan lisensi. Verifikasi SHA-256 di tujuan lalu jalankan `docker image load -i osc-editor-v2.tar` dan perintah startup di atas. Simpan tar di luar konteks build. Aset font dan lisensinya berada di `web/fonts` dan di image backend.
+Untuk mesin Linux Docker dengan arsitektur yang sama, salin tar, checksum, Compose, dokumen ini dan lisensi. Verifikasi SHA-256 di tujuan lalu jalankan `docker image load -i osc-editor-v3.tar` dan perintah startup di atas. Simpan tar di luar konteks build. Aset font dan lisensinya berada di `web/fonts` dan di image backend.
 
 ## Data dan pemeriksaan
 
@@ -76,14 +103,28 @@ $env:OSC_WEB_PORT = "5178"
 docker compose -p osc-editor-test -f docker-compose.offline.yml up -d --no-build --pull never --wait
 npm.cmd --prefix ./web/dashboard run test:editor
 npm.cmd --prefix ./web/dashboard run test:editor:e2e
-python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py
+python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py tests/test_web_framing.py
 docker compose -p osc-editor-test -f docker-compose.offline.yml down
 Remove-Item Env:OSC_WEB_PORT
 ```
 
 Siapkan npm ci di `web/dashboard`, Chromium Playwright, pytest dan dependensi Python sebelum mengisolasi lingkungan pengujian. Tes media memerlukan FFmpeg dengan libass dan ffprobe. Tes integrasi renderer lengkap memerlukan pula dependensi visi dari proyek. Jalankan tes tersebut dalam lingkungan lengkap agar tidak dilewati. Lihat [rencana tahap 1](plans/web-clip-editor-offline.md#tahap-1--subtitle-dan-revisi) untuk cakupan.
 
-## Hasil verifikasi paket editor-v2
+## Hasil verifikasi paket editor-v3
+
+Pengujian menggunakan Linux/amd64 dan Chromium Playwright pada Windows. Ukuran ponsel disimulasikan dengan viewport 390 × 844.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Pytest tanpa jaringan | 331 lulus, termasuk regresi subtitle, potongan, hook V1/V2, kamera tersimpan, input rusak dan sumber hilang. Satu peringatan deprekasi pada dependensi FastAPI. |
+| Unit test JavaScript | 6 lulus, termasuk konversi piksel sesudah rotasi, letterbox, perubahan ukuran layar dan drag empat sudut. |
+| Playwright pada Nginx dan FastAPI | 7 skenario lulus, termasuk autosave, duplikasi, pemulihan, Gaming Split, validasi dan unduhan MP4. |
+| FFmpeg | Perbandingan batas warna pada frame lokal, proxy dan ekspor memiliki toleransi dua piksel. Audio AAC dibandingkan sebelum dan sesudah perubahan rasio pada sampel trim. |
+| Detektor opsional | Deteksi wajah dan kamera samping, pratinjau dan ekspor diuji tanpa jaringan pada sampel statis. Ini belum mengukur akurasi pada siaran langsung. |
+| Persistensi | Kedua container dibuat ulang dengan profil deteksi. Isi draf dan ID versi aktif sama, video merespons HTTP 206 dan thumbnail HTTP 200. |
+| Arsip | SHA-256 kedua arsip dan kedua file Compose terverifikasi. Image dimuat dengan `docker image load`, lalu dashboard dibuka dengan `--no-build --pull never`. |
+
+## Catatan pengujian sebelumnya · editor-v2
 
 Pengujian memakai Docker Desktop Linux/amd64, FFmpeg 5.1.9 dengan libass, Chromium Playwright dan video sintetis. Image produksi bernama `osc-backend:editor-v2` dan `osc-dashboard:editor-v2`.
 
@@ -102,11 +143,11 @@ Tes integrasi renderer memakai transkrip yang sudah disiapkan, Hook V1 dan V2, s
 Untuk mengulang pilihan tes Python pada lingkungan lengkap, jalankan dari root repositori.
 
 ```sh
-python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py tests/test_worker.py tests/test_api_startup.py tests/test_runner_compatibility.py tests/test_channel_equivalence.py tests/test_usage_analytics.py tests/test_vllm_web.py tests/test_trim_core.py tests/test_subtitle_core.py tests/test_typography_core.py tests/test_gaming_split.py tests/test_hook_core.py tests/test_broll_core.py tests/test_voiceover_core.py tests/test_jobs.py tests/test_api_logging.py tests/test_render_layout_core.py
+python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py tests/test_web_framing.py tests/test_worker.py tests/test_api_startup.py tests/test_runner_compatibility.py tests/test_channel_equivalence.py tests/test_usage_analytics.py tests/test_vllm_web.py tests/test_trim_core.py tests/test_subtitle_core.py tests/test_typography_core.py tests/test_gaming_split.py tests/test_hook_core.py tests/test_broll_core.py tests/test_voiceover_core.py tests/test_jobs.py tests/test_api_logging.py tests/test_render_layout_core.py
 ```
 
 Uji waveform panjang dapat dijalankan dari PowerShell tanpa menyentuh volume pustaka.
 
 ```powershell
-Get-Content -Raw tests/editor/fixtures/long_source.py | docker run -i --rm --network none --pull never --memory=256m --memory-swap=256m --cpus=2 osc-backend:editor-v2 python -B -
+Get-Content -Raw tests/editor/fixtures/long_source.py | docker run -i --rm --network none --pull never --memory=256m --memory-swap=256m --cpus=2 osc-backend:editor-v3 python -B -
 ```

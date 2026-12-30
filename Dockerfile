@@ -20,6 +20,15 @@ ENV PYTHONUNBUFFERED=1 OSC_OFFLINE=1 OSC_WEB_EDITOR=1 OSC_ASSETS_DIR=/opt/osc/as
 EXPOSE 8000
 CMD ["uvicorn", "web.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
 
+# Optional web-only detector. The pinned wheel includes its local Haar cascade.
+FROM offline-base AS vision-deps
+RUN pip install --no-cache-dir --target /opt/detector numpy==1.26.4 opencv-python-headless==4.11.0.86 \
+    && PYTHONPATH=/opt/detector python -c "import cv2; assert not cv2.CascadeClassifier(cv2.data.haarcascades+'haarcascade_frontalface_default.xml').empty()"
+
+FROM offline AS offline-vision
+COPY --from=vision-deps /opt/detector /opt/detector
+ENV OSC_EDITOR_DETECTOR=opencv PYTHONPATH=/opt/detector
+
 # Multi-stage build for smaller final image
 FROM python:3.11-slim AS builder
 

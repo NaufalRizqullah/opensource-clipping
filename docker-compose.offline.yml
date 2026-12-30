@@ -1,7 +1,7 @@
 name: osc-local
 services:
   backend:
-    image: osc-backend:editor-v2
+    image: osc-backend:editor-v3
     pull_policy: never
     build:
       context: .
@@ -24,7 +24,7 @@ services:
       retries: 6
       start_period: 10s
   frontend:
-    image: osc-dashboard:editor-v2
+    image: osc-dashboard:editor-v3
     pull_policy: never
     build:
       context: ./web/dashboard

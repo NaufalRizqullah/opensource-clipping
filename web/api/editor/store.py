@@ -120,7 +120,7 @@ def get(job_id, clip_id):
 
 def save(clip, version, draft: Draft, parent=None):
     from .timeline import program_info
-    draft.validate_time(program_info(clip, draft.cuts)["duration"])
+    draft.validate_time(program_info(clip, draft.cuts, draft.framing)["duration"])
     with db(True) as con:
         changed = con.execute("UPDATE clips SET draft=?,version=version+1,parent=coalesce(?,parent) "
                               "WHERE id=? AND version=?",
@@ -166,7 +166,8 @@ def job_busy(job_id):
 
 def history(clip_id):
     with db() as con:
-        return [dict(row) for row in con.execute(
+        return [dict(row, thumbnail=(clip_dir(clip_id)/"versions"/row["id"]/"thumbnail.jpg").is_file())
+                for row in con.execute(
             "SELECT id,version,status,created,parent,error,progress FROM exports WHERE clip=? ORDER BY rowid DESC",
             (clip_id,))]
 

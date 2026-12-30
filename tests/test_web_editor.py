@@ -221,3 +221,15 @@ def test_web_generation_capture_with_gaming_hook_and_smart_trim(tmp_path, db, mo
     assert item["info"]["parts"][-1]["kind"] == "main"
     assert item["info"]["audio"] == "aac"
     assert item["info"]["parts"][0]["kind"] == ("hook_v2" if v2 else "hook")
+
+    # Hook and main footage share one camera plan. Flashes keep their rendered frames.
+    from web.api.editor import media, timeline as edl
+    from web.api.editor.framing import Framing, View
+    assert item["info"]["layout"]["requested_roi"] == "24:240:320:180"
+    recipe = Framing(source_width=1280, source_height=720, ratio="9:16", render_height="360",
+                     default=View(mode="gaming-split",facecam_roi="0:0:360:144",auto_facecam_height=True))
+    output = tmp_path/"reframed.mp4"
+    media.compose(item,None,output,False,lambda _:None,recipe)
+    revised = edl.program_info(item,None,recipe)
+    assert revised["panel_tops"][0] == revised["panel_tops"][-1] == 144
+    render.verify(output,item["info"]["duration"],revised)

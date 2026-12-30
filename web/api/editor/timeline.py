@@ -125,7 +125,7 @@ def duration_of(info, cuts):
     return millis(intro(info)+sum(c.stop-c.first for c in cuts))
 
 
-def program_info(clip, cuts):
+def _cut_info(clip, cuts):
     info = clip["info"]
     if not cuts:
         return info
@@ -141,7 +141,8 @@ def program_info(clip, cuts):
             raise ValueError("Sumber hilang atau berubah. Gunakan rentang yang tersedia di master.")
         if any(c.stop > meta["frames"] for c in cuts):
             raise ValueError("Batas potong melewati akhir sumber.")
-        if info.get("overlays") or info.get("bgm") or info.get("split") or info.get("seam"):
+        if (info.get("overlays") or info.get("bgm") or info.get("split") or info.get("seam")
+                or info.get("camera_switch")):
             raise ValueError("Bagian baru memerlukan aset atau tata letak terpisah. Gunakan potongan dalam master.")
     # Validate ordered selections using the existing engine. Arbitrary orders never go through it.
     monotone = all(a.stop <= b.first for a,b in zip(cuts, cuts[1:]))
@@ -154,6 +155,40 @@ def program_info(clip, cuts):
         raise ValueError("Susunan ini memerlukan musik atau overlay terpisah. Master hanya mendukung urutan asli.")
     seams = [millis(pos) for _,pos in offsets(info,cuts)]
     return {**info, "duration":duration_of(info,cuts), "joins":seams}
+
+
+def program_info(clip, cuts, framing=None):
+    info = _cut_info(clip, cuts)
+    if not framing:
+        return info
+    path, meta = source(clip)
+    if not path:
+        raise ValueError("Sumber hilang atau berubah. Hubungkan video asli atau pulihkan bingkai asli.")
+    if info.get("overlays"):
+        raise ValueError("Overlay sudah menyatu dengan master. Pulihkan bingkai asli untuk mempertahankannya.")
+    sequence = cuts or baseline(info)
+    (width, height), layouts = framing.resolve(meta, sequence)
+    # A layout entry applies to one range on the program clock. Hook footage
+    # uses the view of its first matching occurrence. Inserts keep their master.
+    shots = []
+    for p in info["parts"]:
+        if p["kind"] == "main":
+            break
+        start = frame(p["start"])
+        shared = (p["kind"] in ("hook", "hook_v2") and
+                  not info.get("custom_hook", p["kind"] == "hook" and not p.get("caption", True)))
+        match = next((c for c in sequence if c.first <= start < c.stop), sequence[0])
+        shots.append((frame(p["offset"]), start, layouts[match.id] if shared else None))
+    shots.extend((pos, cut.first, layouts[cut.id]) for cut, pos in offsets(info, sequence))
+    if shots[0][0] != 0:
+        raise ValueError("Peta waktu intro tidak tersedia.")
+    scale = min(width/info["width"], height/info["height"])
+    original_top = info.get("seam") or 0
+    if original_top:
+        original_top = round((height-info["height"]*scale)/2 + original_top*scale)
+    tops = [layout.top if layout is not None else original_top for _, _, layout in shots]
+    return {**info, "width": width, "height": height, "shots": shots, "layouts": layouts,
+            "joins": [millis(pos) for pos, _, _ in shots[1:]], "panel_tops": tops, "seam": tops[0]}
 
 
 def _records(clip):
@@ -204,7 +239,8 @@ def retime(clip, draft, cuts, copies):
     info = clip["info"]
     # A lost source must not prevent recovery by trimming the draft back into the master.
     draft.validate_time(duration_of(info,draft.cuts))
-    duration = program_info(clip, cuts)["duration"]
+    framing = draft.framing.recut(cuts, copies) if draft.framing else None
+    duration = program_info(clip, cuts, framing)["duration"]
     old = {c.id:(c, pos) for c,pos in offsets(info, draft.cuts or baseline(info))}
     head = millis(intro(info))
     result = [w.model_copy(update={"end":min(head,w.end)}) for w in draft.words if w.start < head]
@@ -254,4 +290,4 @@ def retime(clip, draft, cuts, copies):
                     previous_tail = (word.id,stop)
     finally:
         db.close()
-    return Draft(style=draft.style, words=result, cuts=cuts).validate_time(duration)
+    return Draft(style=draft.style, words=result, cuts=cuts, framing=framing).validate_time(duration)

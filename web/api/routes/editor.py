@@ -14,6 +14,8 @@ from .. import store as jobs, worker
 from ..config_adapter import resolve_upload_path
 from ..editor import offline, render, store, tasks, timeline, media as program
 from ..editor.captions import Cut, Draft, Strict, compile_ass, fonts, fonts_dir
+from ..editor import detection
+from ..editor.framing import Framing
 from .files import UPLOAD_DIR, _output_path
 
 router = APIRouter(prefix="/api", tags=["editor"])
@@ -42,6 +44,16 @@ class Save(Version):
 
 class Sequence(Strict):
     cuts: list[Cut] = Field(min_length=1,max_length=128)
+
+
+class Program(Strict):
+    cuts: list[Cut] | None = Field(default=None,min_length=1,max_length=128)
+    framing: Framing | None = None
+
+
+class Detect(Strict):
+    cut: Cut
+    gaming: bool
 
 
 class Recut(Sequence):
@@ -87,7 +99,8 @@ def master(clip):
 @router.get("/editor/ready")
 def ready():
     return {"ready": _ready, "offline": offline(), "fonts": fonts(), "schema_version": 1,
-            "capabilities": {"import_srt": True, "frame_preview": True, "recut": True, "reframe": False,
+            "capabilities": {"import_srt": True, "frame_preview": True, "recut": True, "reframe": True,
+                             "detector": detection.available(),
                              "generation": not offline()}}
 
 
@@ -145,8 +158,10 @@ async def prepare(job_id: str, rank: int):
 
 @clips.get("/editor")
 def read(clip=Depends(scope)):
-    info = {k: clip["info"][k] for k in ("width", "height", "duration", "audio", "seam", "parts")
+    info = {k: clip["info"][k] for k in ("width", "height", "duration", "audio", "seam", "parts",
+                                        "layout", "split", "camera_switch")
             if k in clip["info"]}
+    info.update(detector=detection.available(), overlays=bool(clip["info"].get("overlays")))
     return {"info": info, "draft": clip["draft"], "version": clip["version"],
             "source": timeline.describe(clip),
             "active": clip["active"], "versions": store.history(clip["id"]),
@@ -167,23 +182,27 @@ def media(asset_id: str, download: bool = False, clip=Depends(scope)):
 @clips.post("/preview-ass")
 def preview_ass(draft: Draft, clip=Depends(scope)):
     with validate():
-        return Response(compile_ass(draft,timeline.program_info(clip,draft.cuts)), media_type="text/plain")
+        return Response(compile_ass(draft,timeline.program_info(clip,draft.cuts,draft.framing)), media_type="text/plain")
 
 
 @clips.post("/preview-frame")
 def preview_frame(draft: Draft, ms: int, clip=Depends(scope)):
     with validate():
-        info = timeline.program_info(clip,draft.cuts)
+        info = timeline.program_info(clip,draft.cuts,draft.framing)
     if not 0 <= ms < info["duration"]:
         raise HTTPException(422)
     if not _preview_slots.acquire(blocking=False):
         raise HTTPException(429, "Pratinjau masih diproses.")
     try:
         with validate():
-            path = program.program_path(clip,draft.cuts) if draft.cuts else master(clip)
-            if not path.is_file():
-                raise HTTPException(409, "Pratinjau belum diperbarui.")
-            image = render.preview(path, compile_ass(draft,info),ms)
+            ass = compile_ass(draft,info)
+            if draft.framing:
+                image = program.still(clip,draft.cuts,info,ass,ms)
+            else:
+                path = program.program_path(clip,draft.cuts) if draft.cuts else master(clip)
+                if not path.is_file():
+                    raise HTTPException(409, "Pratinjau belum diperbarui.")
+                image = render.preview(path,ass,ms)
             if not image:
                 raise HTTPException(422, "Frame tidak tersedia.")
             return Response(image, media_type="image/png")
@@ -203,8 +222,9 @@ async def export(request: Export, clip=Depends(scope)):
         raise HTTPException(409, "Tunggu sampai generasi selesai.")
     with validate():
         path = master(clip)
-        if not request.retry and clip["draft"].get("cuts"):
-            timeline.program_info(clip,Draft.model_validate(clip["draft"]).cuts)
+        if not request.retry:
+            draft = Draft.model_validate(clip["draft"])
+            timeline.program_info(clip,draft.cuts,draft.framing)
         render.require_space(path.parent, path.stat().st_size * 2)
         eid, fresh = store.queue(clip["id"], request.version, request.key, request.retry)
         if fresh:
@@ -228,6 +248,16 @@ async def cancel(eid: str, clip=Depends(scope)):
 @clips.get("/versions")
 def versions(clip=Depends(scope)):
     return store.history(clip["id"])
+
+
+@clips.get("/versions/{eid}/thumbnail")
+def thumbnail(eid: str, clip=Depends(scope)):
+    if not re.fullmatch("[a-f0-9]{32}",eid) or store.task(clip["id"],eid)["status"] != "succeeded":
+        raise HTTPException(404)
+    path = store.clip_dir(clip["id"])/"versions"/eid/"thumbnail.jpg"
+    if not path.is_file() or path.is_symlink():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/jpeg")
 
 
 @clips.post("/versions/{eid}/restore")
@@ -288,11 +318,19 @@ def recut(data: Recut, clip=Depends(scope)):
         return timeline.retime(clip,data.draft,data.cuts,data.copies)
 
 
+@clips.post("/detect")
+async def detect(data: Detect, request: Request, clip=Depends(scope)):
+    with validate():
+        return await tasks.interactive(request,clip,detection.detect,data.cut,data.gaming)
+
+
 @clips.post("/program")
-async def prepare_program(data: Sequence, request: Request, clip=Depends(scope)):
+async def prepare_program(data: Program, request: Request, clip=Depends(scope)):
     with validate():
         master(clip)
-        return await tasks.interactive(request,clip,program.proxy,data.cuts)
+        if not data.cuts and not data.framing:
+            raise ValueError("Pilih bagian atau bingkai.")
+        return await tasks.interactive(request,clip,program.proxy,data.cuts,data.framing)
 
 
 @clips.get("/program/{key}")

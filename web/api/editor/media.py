@@ -4,9 +4,14 @@ import json
 import os
 import struct
 import subprocess
+import tempfile
 from contextlib import ExitStack
+from pathlib import Path
+from typing import NamedTuple
 
 from . import render, store, timeline
+from clipping.gaming_split import Layout
+from .framing import geometry
 
 
 def require_source(clip):
@@ -143,28 +148,131 @@ def peak_window(clip, work, report, start, stop, pixels):
     return dict(peaks=peaks, gaps=gaps[:128], step=step, start=start//step*step)
 
 
-def program_key(cuts):
-    data = [(cut.first, cut.stop) for cut in cuts]
+def program_key(cuts, framing=None):
+    data = [(cut.first, cut.stop) for cut in cuts or []]
+    if framing:
+        # Cut IDs select per-occurrence views even when two ranges coincide.
+        data = ["framing-v1", data, [cut.id for cut in cuts or []], framing.model_dump()]
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
-def program_path(clip, cuts):
-    return store.clip_dir(clip["id"]) / "program" / (program_key(cuts)+".mp4")
+def program_path(clip, cuts, framing=None):
+    return store.clip_dir(clip["id"]) / "program" / (program_key(cuts, framing)+".mp4")
 
 
-def _batch(paths, parts, dest, width, height, audio, preview, report, intermediate):
+class Piece(NamedTuple):
+    kind: str
+    start: int
+    count: int
+    audio: str
+    audio_start: int
+    layout: Layout | None
+
+
+def _pieces(original, cuts, info):
+    # Walk both clocks. Reframing never replaces the original mix with source audio.
+    ranges = timeline.pieces(original, cuts) if cuts else [("master", 0, timeline.frame(info["duration"]))]
+    shots = info.get("shots", [(0, 0, None)])
+    pos = index = 0
+    for kind, start, count in ranges:
+        while count:
+            while index+1 < len(shots) and shots[index+1][0] <= pos:
+                index += 1
+            offset, first, layout = shots[index]
+            n = min(count, shots[index+1][0]-pos) if index+1 < len(shots) else count
+            if layout is None:
+                yield Piece(kind, start, n, kind, start, None)
+            else:
+                yield Piece("source", first+pos-offset, n, kind, start, layout)
+            pos += n
+            start += n
+            count -= n
+
+
+def _crop(box):
+    return f"crop={box.width}:{box.height}:{box.x}:{box.y}:exact=1"
+
+
+def _picture(layout, width, height, i):
+    """Use the hybrid renderer's fixed camera/game plan at export resolution."""
+    if layout is None:
+        return (f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
+    if not layout.top:
+        return f"{_crop(layout.game)},scale={width}:{height}"
+    top, target = layout.top, layout.camera_target
+    camera = _crop(layout.camera)
+    if (target.width, target.height) == (width, top):
+        camera += f",scale={width}:{top}"
+    else:
+        # Hybrid fit_camera extends a blurred copy behind the undistorted ROI.
+        camera += (f",split[bg{i}][fg{i}];[bg{i}]scale=48:32,gblur=sigma=3,"
+                   f"scale={width}:{top},format=yuv444p[back{i}];"
+                   f"[fg{i}]scale={target.width}:{target.height},format=yuv444p[face{i}];"
+                   f"[back{i}][face{i}]overlay={target.x}:{target.y}:format=yuv444")
+    return (f"split[cam{i}][play{i}];[cam{i}]{camera},setsar=1,format=yuv420p[top{i}];"
+            f"[play{i}]{_crop(layout.game)},scale={width}:{height-top},setsar=1,format=yuv420p[bottom{i}];"
+            f"[top{i}][bottom{i}]vstack")
+
+
+def _preview_size(width, height):
+    factor = min(1, 854/max(width,height))
+    return tuple(max(2,round(n*factor/2)*2) for n in (width,height))
+
+
+def still(clip, cuts, info, ass, ms):
+    """A single local frame while the full program proxy is still encoding."""
+    frame = min(ms*30//1000, timeline.frame(info["duration"])-1)
+    for piece in _pieces(clip["info"], cuts, info):
+        if frame < piece.count:
+            break
+        frame -= piece.count
+    else:
+        raise ValueError("Frame tidak tersedia.")
+    path = (require_source(clip)[0] if piece.kind == "source"
+            else store.clip_dir(clip["id"])/"master.mp4")
+    w, h = info["width"], info["height"]
+    pw, ph = _preview_size(w,h)
+    graph = (f"[0:v:0]fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=1,"
+             f"{_picture(piece.layout,w,h,0)},setsar=1,format=yuv420p,settb=1/1000,setpts={ms},"
+             f"{render.subtitle_filter()},scale={pw}:{ph}[v]")
+    with tempfile.TemporaryDirectory() as tmp:
+        render.prepare(Path(tmp),ass)
+        try:
+            return subprocess.check_output(["ffmpeg","-nostdin","-v","error",*render.INPUT,
+                "-ss",f"{(piece.start+frame)/30:.9f}","-i",str(path),"-filter_complex_threads","2",
+                "-filter_complex",graph,"-map","[v]","-frames:v","1","-threads","1",
+                "-f","image2pipe","-vcodec","png","-"],cwd=tmp,timeout=15)
+        except subprocess.SubprocessError as exc:
+            raise ValueError("Pratinjau bingkai belum tersedia.") from exc
+
+
+def _batch(paths, parts, dest, width, height, audio, preview, report, intermediate, info):
     # A separate input seek per occurrence keeps repeated/backwards decisions independent.
     args, graph, pins = [], [], []
-    for i, (kind, start, count) in enumerate(parts):
+    inputs = 0
+
+    def add(kind, start, count):
+        nonlocal inputs
         args.extend([*render.INPUT, "-threads", "1", "-ss", f"{start/30:.9f}",
                      "-t", f"{count/30+.25:.9f}", "-i", str(paths[kind])])
-        graph.append(f"[{i}:v:0]fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=1,"
-                     f"trim=end_frame={count},setpts=N/30/TB,"
-                     f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                     f"crop={width}:{height},setsar=1,format=yuv420p[v{i}]")
+        inputs += 1
+        return inputs-1
+
+    for i, (kind, start, count, mix, audio_start, layout) in enumerate(parts):
+        video = add(kind, start, count)
+        if "shots" in info:
+            transform = _picture(layout, info["width"], info["height"], i)
+            if preview:
+                transform += f",scale={width}:{height}"
+        else:
+            transform = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
+        graph.append(f"[{video}:v:0]fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=1,"
+                     f"trim=end_frame={count},setpts=N/30/TB,{transform},setsar=1,format=yuv420p[v{i}]")
         pins.append(f"[v{i}]")
         if audio:
-            graph.append(f"[{i}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,"
+            sound = video if (mix,audio_start) == (kind,start) else add(mix,audio_start,count)
+            graph.append(f"[{sound}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,"
                          f"apad,atrim=end_sample={count*1600},asetpts=N/SR/TB[a{i}]")
             pins.append(f"[a{i}]")
     graph.append("".join(pins)+f"concat=n={len(parts)}:v=1:a={int(audio)}[v]"+("[a]" if audio else ""))
@@ -177,32 +285,37 @@ def _batch(paths, parts, dest, width, height, audio, preview, report, intermedia
     render.execute([*args,str(dest)],dest.parent,timeline.millis(sum(p[2] for p in parts)),report)
 
 
-def compose(clip, cuts, dest, preview, report):
-    info = timeline.program_info(clip,cuts)
+def compose(clip, cuts, dest, preview, report, framing=None):
+    info = timeline.program_info(clip,cuts,framing)
     master = store.clip_dir(clip["id"]) / "master.mp4"
     paths = {"master":master}
     # Only the immutable master clock can locate a late slice of a shortened result.
-    parts = list(timeline.pieces(clip["info"], cuts))
-    if any(k == "source" for k,_,_ in parts):
+    parts = list(_pieces(clip["info"], cuts, info))
+    if any(p.kind == "source" or p.audio == "source" for p in parts):
         paths["source"] = require_source(clip)[0]
     render.require_space(dest.parent, int(master.stat().st_size*info["duration"]/clip["info"]["duration"]*2))
     width, height = info["width"], info["height"]
     if preview:
-        factor = min(1, 854/max(width,height))
-        width, height = (max(2,round(n*factor/2)*2) for n in (width,height))
+        width, height = _preview_size(width,height)
     # Bound open decoders. Use PCM between batches to avoid inserting AAC priming at joins.
-    batches = [parts[i:i+8] for i in range(0,len(parts),8)]
+    limit = 8  # same PCM batch boundaries with or without a framing decision
+    batches = [parts[i:i+limit] for i in range(0,len(parts),limit)]
+    copy_mix = bool(info["audio"] and not cuts)
+    output_path = dest.parent / "picture.mp4" if copy_mix else dest
     files = []
     for i, batch in enumerate(batches):
-        output = dest if len(batches) == 1 else dest.parent / f"piece{i}.mkv"
+        output = output_path if len(batches) == 1 else dest.parent / f"piece{i}.mkv"
         report(i*90//len(batches))
-        _batch(paths,batch,output,width,height,bool(info["audio"]),preview,
-               lambda p: report((i*90+p*9//10)//len(batches)),len(batches)>1)
-        files.append(f"file '{output.name}'\nduration {sum(n for _,_,n in batch)/30:.9f}\n")
+        _batch(paths,batch,output,width,height,bool(info["audio"]) and not copy_mix,preview,
+               lambda p: report((i*90+p*9//10)//len(batches)),len(batches)>1,info)
+        files.append(f"file '{output.name}'\nduration {sum(p.count for p in batch)/30:.9f}\n")
     if len(batches)>1:
         (dest.parent/"join.txt").write_text("".join(files),encoding="ascii")
         render.execute(["-f","concat","-safe","1","-i","join.txt","-c:v","copy","-c:a","aac",
-                        "-movflags","+faststart",str(dest)],dest.parent,info["duration"],lambda p:report(90+p//12))
+                        "-movflags","+faststart",str(output_path)],dest.parent,info["duration"],lambda p:report(90+p//16))
+    if copy_mix:
+        render.execute(["-i",str(output_path),"-i",str(master),"-map","0:v","-map","1:a:0","-c","copy",
+                        "-movflags","+faststart",str(dest)],dest.parent,info["duration"],lambda _:report(97))
     actual = render.verify(dest,info["duration"])
     if ((actual["width"],actual["height"]) != (width,height)
             or bool(actual["audio"]) != bool(info["audio"])
@@ -210,15 +323,17 @@ def compose(clip, cuts, dest, preview, report):
         raise ValueError("Periksa durasi atau stream hasil potongan.")
 
 
-def proxy(clip, work, report, cuts):
-    target = program_path(clip,cuts)
+def proxy(clip, work, report, cuts, framing=None):
+    info = timeline.program_info(clip, cuts, framing)
+    target = program_path(clip,cuts,framing)
     if not target.is_file():
         target.parent.mkdir(exist_ok=True)
         result = work / "program.mp4"
-        compose(clip,cuts,result,True,report)
+        compose(clip,cuts,result,True,report,framing)
         report(99)
         os.replace(result,target)
     target.touch()
     for old in sorted(target.parent.glob("*.mp4"),key=lambda p:p.stat().st_mtime,reverse=True)[8:]:
         old.unlink(missing_ok=True)
-    return {"id":target.stem}
+    return {"id":target.stem, "width":info["width"], "height":info["height"],
+            "layouts":{key:geometry(view) for key,view in info.get("layouts",{}).items()}}

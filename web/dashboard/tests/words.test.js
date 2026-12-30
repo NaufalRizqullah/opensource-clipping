@@ -38,3 +38,29 @@ test('trim range, independent IDs and bounded word snapping',()=>{
   assert.equal(snapToWord(307,[{start:10500,end:10800}],'first'),307)
   assert.throws(()=>removeRange([a],0,300,360))
 })
+
+import { center, contained, drag, parseBox, ratios, sourcePoint, upright } from '../src/editor/framing.js'
+
+test('portrait rotation, proxy letterbox and pixel round trip after resize',()=>{
+  const size=upright({width:1920,height:1080,rotation:270})
+  assert.deepEqual(size,[1080,1920])
+  for (const [w,h] of [[683,342],[314,692],[150,207]]) {
+    const rect=contained(w,h,540,960)
+    assert.deepEqual(sourcePoint(0,0,rect,size),[0,0])
+    assert.deepEqual(sourcePoint(w,h,rect,size),size)
+    const [x,y]=[471,1203]
+    assert.deepEqual(sourcePoint(rect.left+x*rect.width/size[0],rect.top+y*rect.height/size[1],rect,size),[x,y])
+  }
+})
+
+test('crop keeps aspect at all corners, facecam can touch edges',()=>{
+  for (const ratio of ratios) for (const size of [[1080,1920],[1920,1080]]) {
+    const crop=center(size,ratio)
+    for (const corner of ['nw','ne','se','sw']) {
+      const adjusted=drag(crop,corner,-250,500,size,ratio)
+      assert.deepEqual(parseBox(adjusted.join(':'),size,ratio),adjusted)
+    }
+  }
+  assert.deepEqual(drag([0,0,100,80],null,400,600,[320,180]),[220,100,100,80])
+  assert.equal(parseBox('221:100:100:80',[320,180]),null)
+})

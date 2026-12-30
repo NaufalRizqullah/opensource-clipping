@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from clipping.config import DAFTAR_FONT
 from clipping import render_layout_core, typography_core
 from clipping.subtitle_core import karaoke_windows, word_groups
+from .framing import Framing
 
 
 class Strict(BaseModel):
@@ -68,6 +69,7 @@ class Draft(Strict):
     style: Style = Field(default_factory=Style)
     words: list[Word] = Field(default_factory=list, max_length=6000)
     cuts: list[Cut] | None = Field(default=None, min_length=1, max_length=128)
+    framing: Framing | None = None
 
     def validate_time(self, duration: int):
         last, seen = 0, set()
@@ -194,6 +196,9 @@ def compile_ass(draft: Draft, info: dict) -> str:
         runs[-1].append(word)
         previous = section
     for run in runs:
+        if style.position == "layout" and "panel_tops" in info:
+            section = bisect_right(info["joins"], run[0].start)
+            y = info["panel_tops"][section] or round(h * (.76 if vertical else .87))
         for group in word_groups(run, style.words_per_group):
             times = [(word.start, word.end) for word in group]
             windows = (karaoke_windows(times, times[0][0], times[-1][1], hold_until_next=True)

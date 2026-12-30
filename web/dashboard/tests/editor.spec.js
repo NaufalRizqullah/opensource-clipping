@@ -14,7 +14,7 @@ function fixture(audio) {
   const video = 'ffmpeg -loglevel error -f lavfi -i color=c=0x345572:s=360x640:d=6:r=30 ' +
     sound + ' -c:v libx264 -pix_fmt yuv420p /tmp/video.mp4 && cat /tmp/video.mp4'
   return execFileSync('docker', ['run','--rm','--network','none','--pull','never',
-    'osc-backend:editor-v2','sh','-c',video])
+    'osc-backend:editor-v3','sh','-c',video])
 }
 
 async function openLocal(page, captions) {
@@ -276,7 +276,7 @@ test('mobile trim, extend without audio, drag waveform, add, delete range and re
 
 test('MKV proxy, keyboard In/Out, silence from real audio and gap restoration', async ({page})=>{
   const buffer = execFileSync('docker',['run','--rm','--pull','never','--network','none',
-    'osc-backend:editor-v2','sh','-c',
+    'osc-backend:editor-v3','sh','-c',
     'ffmpeg -v error -f lavfi -i testsrc2=s=320x180:d=6:r=30 -f lavfi -i sine=frequency=450:duration=6 '+
     '-af "volume=0:enable=\'between(t,2,3.2)\'" -c:a aac -c:v libx264 /tmp/a.mkv && cat /tmp/a.mkv'])
   await page.goto(base+'/new')
@@ -300,4 +300,113 @@ test('MKV proxy, keyboard In/Out, silence from real audio and gap restoration', 
   await expect(page.locator('.cut-item')).toHaveCount(3)
   await expect(page.getByText('Belum diperbarui')).toHaveCount(0,{timeout:20000})
   await expect.poll(()=>page.locator('.cut-result video').evaluate(v=>v.duration)).toBeCloseTo(6,1)
+})
+
+test('framing after cuts, resize and move, save every occurrence independently',async ({page,request})=>{
+  const external=[], errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/*',route=>{
+    const url=route.request().url()
+    if (url.startsWith('http') && !url.startsWith(base+'/')) {
+      external.push(url)
+      return route.abort()
+    }
+    return route.continue()
+  })
+  const api=await openLocal(page,true)
+  const read=async()=> (await (await request.get(api+'/editor')).json()).draft
+  const saved=()=>expect(page.getByText('Tersimpan',{exact:true})).toBeVisible({timeout:15000})
+  const ready=()=>expect(page.locator('.cut-stale')).toHaveCount(0,{timeout:30000})
+  const button=name=>page.getByRole('button',{name,exact:true})
+  await button('Potongan').click()
+  await expect(page.locator('.cut-item')).toHaveCount(1)
+  await button('Duplikat').click()
+  await expect(page.locator('.cut-item')).toHaveCount(2)
+  await button('Bingkai').click()
+  await button('1:1').click()
+  await button('Bagian ini').click()
+  await page.getByLabel('Bagian aktif').selectOption({index:0})
+  await page.getByLabel('Komposisi').selectOption('manual')
+  const crop=page.getByLabel('Kotak crop')
+  await expect(crop).toBeVisible()
+  const box=await crop.boundingBox()
+  await page.mouse.move(box.x+box.width-4,box.y+box.height-4)
+  await page.mouse.down()
+  await page.mouse.move(box.x+box.width-55,box.y+box.height-55,{steps:5})
+  await page.mouse.up()
+  await saved()
+  const snapshot=await read()
+  const first=snapshot.cuts[0].id
+  const roi=snapshot.framing.overrides[first].crop.split(':').map(Number)
+  expect(roi[2]).toBeLessThan(350)
+  expect(roi[2]).toEqual(roi[3])
+  await page.setViewportSize({width:1024,height:720})
+  await crop.press('ArrowRight')
+  await saved()
+  expect((await read()).framing.overrides[first].crop).toBe([roi[0]+1,...roi.slice(1)].join(':'))
+  await page.getByTitle('Urungkan').click()
+  await saved()
+  expect((await read()).framing.overrides[first].crop).toEqual(roi.join(':'))
+  await button('Salin ke semua bagian').click()
+  await saved()
+  await ready()
+  expect((await read()).framing.default.crop).toBe(roi.join(':'))
+  expect((await read()).framing.overrides).toEqual({})
+  await page.reload()
+  await button('Bingkai').click()
+  await expect(page.getByLabel('Crop (x:y:lebar:tinggi)')).toHaveValue(roi.join(':'))
+  await ready()
+  await expect.poll(()=>page.locator('.cut-result video').evaluate(v=>v.videoWidth)).toBe(360)
+  await page.getByTitle('Pulihkan bingkai asli').click()
+  await saved()
+  expect((await read()).framing).toBeNull()
+  expect(external).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('mobile gaming split, offline fallback, validation, real program, thumbnail and restore', async ({page,request})=>{
+  await page.setViewportSize({width:390,height:844})
+  const errors=[], external=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('request',r=>{if(r.url().startsWith('http') && !r.url().startsWith(base+'/')) external.push(r.url())})
+  const api=await openLocal(page,true)
+  const read=async()=> (await (await request.get(api+'/editor')).json())
+  const button=name=>page.getByRole('button',{name,exact:true})
+  await button('Bingkai').click()
+  await page.getByLabel('Komposisi').selectOption('gaming-split')
+  await expect(page.getByText(/Detektor lokal tidak tersedia/)).toBeVisible()
+  await button('Kamera manual').click()
+  const input=page.getByLabel('Area kamera (x:y:lebar:tinggi)')
+  await input.fill('250:120:200:160')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(button('Ekspor MP4')).toBeDisabled()
+  await input.fill('0:0:360:160')
+  await page.getByLabel('Tinggi kamera').selectOption('auto')
+  const pending=page.waitForResponse(r=>r.url().includes('/preview-frame?') && r.status()===200)
+  await page.getByLabel('Crop gameplay').selectOption('3:4')
+  await button('Hasil').click()
+  await pending
+  await expect(page.getByText('Kamera 160 px · Gameplay 480 px')).toBeVisible({timeout:30000})
+  await expect(page.locator('.cut-result video')).toBeVisible()
+  await expect(page.locator('.cut-source video')).toBeHidden()
+  await expect(page.getByText('Tersimpan',{exact:true})).toBeVisible()
+  const {draft}=await read()
+  expect(draft.framing.default.facecam_roi).toBe('0:0:360:160')
+  const invalid={...draft.framing,ratio:'16:9'}
+  expect((await request.post(api+'/program',{data:{framing:invalid}})).status()).toBe(422)
+  const preview=await request.post(api+'/preview-frame?ms=400',{data:draft})
+  expect(preview.status()).toBe(200)
+  expect((await preview.body()).readUint32BE(16)).toEqual(360)
+  expect((await (await request.post(api+'/preview-ass',{data:draft})).text())).toContain('pos(180,160)')
+  await button('Ekspor MP4').click()
+  await expect(page.getByText('Unduh versi ini')).toBeVisible({timeout:30000})
+  await expect.poll(()=>page.getByAltText('Cuplikan ekspor').evaluate(i=>i.naturalHeight)).toBe(240)
+  const version=(await read()).versions[0]
+  expect((await request.get(api+'/media/'+version.id)).status()).toBe(200)
+  await page.getByText('Pulihkan ke draf').last().click()
+  await button('Bingkai').click()
+  await expect(input).toHaveValue('0:0:360:160')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  expect(errors).toEqual([])
+  expect(external).toEqual([])
 })

@@ -134,25 +134,29 @@ def _export(clip, eid, cancelled):
         progress(0)
         item = store.task(clip["id"], eid)
         draft = Draft.model_validate_json(item["snapshot"])
-        info = timeline.program_info(clip,draft.cuts)
+        info = timeline.program_info(clip,draft.cuts,draft.framing)
         ass = compile_ass(draft,info)
         with workspace() as work:
             result = work / "result.mp4"
             master = folder / "master.mp4"
-            if draft.cuts:
-                key = media.program_key(draft.cuts)
+            if draft.cuts or draft.framing:
+                key = media.program_key(draft.cuts,draft.framing)
                 master = folder / ("clean-" + key + ".mp4")
                 if not master.exists():
-                    media.compose(clip,draft.cuts,work/"clean.mp4",False,lambda p:progress(p*6//10))
+                    media.compose(clip,draft.cuts,work/"clean.mp4",False,lambda p:progress(p*6//10),draft.framing)
                     progress(60)
                     os.replace(work/"clean.mp4", master)
                     for old in folder.glob("clean-*.mp4"):
                         if old != master:
                             old.unlink(missing_ok=True)
-            render.render(master,result,ass,info,lambda p:progress(60+p*4//10 if draft.cuts else p))
+            render.render(master,result,ass,info,lambda p:progress(60+p*4//10 if draft.cuts or draft.framing else p))
+            render.execute(["-i",str(result),"-frames:v","1","-vf",
+                            "scale=240:240:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                            "-threads","1",str(work/"thumbnail.jpg")],work,1000,lambda _:progress(99))
             progress(99)
             versions = folder / "versions" / eid
             versions.mkdir(parents=True)
+            os.replace(work/"thumbnail.jpg", versions/"thumbnail.jpg")
             (versions / "captions.ass").write_text(ass, encoding="utf-8")
             (versions / "recipe.json").write_text(item["snapshot"], encoding="utf-8")
             os.replace(result, folder / (eid + ".mp4"))

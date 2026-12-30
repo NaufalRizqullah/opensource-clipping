@@ -2,7 +2,7 @@
 
 **Status usulan · 29 Desember 2026 · Acuan `808358c`**
 
-**Target** · Dashboard React di `web/dashboard` dan FastAPI di `web/api` melalui Docker. Semua kotak di bawah adalah pekerjaan implementasi yang belum dinyatakan lulus.
+**Target** · Dashboard React di `web/dashboard` dan FastAPI di `web/api` melalui Docker. Kotak di bawah merekam rencana awal. Untuk paket yang sudah diuji, lihat [panduan editor web dan hasil verifikasi](../web-editor-offline.md). Contoh tag image di dokumen rencana ini merujuk versi pertama.
 
 Setelah sebuah klip selesai, pengguna memilih **Edit** di kartu hasil, memperbaiki satu kata sambil memutar video, lalu memilih **Ekspor versi baru**. Video asli, klip lain, hasil analisis dan transkrip sumber tetap utuh. Dengan aset tersedia di mesin, operasi ini harus berhasil setelah restart Docker tanpa internet, GPU, token, Whisper atau layanan LLM.
 
@@ -216,6 +216,8 @@ Daftarkan router hanya saat `OSC_WEB_EDITOR=1`. Prefix klip adalah `/api/jobs/{j
 **Uji selesai** · Pangkas satu segmen, buang jeda, susun B–A–B, perpanjang ke luar klip, coba sumber yang hilang dan batalkan render. Verifikasi susunan frame, kata pada setiap kemunculan, durasi audio, urutan undo dan hasil setelah reload. Periksa penggunaan memori dengan sampel sumber panjang dan perilaku saat proxy belum siap.
 
 ## Tahap 3 — Framing dan Gaming Split
+
+**Implementasi web · editor-v3** — [Panduan Bingkai](../web-editor-offline.md#tahap-3--bingkai-dan-gaming-split) dan [tes media](../../tests/test_web_framing.py). Renderer CPU web memakai geometri bersama `gaming_split.plan`, `render_layout_core.dimensions` dan filter FFmpeg untuk frame, proxy serta ekspor. Profil opsional `docker-compose.vision.yml` mengunci satu kotak hasil deteksi OpenCV per pilihan. Split screen dan camera switch yang sudah dirender tetap tersedia melalui bingkai asli. Rekonstruksi B-roll terpisah mengikuti tahap 4.
 
 **Prasyarat** · Jalur rekonstruksi dari sumber tahap 2 tersedia. **Hasil** · Pengguna bisa mengganti rasio dan komposisi kamera secara manual pada CPU serta memakai deteksi lokal jika asetnya siap.
 

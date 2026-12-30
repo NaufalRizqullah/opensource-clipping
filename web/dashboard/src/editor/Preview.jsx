@@ -3,7 +3,7 @@ import { Pause, Play, Volume2, VolumeX } from 'lucide-react'
 import { request } from './http'
 import { clock } from './words'
 
-function useSubtitles(video, base, draft, fonts, info, paused, time) {
+function useSubtitles(video, base, draft, fonts, info, paused, time, framingPending) {
   const [fallback, setFallback] = useState(() => !window.OffscreenCanvas || !window.Worker)
   const [renderer, setRenderer] = useState(null)
   const [error, setError] = useState('')
@@ -55,7 +55,7 @@ function useSubtitles(video, base, draft, fonts, info, paused, time) {
     return () => {clearTimeout(timer); controller.abort()}
   }, [base, renderer, video, draft, fallback])
 
-  const still = video && fallback && paused ? time : null
+  const still = framingPending || (video && fallback && paused) ? time : null
   useEffect(() => {
     if (still == null) return
     const controller = new AbortController()
@@ -69,10 +69,10 @@ function useSubtitles(video, base, draft, fonts, info, paused, time) {
           setFrame(url)
           setError('')
         }
-      } catch (err) { if (!controller.signal.aborted) setError(err.message) }
-    }, 220)
+      } catch (err) { if (!controller.signal.aborted && !framingPending) setError(err.message) }
+    }, framingPending ? 140 : 220)
     return () => {clearTimeout(timer); controller.abort(); if (url) URL.revokeObjectURL(url); setFrame(null)}
-  }, [still, base, draft, info.duration])
+  }, [still, base, draft, info.duration, framingPending])
   return {frame, fallback, error}
 }
 
@@ -85,7 +85,8 @@ export default function Preview({base, draft, fonts, info, videoRef, time, setTi
   const [video, setVideo] = useState(null)
   const [paused, setPaused] = useState(true)
   const [muted, setMuted] = useState(false)
-  const {frame, fallback, error} = useSubtitles(program.stale ? null : video, base, draft, fonts, info, paused, time)
+  const {frame, fallback, error} = useSubtitles(program.stale ? null : video, base, draft, fonts, info, paused, time,
+    program.stale && !!draft.framing)
   useEffect(() => {if (program.stale) videoRef.current?.pause()},[program.stale,videoRef])
   useEffect(() => {
     if (paused) return
@@ -106,8 +107,8 @@ export default function Preview({base, draft, fonts, info, videoRef, time, setTi
           onPause={() => setPaused(true)} onSeeked={e => setTime(Math.round(e.currentTarget.currentTime*1000))}
           onClick={toggle} />
         {frame && <img alt="Pratinjau frame lokal" src={frame}/>}
-        {program.stale && <div className="cut-stale" role="status">
-          <strong>Belum diperbarui</strong>
+        {program.stale && <div className={'cut-stale'+(frame ? ' has-frame' : '')} role="status">
+          <strong>{frame ? 'Frame lokal' : 'Belum diperbarui'}</strong>
           {program.error ? <><span>{program.error}</span><button onClick={program.retry}>Coba lagi</button></> : <span>Menyiapkan hasil…</span>}
         </div>}
       </div>
