@@ -65,11 +65,71 @@ class Cut(Strict):
         return self
 
 
+class Headline(Strict):
+    text: str = Field(min_length=1, max_length=120)
+    duration: int = Field(default=3000, ge=100, le=30000)
+    color: str = Field(default="#FFFFFF", pattern=r"^#[a-fA-F0-9]{6}$")
+    position: Literal["top", "middle", "bottom"] = "top"
+    size: int = Field(default=100, ge=60, le=160)
+    preset: Literal["DEFAULT", "STORYTELLER", "HORMOZI", "CINEMATIC"] = "HORMOZI"
+
+
+class Opening(Strict):
+    mode: Literal["original", "none", "v1", "v2"] = "original"
+    clips: list[Cut] = Field(default_factory=list, max_length=6)
+    transition: Literal["none", "flash", "glitch"] = "none"
+    frames: int = Field(default=4, ge=1, le=30)
+
+    @model_validator(mode="after")
+    def valid(self):
+        from clipping import hook_core
+        if self.mode == "v2":
+            hook_core.validate_hook_v2_items(len(self.clips))
+        elif self.mode == "v1":
+            if len(self.clips) != 1 or not 30 <= self.clips[0].stop-self.clips[0].first <= 300:
+                raise ValueError("Hook V1 memerlukan satu cuplikan berdurasi 1–10 detik.")
+        elif self.clips or self.transition != "none":
+            raise ValueError("Pilih V1 atau V2 untuk menyusun cuplikan.")
+        if len({c.id for c in self.clips}) != len(self.clips):
+            raise ValueError("ID cuplikan harus unik.")
+        return self
+
+
+class Insert(Cut):
+    asset: str = Field(pattern=r"^[0-9a-f]{32}$")
+    anchor: Literal["source", "body", "program"] = "body"
+    offset: int = Field(default=0, ge=0, lt=2592000)
+    muted: bool = True
+
+
+class Level(Strict):
+    volume: int = Field(default=100, ge=0, le=200)
+    muted: bool = False
+    fade_in: int = Field(default=0, ge=0, le=60000)
+    fade_out: int = Field(default=0, ge=0, le=60000)
+
+
+class Composition(Strict):
+    opening: Opening = Field(default_factory=Opening)
+    intro: int = Field(default=0, ge=0, le=2592000)
+    overlays: list[Insert] | None = Field(default=None, max_length=16)
+    source: Level = Field(default_factory=Level)
+    music: str = Field(default="original", pattern=r"^(original|off|[0-9a-f]{32})$")
+    song: Level = Field(default_factory=lambda: Level(volume=25))
+    mode: Literal["background", "ducking"] = "ducking"
+    music_offset: int = Field(default=0, ge=0, lt=86400000)
+    voice: str = Field(default="original", pattern=r"^(original|off|[0-9a-f]{32})$")
+    narration: Level = Field(default_factory=Level)
+    script: str = Field(default="", max_length=2000)
+
+
 class Draft(Strict):
     style: Style = Field(default_factory=Style)
     words: list[Word] = Field(default_factory=list, max_length=6000)
     cuts: list[Cut] | None = Field(default=None, min_length=1, max_length=128)
     framing: Framing | None = None
+    headline: Headline | None = None
+    composition: Composition | None = None
 
     def validate_time(self, duration: int):
         last, seen = 0, set()
@@ -175,12 +235,30 @@ def compile_ass(draft: Draft, info: dict) -> str:
         f"Style: Default,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,{outline},0,5,{margin},{margin},0,1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    if not style.enabled:
-        return "\n".join(lines) + "\n"
     x, y = w // 2, info.get("seam") or round(h * (.76 if vertical else .87))
     if style.position == "custom":
         x, y = round(w * style.x / 100), round(h * style.y / 100)
     y = max(size, min(h-size, y))
+    title = draft.headline
+    if title:
+        if title.preset not in fonts() or not title.text.strip() or "\0" in title.text:
+            raise ValueError("Periksa isi dan font teks pembuka.")
+        face = DAFTAR_FONT[title.preset]["utama"]["nama"]
+        pixels = max(8, round(min(w,h)*.075*title.size/100))
+        # Reserve a separate safe band even when a manual subtitle crosses the title.
+        for step in range(pixels, 6, -1):
+            rows = textwrap.wrap(" ".join(title.text.split()), max(1,int(w*.86/step)))
+            if len(rows)*step*1.2 <= h*.32:
+                break
+        half = round(len(rows)*step*.6)
+        choices = {"top":round(.06*h)+half, "middle":h//2, "bottom":round(.94*h)-half}
+        ty = choices[title.position]
+        text = _escape("\n".join(rows))
+        end = min(title.duration, info["duration"])
+        lines.append(f"Dialogue: 1,0:00:00.00,{_time(end)},Default,,0,0,0,,"
+                     + rf"{{\an5\pos({w//2},{ty})\fn{face}\fs{step}\bord{max(1,outline)}\c{_color(title.color)}}}" + text)
+    if not style.enabled:
+        return "\n".join(lines) + "\n"
     base, active = _color(style.color), _color(style.highlight)
     plans = {str(p.get("kata_utama", "")).lower().strip(string.punctuation): p
              for p in info.get("typography", []) if isinstance(p, dict)}
@@ -218,6 +296,9 @@ def compile_ass(draft: Draft, info: dict) -> str:
                 for j, (tags, text) in enumerate(tokens):
                     color = active if i == j and style.karaoke else base
                     parts.append(rf"{{{tags}\c{color}}}" + text)
+                row_y = y
+                if title and begin < title.duration and abs(y-ty) < half+size*1.75:
+                    row_y = round(h*(.76 if ty <= h/2 else .24))
                 lines.append(f"Dialogue: 0,{_time(begin)},{_time(end)},Default,,0,0,0,,"
-                             + rf"{{\pos({x},{y})}}" + " ".join(parts))
+                             + rf"{{\pos({x},{row_y})}}" + " ".join(parts))
     return "\n".join(lines) + "\n"

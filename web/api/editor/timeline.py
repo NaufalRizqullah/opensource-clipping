@@ -74,8 +74,8 @@ def intro(info):
     return frame(parts[0]["offset"]) if parts else 0
 
 
-def offsets(info, cuts):
-    cursor = intro(info)
+def offsets(info, cuts, head=None):
+    cursor = intro(info) if head is None else head
     for cut in cuts:
         yield cut, cursor
         cursor += cut.stop-cut.first
@@ -97,10 +97,10 @@ def describe(clip):
                 baseline=baseline(info), intro=intro(info), fps=FPS)
 
 
-def pieces(info, cuts):
+def pieces(info, cuts, include_intro=True):
     """Partition on original master boundaries, preserving repeated and reverse selections."""
     originals = [(cut, frame(p["offset"])) for cut, p in zip(baseline(info), main_parts(info))]
-    if intro(info):
+    if include_intro and intro(info):
         yield "master", 0, intro(info)
     for cut in cuts:
         cursor = cut.first
@@ -157,7 +157,10 @@ def _cut_info(clip, cuts):
     return {**info, "duration":duration_of(info,cuts), "joins":seams}
 
 
-def program_info(clip, cuts, framing=None):
+def program_info(clip, cuts, framing=None, composition=None):
+    if composition:
+        from .arrange import plan
+        return plan(clip,cuts,framing,composition)
     info = _cut_info(clip, cuts)
     if not framing:
         return info
@@ -238,18 +241,19 @@ def retime(clip, draft, cuts, copies):
     """Keep per-occurrence spelling and deletions. Only newly exposed ranges read source words."""
     info = clip["info"]
     # A lost source must not prevent recovery by trimming the draft back into the master.
-    draft.validate_time(duration_of(info,draft.cuts))
+    head_frames = draft.composition.intro if draft.composition else intro(info)
+    draft.validate_time(duration_of(info,draft.cuts)+millis(head_frames)-millis(intro(info))+1)
     framing = draft.framing.recut(cuts, copies) if draft.framing else None
-    duration = program_info(clip, cuts, framing)["duration"]
-    old = {c.id:(c, pos) for c,pos in offsets(info, draft.cuts or baseline(info))}
-    head = millis(intro(info))
+    duration = program_info(clip, cuts, framing, draft.composition)["duration"]
+    old = {c.id:(c, pos) for c,pos in offsets(info, draft.cuts or baseline(info),head_frames)}
+    head = millis(head_frames)
     result = [w.model_copy(update={"end":min(head,w.end)}) for w in draft.words if w.start < head]
     seen = {w.id for w in result}
     reserved = {w.id for w in draft.words}
     previous_tail = None
     db = index(clip)
     try:
-        for cut, pos in offsets(info, cuts):
+        for cut, pos in offsets(info, cuts,head_frames):
             parent = copies.get(cut.id,cut.id)
             a, b = millis(cut.first), millis(cut.stop)
             begin, finish = millis(pos), millis(pos+cut.stop-cut.first)
@@ -290,4 +294,5 @@ def retime(clip, draft, cuts, copies):
                     previous_tail = (word.id,stop)
     finally:
         db.close()
-    return Draft(style=draft.style, words=result, cuts=cuts, framing=framing).validate_time(duration)
+    return Draft(style=draft.style, words=result, cuts=cuts, framing=framing, headline=draft.headline,
+                 composition=draft.composition).validate_time(duration)

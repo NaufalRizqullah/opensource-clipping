@@ -1,7 +1,7 @@
 name: osc-local
 services:
   backend:
-    image: osc-backend:editor-v3
+    image: osc-backend:editor-v4
     pull_policy: never
     build:
       context: .
@@ -9,6 +9,7 @@ services:
     environment:
       OSC_WEB_EDITOR: "1"
       OSC_OFFLINE: "1"
+      OSC_BGM_DIR: /opt/osc/assets/bgm
       HF_HUB_OFFLINE: "1"
       MAX_CONCURRENT_JOBS: "1"
     volumes:
@@ -16,6 +17,7 @@ services:
       - outputs:/app/outputs
       - editor:/var/lib/osc/editor
       - fonts:/app/custom_fonts
+      - ${OSC_BGM_DIR:-./assets/bgm}:/opt/osc/assets/bgm:ro
     networks: [media]
     healthcheck:
       test: ["CMD", "python", "-m", "web.api.editor.check_ready"]
@@ -24,7 +26,7 @@ services:
       retries: 6
       start_period: 10s
   frontend:
-    image: osc-dashboard:editor-v3
+    image: osc-dashboard:editor-v4
     pull_policy: never
     build:
       context: ./web/dashboard

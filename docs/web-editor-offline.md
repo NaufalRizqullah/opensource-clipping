@@ -49,7 +49,7 @@ Di kartu hasil, pilih **Edit subtitle → Potongan**. Monitor **Sumber** mengiku
 
 Untuk proyek tahap 1, editor memulihkan konteks dari materi yang masih tersimpan. SRT lama hanya memiliki kata dalam rentang impor awal. Impor baru menyimpan SRT sepanjang sumber. Saat sumber hilang, gunakan **Hubungkan video asli** dengan berkas yang fingerprint-nya sama. Potongan yang seluruhnya berada di master tetap bisa dipangkas.
 
-Intro yang sudah dirender dipertahankan. Pada klip generasi yang memiliki campuran musik atau B-roll permanen, penyusunan ulang yang membutuhkan aset terpisah diblokir. Penambahan materi di luar master juga diblokir bila memerlukan rekonstruksi layout split, musik, atau overlay. Paket ini tidak menjalankan transkripsi AI otomatis.
+Secara bawaan editor mempertahankan intro yang sudah dirender. Buka **Komposisi** untuk menggantinya. Pada klip generasi yang memiliki campuran musik atau B-roll permanen, penyusunan ulang yang membutuhkan aset terpisah diblokir. Penambahan materi di luar master juga diblokir bila memerlukan rekonstruksi layout split, musik, atau overlay. Paket ini tidak menjalankan transkripsi AI otomatis.
 
 ## Tahap 3 · Bingkai dan Gaming Split
 
@@ -60,7 +60,7 @@ Intro yang sudah dirender dipertahankan. Pada klip generasi yang memiliki campur
 5. Untuk **Gaming Split**, pilih rasio **9:16**. Klik **Kamera manual**, lalu tentukan kotak webcam atau masukkan koordinat, misalnya `24:480:400:240` untuk sumber yang cukup besar. Garis putus-putus hijau menunjukkan area gameplay. Pilih crop gameplay **1:1** atau **3:4** dan tinggi kamera **1–99%** atau **Otomatis**. Bila tinggi alami tidak menyisakan ruang untuk gameplay, persentase manual berlaku. Subtitle mengikuti batas panel aktual. **Reset posisi subtitle** mengembalikan posisi kustom ke sana.
 6. Setelah dilepas, kotak menentukan frame lokal saat video pratinjau masih dirender. Tunggu video siap sebelum memutarnya. Periksa hasil dan pilih **Ekspor MP4**. Setiap ekspor baru memiliki thumbnail tersendiri di **Riwayat**. Teks, posisi panel dan thumbnail mengikuti dimensi hasil. Rangkaian gambar memakai sumber asli dan campuran audio tetap mengikuti potongan.
 
-**Batas bahan.** Jika sumber hilang, hubungkan kembali berkas yang sama melalui **Potongan**. **Bingkai asli** mempertahankan split screen dan camera switch yang sudah dirender. Crop baru memakai gambar sumber tanpa efek kamera lama. Tidak ada diarization baru. Hook dari sumber yang sama mengikuti bagian pertama yang mencakup awal hook, atau bagian pertama klip jika potongan itu sudah hilang. Hook kustom, flash, glitch dan narasi yang sudah menyatu tetap memakai gambar master. Klip dengan B-roll permanen tetap dapat diperbaiki subtitlenya. Pembingkaian ulang klip tersebut memerlukan lapisan B-roll terpisah yang dijadwalkan pada tahap 4.
+**Batas bahan.** Jika sumber hilang, hubungkan kembali berkas yang sama melalui **Potongan**. **Bingkai asli** mempertahankan split screen dan camera switch yang sudah dirender. Crop baru memakai gambar sumber tanpa efek kamera lama. Tidak ada diarization baru. Hook dari sumber yang sama mengikuti bagian pertama yang mencakup awal hook, atau bagian pertama klip jika potongan itu sudah hilang. Hook kustom, flash, glitch dan narasi yang sudah menyatu tetap memakai gambar master. Klip dengan B-roll permanen tetap dapat diperbaiki subtitlenya. Untuk membingkai ulang, buka **Komposisi → B-roll → Pisahkan B-roll** dengan sumber bersih yang tersedia.
 
 ### Deteksi wajah opsional
 
@@ -69,11 +69,41 @@ Paket dasar berjalan tanpa model. **Otomatis** di Gaming Split memakai hasil yan
 Untuk menambahkan deteksi lokal CPU, muat arsip tambahan dan gunakan kedua file Compose. Ganti kembali ke perintah Compose dasar untuk menonaktifkan detektor. Volume pustaka sama.
 
 ```powershell
-docker image load -i osc-editor-v3-vision.tar
+docker image load -i osc-editor-v4-vision.tar
 docker compose -p osc-local -f docker-compose.offline.yml -f docker-compose.vision.yml up -d --no-build --pull never --wait
 ```
 
 Setelah `capabilities.detector` bernilai `true`, pilih **Wajah otomatis** atau **Gaming Split → Otomatis** dan klik **Deteksi lokal**. OpenCV memeriksa hingga sembilan frame bagian aktif. Hasilnya satu kotak tetap untuk komposisi tersebut. Wajah kecil, bergerak atau lebih dari satu dapat menyulitkan deteksi. Periksa hasil sebelum menyalinnya ke semua bagian. Draf menyimpan kotak hasil dan pilihan otomatis secara terpisah. Perubahan teks dan ekspor ulang tidak menjalankan deteksi. Image memuat OpenCV headless 4.11.0.86 dan NumPy 1.26.4, termasuk model `haarcascade_frontalface_default.xml` sebesar 930127 byte dengan SHA-256 `0f7d4527844eb514d4a4948e822da90fbb16a34a0bbbbc6adc6498747a5aafb0`.
+
+## Tahap 4 · Komposisi
+
+Buka **Edit subtitle → Komposisi** pada kartu hasil. Atur beberapa tab sekaligus, lalu klik **Terapkan komposisi** untuk membuat satu perubahan draf. **Batalkan** membuang pengaturan yang belum diterapkan. Tunggu **Tersimpan** dan pratinjau selesai. Klik Hook, Narasi, atau Isi utama untuk menuju bagian itu. Pilih **Dengar 6 detik** di posisi yang ingin diperiksa sebelum **Ekspor MP4**. Video dan audio pratinjau dirender di CPU lokal, sehingga klip panjang dapat memerlukan waktu. Riwayat menyimpan resep tiap ekspor beserta ID asetnya.
+
+### Pembuka
+
+- Masukkan **Judul di video** untuk menampilkan teks 0,1–30 detik dari awal. Tentukan preset, ukuran, warna dan posisi. Kosongkan untuk menghapus. Judul video berada di layer tersendiri dan tetap tampil bila subtitle dimatikan. Judul metadata tetap sama.
+- Pilih **Asli** untuk menjaga hasil aktual, **Tanpa hook**, **Hook V1** untuk satu rentang sumber sepanjang 1–10 detik, atau **Hook V2** untuk 2–6 cuplikan. Gunakan detik sumber dan panah untuk mengurutkan. Pilih **Langsung**, **Flash putih** atau **Glitch**. Durasi transisi 1–30 frame berlaku sesudah setiap cuplikan, termasuk yang terakhir.
+- Koreksi kata tetap independen saat cuplikan ditukar. Centang **Salin koreksi isi ke semua kemunculan** bila teks dari kemunculan pertama di isi utama perlu disalin ke kemunculan lain dengan waktu sumber yang sama. Aksi ini berlaku sekali saat diterapkan.
+
+### B-roll
+
+Unggah video lokal dan pilih **Tambah B-roll**. Geser bilah untuk memindahkan, tarik tepinya untuk memangkas atau isi angka dalam detik. **Mulai footage** menentukan posisi baca dalam video sisipan. Gunakan panah untuk mengubah urutan tumpukan hingga 16 lapisan. Lapisan terakhir tampil paling depan. Audio sisipan disenyapkan secara default. Jika aset hilang atau berubah, ganti video atau hapus lapisannya.
+
+| Ikuti waktu | Perilaku saat susunan berubah |
+| --- | --- |
+| Isi utama | Waktu dihitung sesudah hook dan narasi. |
+| Ucapan | Posisi mengikuti bagian sumber yang dipakai. Seek, zoom dan fade berlanjut melewati jeda yang dibuang. |
+| Hasil | Posisi tetap dihitung dari awal video hasil. |
+
+Pada Gaming Split, sisipan mengisi area gameplay. Flash dan glitch tetap terlihat. Subtitle dan judul ditambahkan sesudah gambar disusun. Untuk hasil generasi yang sudah memuat B-roll, pilih **Pisahkan B-roll** agar gambar dibuat ulang dari sumber bersih. Jika kamera atau efek lama menyatu dengan gambar, periksa kembali tab **Bingkai**. Kembali ke B-roll asli untuk menjaga tampilan master. Bila versi lama hanya menyimpan nama atau sidik jari aset, unggah pengganti secara lokal.
+
+### Audio dan koleksi musik
+
+- Atur volume 0–200%, senyap, fade awal dan akhir pada suara sumber, narasi dan musik yang tersedia. **Unggah audio** menerima antara lain WAV, MP3, M4A, Ogg dan FLAC. Pilih berkas yang diunggah di **Lagu aktif** atau **Suara narasi**. Batas per unggahan 2 GiB.
+- **Mulai lagu** menentukan titik masuk dalam berkas musik. Lagu diulang mengikuti panjang program. **Background** menjaga level musik. **Ducking** meredupkannya ketika ada suara. Campuran stereo memakai 48 kHz, 1.600 sampel per kanal per frame pada 30 fps dan limiter sebelum enkode AAC.
+- Rekaman narasi pengganti diputar di atas gambar diam sebelum isi utama, dengan tambahan setengah detik di akhir. Isi teks narasi bila diperlukan. Pembagian waktu kata adalah perkiraan dan dapat dikoreksi di Subtitle. Transkrip sumber tetap utuh.
+- Untuk klip yang dibuat oleh generator web, pertahankan campuran asli atau pilih suara tanpa musik atau lagu pengganti untuk memakai sumber sebelum mixing. Jika hanya hasil akhir tersedia lewat **Siapkan bahan edit**, kontrol campuran berlaku untuk seluruh suara dan trek terpisah dikunci. Saat mengimpor sendiri, gunakan video bersih karena editor tidak dapat memisahkan musik atau tulisan yang sudah menyatu.
+- Koleksi MP3 bersifat opsional. Compose memasang `./assets/bgm` dari folder Compose secara baca-saja. Isi subfolder `chill`, `upbeat`, `sad`, `epic` atau `suspense` dengan lagu yang boleh digunakan. Untuk folder lain, tetapkan misalnya `$env:OSC_BGM_DIR = 'D:\Media\bgm'` sebelum menjalankan Compose. Arsip image tidak menyertakan koleksi lagu. Pilih satu lagu atau gunakan **Acak lagu**. Bila suasana kosong, editor mencoba `chill`. Salinan lagu terpilih disimpan dalam volume editor sehingga membuka ulang dan mengekspor tidak mengacak atau membaca ulang koleksi.
 
 ## Persiapan image di mesin dengan internet
 
@@ -82,14 +112,14 @@ Dari root repositori, jalankan sekali atau setelah mengubah kode. Build memerluk
 ```powershell
 docker compose -p osc-local -f docker-compose.offline.yml config --quiet
 docker compose -p osc-local -f docker-compose.offline.yml build
-docker image save -o osc-editor-v3.tar osc-backend:editor-v3 osc-dashboard:editor-v3
-Get-FileHash -Algorithm SHA256 osc-editor-v3.tar
+docker image save -o osc-editor-v4.tar osc-backend:editor-v4 osc-dashboard:editor-v4
+Get-FileHash -Algorithm SHA256 osc-editor-v4.tar
 # Opsional untuk deteksi wajah lokal
 docker compose -p osc-local -f docker-compose.offline.yml -f docker-compose.vision.yml build backend
-docker image save -o osc-editor-v3-vision.tar osc-backend:editor-v3-vision
+docker image save -o osc-editor-v4-vision.tar osc-backend:editor-v4-vision
 ```
 
-Untuk mesin Linux Docker dengan arsitektur yang sama, salin tar, checksum, Compose, dokumen ini dan lisensi. Verifikasi SHA-256 di tujuan lalu jalankan `docker image load -i osc-editor-v3.tar` dan perintah startup di atas. Simpan tar di luar konteks build. Aset font dan lisensinya berada di `web/fonts` dan di image backend.
+Untuk mesin Linux Docker dengan arsitektur yang sama, salin tar, checksum, Compose, dokumen ini dan lisensi. Verifikasi SHA-256 di tujuan lalu jalankan `docker image load -i osc-editor-v4.tar` dan perintah startup di atas. Simpan tar di luar konteks build. Aset font dan lisensinya berada di `web/fonts` dan di image backend.
 
 ## Data dan pemeriksaan
 
@@ -103,14 +133,27 @@ $env:OSC_WEB_PORT = "5178"
 docker compose -p osc-editor-test -f docker-compose.offline.yml up -d --no-build --pull never --wait
 npm.cmd --prefix ./web/dashboard run test:editor
 npm.cmd --prefix ./web/dashboard run test:editor:e2e
-python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py tests/test_web_framing.py
+python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py tests/test_web_framing.py tests/test_web_composition.py
 docker compose -p osc-editor-test -f docker-compose.offline.yml down
 Remove-Item Env:OSC_WEB_PORT
 ```
 
 Siapkan npm ci di `web/dashboard`, Chromium Playwright, pytest dan dependensi Python sebelum mengisolasi lingkungan pengujian. Tes media memerlukan FFmpeg dengan libass dan ffprobe. Tes integrasi renderer lengkap memerlukan pula dependensi visi dari proyek. Jalankan tes tersebut dalam lingkungan lengkap agar tidak dilewati. Lihat [rencana tahap 1](plans/web-clip-editor-offline.md#tahap-1--subtitle-dan-revisi) untuk cakupan.
 
-## Hasil verifikasi paket editor-v3
+## Hasil verifikasi paket editor-v4
+
+Pengujian memakai Docker Desktop Linux/amd64, FFmpeg lokal, Chromium Playwright dan media sintetis. Pengujian ponsel memakai viewport 390 × 844 di Chromium.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Pytest dengan `--network none` | 349 tes lulus dari 20 berkas, termasuk 18 tes komposisi. Satu peringatan deprekasi dari dependensi FastAPI. |
+| Unit test JavaScript | 8 lulus, termasuk geser, pangkas, urutan lapisan dan panjang intro. |
+| Playwright melalui Nginx dan FastAPI | 9 skenario lulus. Hook V1 dan V2, validasi, judul, B-roll, rekaman, pilihan lagu, pratinjau audio, perubahan transisi, ekspor dan pemulihan draf. Skenario komposisi desktop tidak mencatat permintaan eksternal. |
+| Media | Pemeriksaan warna pada sambungan dan Gaming Split, batas audio transisi, pelemahan nada musik saat ducking, narasi lebih panjang dari isi, sumber tanpa suara, aset hilang dan ekspor ulang setelah kegagalan. |
+| Pemulihan offline | Setelah ekspor lain mengganti cache render, draf dipulihkan dan kedua container dibuat ulang dengan katalog kosong. Draf, ID aktif dan sidik jari lagu tetap sama. Render ulang menghasilkan SHA-256 MP4 identik dengan ekspor pertama pada sampel 357 frame, video dan audio 11,9 detik, AAC 48 kHz. Video merespons HTTP 206 dan thumbnail HTTP 200. |
+| Paket | SHA-256 kedua arsip dan kedua file Compose terverifikasi. `docker image load` berhasil. Profil CPU dasar dan profil deteksi opsional berjalan lokal. Startup dari arsip memakai `--no-build --pull never`. |
+
+## Catatan pengujian sebelumnya · editor-v3
 
 Pengujian menggunakan Linux/amd64 dan Chromium Playwright pada Windows. Ukuran ponsel disimulasikan dengan viewport 390 × 844.
 
@@ -143,11 +186,11 @@ Tes integrasi renderer memakai transkrip yang sudah disiapkan, Hook V1 dan V2, s
 Untuk mengulang pilihan tes Python pada lingkungan lengkap, jalankan dari root repositori.
 
 ```sh
-python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py tests/test_web_framing.py tests/test_worker.py tests/test_api_startup.py tests/test_runner_compatibility.py tests/test_channel_equivalence.py tests/test_usage_analytics.py tests/test_vllm_web.py tests/test_trim_core.py tests/test_subtitle_core.py tests/test_typography_core.py tests/test_gaming_split.py tests/test_hook_core.py tests/test_broll_core.py tests/test_voiceover_core.py tests/test_jobs.py tests/test_api_logging.py tests/test_render_layout_core.py
+python -m pytest -q tests/test_web_editor.py tests/test_web_cuts.py tests/test_web_framing.py tests/test_web_composition.py tests/test_worker.py tests/test_api_startup.py tests/test_runner_compatibility.py tests/test_channel_equivalence.py tests/test_usage_analytics.py tests/test_vllm_web.py tests/test_trim_core.py tests/test_subtitle_core.py tests/test_typography_core.py tests/test_gaming_split.py tests/test_hook_core.py tests/test_broll_core.py tests/test_voiceover_core.py tests/test_jobs.py tests/test_api_logging.py tests/test_render_layout_core.py
 ```
 
 Uji waveform panjang dapat dijalankan dari PowerShell tanpa menyentuh volume pustaka.
 
 ```powershell
-Get-Content -Raw tests/editor/fixtures/long_source.py | docker run -i --rm --network none --pull never --memory=256m --memory-swap=256m --cpus=2 osc-backend:editor-v3 python -B -
+Get-Content -Raw tests/editor/fixtures/long_source.py | docker run -i --rm --network none --pull never --memory=256m --memory-swap=256m --cpus=2 osc-backend:editor-v4 python -B -
 ```

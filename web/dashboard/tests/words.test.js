@@ -64,3 +64,27 @@ test('crop keeps aspect at all corners, facecam can touch edges',()=>{
   assert.deepEqual(drag([0,0,100,80],null,400,600,[320,180]),[220,100,100,80])
   assert.equal(parseBox('221:100:100:80',[320,180]),null)
 })
+
+import { moveLayer, reorder, introFrames, defaults } from '../src/editor/composition.js'
+
+test('drag, trim and reorder inserts without changing the source layer',()=>{
+  const item={first:15,stop:45,offset:2}
+  assert.deepEqual(moveLayer(item,undefined,90,60),{first:30,stop:60,offset:2})
+  assert.deepEqual(moveLayer(item,'start',-10,60),{first:13,stop:45,offset:0})
+  assert.equal(moveLayer(item,'start',5,60).offset,7)
+  assert.equal(moveLayer(item,'end',-100,60).stop,16)
+  assert.deepEqual(reorder(['a','b','c'],2,-1),['a','c','b'])
+  assert.equal(item.first,15)
+})
+
+test('intro includes the last flash and half-second narration tail',()=>{
+  const initial={source:{intro:60},info:{parts:[{kind:'voiceover',offset:1500}]}}
+  const c=defaults(initial)
+  assert.deepEqual(introFrames(c,initial,[]),{hook:45,narration:15,total:60})
+  c.voice='song'
+  c.opening={mode:'v2',transition:'flash',frames:4,clips:[{first:40,stop:70},{first:1,stop:61}]}
+  assert.deepEqual(introFrames(c,initial,[{id:'song',duration:1001}]),{hook:98,narration:46,total:144})
+  c.opening.transition='none'
+  c.voice='off'
+  assert.equal(introFrames(c,initial,[]).total,90)
+})

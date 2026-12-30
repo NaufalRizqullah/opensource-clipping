@@ -9,8 +9,9 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import NamedTuple
 
-from . import render, store, timeline
+from clipping import hook_core, voiceover_core
 from clipping.gaming_split import Layout
+from . import library, render, store, timeline
 from .framing import geometry
 
 
@@ -148,23 +149,25 @@ def peak_window(clip, work, report, start, stop, pixels):
     return dict(peaks=peaks, gaps=gaps[:128], step=step, start=start//step*step)
 
 
-def program_key(cuts, framing=None):
+def program_key(cuts, framing=None, composition=None):
     data = [(cut.first, cut.stop) for cut in cuts or []]
     if framing:
         # Cut IDs select per-occurrence views even when two ranges coincide.
         data = ["framing-v1", data, [cut.id for cut in cuts or []], framing.model_dump()]
+    if composition:
+        data = ["mix-v1", data, composition.model_dump(exclude={"script"})]
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
-def program_path(clip, cuts, framing=None):
-    return store.clip_dir(clip["id"]) / "program" / (program_key(cuts, framing)+".mp4")
+def program_path(clip, cuts, framing=None, composition=None):
+    return store.clip_dir(clip["id"]) / "program" / (program_key(cuts, framing, composition)+".mp4")
 
 
 class Piece(NamedTuple):
     kind: str
     start: int
     count: int
-    audio: str
+    audio: str | None
     audio_start: int
     layout: Layout | None
 
@@ -254,26 +257,42 @@ def _batch(paths, parts, dest, width, height, audio, preview, report, intermedia
 
     def add(kind, start, count):
         nonlocal inputs
-        args.extend([*render.INPUT, "-threads", "1", "-ss", f"{start/30:.9f}",
+        options = render.INPUT if kind in ("master","source") else library.AUDIO_INPUT
+        args.extend([*options, "-threads", "1", "-ss", f"{start/30:.9f}",
                      "-t", f"{count/30+.25:.9f}", "-i", str(paths[kind])])
         inputs += 1
         return inputs-1
 
     for i, (kind, start, count, mix, audio_start, layout) in enumerate(parts):
-        video = add(kind, start, count)
-        if "shots" in info:
+        if kind in ("flash","glitch"):
+            color = hook_core.FLASH_COLOR if kind=="flash" else hook_core.GLITCH_COLOR
+            effect = ","+hook_core.glitch_filter() if kind=="glitch" else ""
+            graph.append(f"color=c={color}:s={width}x{height}:r=30,trim=end_frame={count}{effect},format=yuv420p[v{i}]")
+            pins.append(f"[v{i}]")
+            if audio:
+                graph.append(hook_core.transition_audio(count)+f",atrim=end_sample={count*1600}[a{i}]")
+                pins.append(f"[a{i}]")
+            continue
+        video = add("master" if kind=="hold" else kind,start,1 if kind=="hold" else count)
+        if "shots" in info or "pieces" in info:
             transform = _picture(layout, info["width"], info["height"], i)
             if preview:
                 transform += f",scale={width}:{height}"
         else:
             transform = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
-        graph.append(f"[{video}:v:0]fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=1,"
+        freeze = "trim=end_frame=1," if kind=="hold" else ""
+        graph.append(f"[{video}:v:0]fps=30:start_time=0,{freeze}tpad=stop_mode=clone:stop_duration={count/30+1},"
                      f"trim=end_frame={count},setpts=N/30/TB,{transform},setsar=1,format=yuv420p[v{i}]")
         pins.append(f"[v{i}]")
         if audio:
-            sound = video if (mix,audio_start) == (kind,start) else add(mix,audio_start,count)
-            graph.append(f"[{sound}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,"
-                         f"apad,atrim=end_sample={count*1600},asetpts=N/SR/TB[a{i}]")
+            if mix is None:
+                graph.append(f"anullsrc=r=48000:cl=stereo,atrim=end_sample={count*1600}[a{i}]")
+            else:
+                sound = video if (mix,audio_start) == (kind,start) else add(mix,audio_start,count)
+                filters = voiceover_core.narration_filter(count) if mix not in ("master","source") else (
+                    f"aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,"
+                    f"apad,atrim=end_sample={count*1600},asetpts=N/SR/TB")
+                graph.append(f"[{sound}:a:0]{filters}[a{i}]")
             pins.append(f"[a{i}]")
     graph.append("".join(pins)+f"concat=n={len(parts)}:v=1:a={int(audio)}[v]"+("[a]" if audio else ""))
     args += ["-filter_complex_threads","2","-filter_complex",";".join(graph),"-map","[v]"]
@@ -285,8 +304,11 @@ def _batch(paths, parts, dest, width, height, audio, preview, report, intermedia
     render.execute([*args,str(dest)],dest.parent,timeline.millis(sum(p[2] for p in parts)),report)
 
 
-def compose(clip, cuts, dest, preview, report, framing=None):
-    info = timeline.program_info(clip,cuts,framing)
+def compose(clip, cuts, dest, preview, report, framing=None, composition=None):
+    info = timeline.program_info(clip,cuts,framing,composition)
+    if composition:
+        from .mix import assemble
+        return assemble(info,composition,dest,preview,report)
     master = store.clip_dir(clip["id"]) / "master.mp4"
     paths = {"master":master}
     # Only the immutable master clock can locate a late slice of a shortened result.
@@ -323,17 +345,18 @@ def compose(clip, cuts, dest, preview, report, framing=None):
         raise ValueError("Periksa durasi atau stream hasil potongan.")
 
 
-def proxy(clip, work, report, cuts, framing=None):
-    info = timeline.program_info(clip, cuts, framing)
-    target = program_path(clip,cuts,framing)
+def proxy(clip, work, report, cuts, framing=None, composition=None):
+    info = timeline.program_info(clip, cuts, framing, composition)
+    target = program_path(clip,cuts,framing,composition)
     if not target.is_file():
         target.parent.mkdir(exist_ok=True)
         result = work / "program.mp4"
-        compose(clip,cuts,result,True,report,framing)
+        compose(clip,cuts,result,True,report,framing,composition)
         report(99)
         os.replace(result,target)
     target.touch()
     for old in sorted(target.parent.glob("*.mp4"),key=lambda p:p.stat().st_mtime,reverse=True)[8:]:
         old.unlink(missing_ok=True)
     return {"id":target.stem, "width":info["width"], "height":info["height"],
+            "duration":info["duration"], "audio":info.get("audio"),
             "layouts":{key:geometry(view) for key,view in info.get("layouts",{}).items()}}

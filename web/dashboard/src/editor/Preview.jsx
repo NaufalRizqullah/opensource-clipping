@@ -86,7 +86,7 @@ export default function Preview({base, draft, fonts, info, videoRef, time, setTi
   const [paused, setPaused] = useState(true)
   const [muted, setMuted] = useState(false)
   const {frame, fallback, error} = useSubtitles(program.stale ? null : video, base, draft, fonts, info, paused, time,
-    program.stale && !!draft.framing)
+    program.stale && !!draft.framing && !draft.composition)
   useEffect(() => {if (program.stale) videoRef.current?.pause()},[program.stale,videoRef])
   useEffect(() => {
     if (paused) return

@@ -14,7 +14,7 @@ function fixture(audio) {
   const video = 'ffmpeg -loglevel error -f lavfi -i color=c=0x345572:s=360x640:d=6:r=30 ' +
     sound + ' -c:v libx264 -pix_fmt yuv420p /tmp/video.mp4 && cat /tmp/video.mp4'
   return execFileSync('docker', ['run','--rm','--network','none','--pull','never',
-    'osc-backend:editor-v3','sh','-c',video])
+    'osc-backend:editor-v4','sh','-c',video])
 }
 
 async function openLocal(page, captions) {
@@ -276,7 +276,7 @@ test('mobile trim, extend without audio, drag waveform, add, delete range and re
 
 test('MKV proxy, keyboard In/Out, silence from real audio and gap restoration', async ({page})=>{
   const buffer = execFileSync('docker',['run','--rm','--pull','never','--network','none',
-    'osc-backend:editor-v3','sh','-c',
+    'osc-backend:editor-v4','sh','-c',
     'ffmpeg -v error -f lavfi -i testsrc2=s=320x180:d=6:r=30 -f lavfi -i sine=frequency=450:duration=6 '+
     '-af "volume=0:enable=\'between(t,2,3.2)\'" -c:a aac -c:v libx264 /tmp/a.mkv && cat /tmp/a.mkv'])
   await page.goto(base+'/new')
@@ -409,4 +409,109 @@ test('mobile gaming split, offline fallback, validation, real program, thumbnail
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   expect(errors).toEqual([])
   expect(external).toEqual([])
+})
+
+test('composition offline: hook order, title, drag insert, music, narration, audition and version', async ({page,request})=>{
+  test.setTimeout(180000)
+  const external=[],errors=[]
+  page.on('pageerror',err=>errors.push(err.message))
+  await page.route('**/*',r=>{
+    const url=r.request().url()
+    if (url.startsWith('http') && !url.startsWith(base+'/')) {external.push(url);return r.abort()}
+    return r.continue()
+  })
+  const api=await openLocal(page,true)
+  const read=async()=> (await (await request.get(api+'/editor')).json())
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const apply=async()=>{
+    await button('Terapkan komposisi').click()
+    await expect(page.getByText('Tersimpan',{exact:true})).toBeVisible({timeout:15000})
+    await expect(page.locator('.cut-stale')).toHaveCount(0,{timeout:40000})
+  }
+  const hashOriginal=hash(await (await request.get(api+'/media/original')).body())
+  await button('Komposisi').click()
+  await page.getByLabel('Judul di video').fill('Siap bermain?')
+  await page.getByLabel('Mode hook').selectOption('v2')
+  await page.getByTitle('Turun',{exact:true}).first().click()
+  await page.getByLabel('Panjang transisi').fill('6')
+  await page.getByLabel('Salin koreksi isi').check()
+  await button('B-roll').click()
+  await page.getByLabel('Unggah video sisipan').setInputFiles({name:'sisipan.mp4',mimeType:'video/mp4',buffer:fixture(false)})
+  await button('Tambah B-roll').click()
+  await expect(page.getByLabel('Senyapkan sisipan')).toBeChecked()
+  const bar=await page.locator('.mix-bar').boundingBox()
+  await page.mouse.move(bar.x+bar.width/4,bar.y+12)
+  await page.mouse.down()
+  await page.mouse.move(bar.x+bar.width/2,bar.y+12,{steps:8})
+  await page.mouse.up()
+  await expect(page.getByLabel('Mulai 1',{exact:true})).not.toHaveValue('0')
+  await button('Audio').click()
+  const voice=execFileSync('docker',['run','--rm','--network','none','--pull','never','osc-backend:editor-v4','sh','-c',
+    'ffmpeg -v error -f lavfi -i sine=f=530:d=1:r=48000 /tmp/s.wav && cat /tmp/s.wav'])
+  await page.getByLabel('Unggah audio').setInputFiles({name:'narasi.wav',mimeType:'audio/wav',buffer:voice})
+  const voiceId=page.getByLabel('Suara narasi').locator('option').filter({hasText:'narasi.wav'})
+  await expect(voiceId).toHaveCount(1)
+  await page.getByLabel('Suara narasi').selectOption(await voiceId.getAttribute('value'))
+  await page.getByLabel('Subtitle narasi').fill('Mulai sekarang')
+  const tracks=await (await request.get(api+'/assets')).json()
+  if(tracks.tracks.length) {
+    await button('Acak lagu').click()
+    await expect(page.getByLabel('Mode musik')).toBeVisible({timeout:10000})
+  } else await page.getByLabel('Lagu aktif').selectOption(await voiceId.getAttribute('value'))
+  await page.getByLabel('Mode musik').selectOption('ducking')
+  await page.getByLabel('Mulai lagu').fill('0.2')
+  await apply()
+  const saved=(await read()).draft
+  expect(saved.composition.intro).toBe(177)
+  expect(saved.composition.opening.clips[0].first).toBe(60)
+  expect(saved.composition.overlays[0].first).toBeGreaterThan(0)
+  expect(saved.words.some(w=>w.text==='sekarang')).toBeTruthy()
+  expect(saved.headline.text).toBe('Siap bermain?')
+  const ass=await (await request.post(api+'/preview-ass',{data:saved})).text()
+  expect(ass).toContain('Dialogue: 1,0:00:00.00,0:00:03.00')
+  expect(ass.replaceAll('\\N',' ')).toContain('Siap bermain?')
+  await button('Dengar 6 detik').click()
+  await expect(button('Hentikan uji')).toBeVisible()
+  await expect(button('Dengar 6 detik')).toBeVisible({timeout:15000})
+  await button('Ekspor MP4').click()
+  await expect(page.getByText('Unduh versi ini')).toBeVisible({timeout:45000})
+  expect(hash(await (await request.get(api+'/media/original')).body())).toBe(hashOriginal)
+  await page.reload()
+  await button('Komposisi').click()
+  await page.getByRole('combobox',{name:'Transisi',exact:true}).selectOption('glitch')
+  await button('Audio').click()
+  await page.getByLabel('Suara narasi').selectOption('original')
+  await page.getByLabel('Lagu aktif').selectOption('original')
+  await apply()
+  const next=(await read()).draft
+  expect(next.composition.intro).toBe(132)
+  expect(next.words.some(w=>w.text==='sekarang')).toBeFalsy()
+  await button('Riwayat').click()
+  const restored=page.waitForResponse(r=>r.url().startsWith(api+'/versions/') && r.url().endsWith('/restore'))
+  await page.getByText('Pulihkan ke draf').last().click()
+  expect((await restored).ok()).toBeTruthy()
+  await expect(page.locator('main.ed')).toHaveAttribute('data-tab','Subtitle')
+  await expect(page.getByLabel('Tambah teks')).toBeVisible()
+  expect((await read()).draft.composition).toEqual(saved.composition)
+  console.log('Composition test',api)
+  expect(errors).toEqual([])
+  expect(external).toEqual([])
+})
+
+test('mobile composition: silent source, v1 validation, title and discard',async ({page,request})=>{
+  await page.setViewportSize({width:390,height:844})
+  const api=await openLocal(page,false)
+  await page.getByText('Komposisi',{exact:true}).click()
+  await page.getByLabel('Mode hook').selectOption('v1')
+  await page.getByLabel('Akhir 1',{exact:true}).fill('0.5')
+  await page.getByText('Terapkan komposisi').click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByText('Batalkan',{exact:true}).click()
+  await page.getByLabel('Mode hook').selectOption('v1')
+  await page.getByLabel('Judul di video').fill('Di perangkat ini')
+  await page.getByText('Terapkan komposisi').click()
+  await expect(page.getByText('Tersimpan',{exact:true})).toBeVisible()
+  await expect(page.locator('.cut-stale')).toHaveCount(0,{timeout:30000})
+  expect((await (await request.get(api+'/editor')).json()).draft.composition.intro).toBe(90)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

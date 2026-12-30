@@ -120,7 +120,7 @@ def get(job_id, clip_id):
 
 def save(clip, version, draft: Draft, parent=None):
     from .timeline import program_info
-    draft.validate_time(program_info(clip, draft.cuts, draft.framing)["duration"])
+    draft.validate_time(program_info(clip, draft.cuts, draft.framing, draft.composition)["duration"])
     with db(True) as con:
         changed = con.execute("UPDATE clips SET draft=?,version=version+1,parent=coalesce(?,parent) "
                               "WHERE id=? AND version=?",

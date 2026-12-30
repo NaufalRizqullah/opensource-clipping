@@ -239,6 +239,8 @@ Daftarkan router hanya saat `OSC_WEB_EDITOR=1`. Prefix klip adalah `/api/jobs/{j
 
 ## Tahap 4 — Hook, B-roll, musik dan audio
 
+**Implementasi web · editor-v4** — [Panduan Komposisi](../web-editor-offline.md#tahap-4--komposisi), [tes media](../../tests/test_web_composition.py) dan [tes browser](../../web/dashboard/tests/editor.spec.js). API menyimpan aset per klip di volume editor. [Susunan](../../web/api/editor/arrange.py) memakai jam program 30 fps dan [mixer](../../web/api/editor/mix.py) merender pratinjau serta ekspor dengan FFmpeg lokal. Transisi memakai generator lokal dan aturan frame dari `hook_core`. Posisi sisipan mengikuti `broll_core.Placement` dengan dukungan urutan ulang. Profil offline cukup memakai CPU tanpa model. Koleksi MP3 dipasang secara baca-saja dan bersifat opsional.
+
 **Prasyarat** · Simpan bahan terpisah dan keputusan aktual sejak tahap 1. **Hasil** · Pengguna dapat mengganti susunan pembuka, footage sisipan dan campuran suara dalam satu revisi tanpa memanggil API eksternal.
 
 ### 4A. Pembuka

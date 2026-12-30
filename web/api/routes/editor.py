@@ -1,20 +1,21 @@
 """Offline web editor. Each media handle must belong to the job in the route."""
 import asyncio
+from typing import Literal
 import re
 import shutil
 from pathlib import Path
 from contextlib import closing, contextmanager
 from threading import BoundedSemaphore
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import Field
 
 from .. import store as jobs, worker
 from ..config_adapter import resolve_upload_path
 from ..editor import offline, render, store, tasks, timeline, media as program
-from ..editor.captions import Cut, Draft, Strict, compile_ass, fonts, fonts_dir
-from ..editor import detection
+from ..editor.captions import Composition, Cut, Draft, Strict, compile_ass, fonts, fonts_dir
+from ..editor import arrange, detection, library
 from ..editor.framing import Framing
 from .files import UPLOAD_DIR, _output_path
 
@@ -49,6 +50,18 @@ class Sequence(Strict):
 class Program(Strict):
     cuts: list[Cut] | None = Field(default=None,min_length=1,max_length=128)
     framing: Framing | None = None
+    composition: Composition | None = None
+
+
+class Revise(Strict):
+    draft: Draft
+    composition: Composition
+    link: bool = False
+
+
+class Music(Strict):
+    mood: str = Field(default="chill",max_length=24)
+    track: str | None = Field(default=None,pattern=r"^[a-f0-9]{64}$")
 
 
 class Detect(Strict):
@@ -99,7 +112,7 @@ def master(clip):
 @router.get("/editor/ready")
 def ready():
     return {"ready": _ready, "offline": offline(), "fonts": fonts(), "schema_version": 1,
-            "capabilities": {"import_srt": True, "frame_preview": True, "recut": True, "reframe": True,
+            "capabilities": {"import_srt": True, "frame_preview": True, "recut": True, "reframe": True, "composition": True,
                              "detector": detection.available(),
                              "generation": not offline()}}
 
@@ -150,7 +163,7 @@ async def prepare(job_id: str, rank: int):
                 try:
                     await asyncio.to_thread(shutil.copyfile, path, target)
                     request = Import(upload_id=store.remember_upload(name))
-                    return {"id": tasks.start_import(name, request)}
+                    return {"id": tasks.start_import(name, request, final_mix=True)}
                 finally:
                     store.preparing.discard(job_id)
     raise HTTPException(404, "Video asli tidak tersedia.")
@@ -162,6 +175,12 @@ def read(clip=Depends(scope)):
                                         "layout", "split", "camera_switch")
             if k in clip["info"]}
     info.update(detector=detection.available(), overlays=bool(clip["info"].get("overlays")))
+    raw = clip["info"]
+    info.update(mixed=bool(raw.get("bgm") or raw.get("final_mix")),final_mix=bool(raw.get("final_mix")),
+                song_asset=raw.get("song_asset"),voice_asset=raw.get("voice_asset"),
+                music_mode=raw.get("music_mode","ducking"),music_volume=raw.get("music_volume",25),
+                inserts=[dict(asset=o.get("asset"),first=round((o.get("start") or 0)*30),
+                              stop=round((o.get("end") or 0)*30)) for o in raw.get("overlays",[])])
     return {"info": info, "draft": clip["draft"], "version": clip["version"],
             "source": timeline.describe(clip),
             "active": clip["active"], "versions": store.history(clip["id"]),
@@ -182,13 +201,13 @@ def media(asset_id: str, download: bool = False, clip=Depends(scope)):
 @clips.post("/preview-ass")
 def preview_ass(draft: Draft, clip=Depends(scope)):
     with validate():
-        return Response(compile_ass(draft,timeline.program_info(clip,draft.cuts,draft.framing)), media_type="text/plain")
+        return Response(compile_ass(draft,timeline.program_info(clip,draft.cuts,draft.framing,draft.composition)), media_type="text/plain")
 
 
 @clips.post("/preview-frame")
 def preview_frame(draft: Draft, ms: int, clip=Depends(scope)):
     with validate():
-        info = timeline.program_info(clip,draft.cuts,draft.framing)
+        info = timeline.program_info(clip,draft.cuts,draft.framing,draft.composition)
     if not 0 <= ms < info["duration"]:
         raise HTTPException(422)
     if not _preview_slots.acquire(blocking=False):
@@ -196,10 +215,11 @@ def preview_frame(draft: Draft, ms: int, clip=Depends(scope)):
     try:
         with validate():
             ass = compile_ass(draft,info)
-            if draft.framing:
+            if draft.framing and not draft.composition:
                 image = program.still(clip,draft.cuts,info,ass,ms)
             else:
-                path = program.program_path(clip,draft.cuts) if draft.cuts else master(clip)
+                path = (program.program_path(clip,draft.cuts,draft.framing,draft.composition)
+                        if draft.cuts or draft.composition else master(clip))
                 if not path.is_file():
                     raise HTTPException(409, "Pratinjau belum diperbarui.")
                 image = render.preview(path,ass,ms)
@@ -224,7 +244,7 @@ async def export(request: Export, clip=Depends(scope)):
         path = master(clip)
         if not request.retry:
             draft = Draft.model_validate(clip["draft"])
-            timeline.program_info(clip,draft.cuts,draft.framing)
+            timeline.program_info(clip,draft.cuts,draft.framing,draft.composition)
         render.require_space(path.parent, path.stat().st_size * 2)
         eid, fresh = store.queue(clip["id"], request.version, request.key, request.retry)
         if fresh:
@@ -324,13 +344,36 @@ async def detect(data: Detect, request: Request, clip=Depends(scope)):
         return await tasks.interactive(request,clip,detection.detect,data.cut,data.gaming)
 
 
+@clips.get("/assets")
+def assets(clip=Depends(scope)):
+    return library.catalog(clip["id"])
+
+
+@clips.post("/assets")
+def upload_asset(file: UploadFile, kind: Literal["video","audio"], clip=Depends(scope)):
+    with validate():
+        return library.save(clip["id"],file.file,file.filename,kind)
+
+
+@clips.post("/music")
+def music(data: Music,clip=Depends(scope)):
+    with validate():
+        return library.select(clip["id"],data.mood,data.track)
+
+
+@clips.post("/composition")
+def revise(data: Revise,clip=Depends(scope)):
+    with validate():
+        return arrange.revise(clip,data.draft,data.composition,data.link)
+
+
 @clips.post("/program")
 async def prepare_program(data: Program, request: Request, clip=Depends(scope)):
     with validate():
         master(clip)
-        if not data.cuts and not data.framing:
+        if not data.cuts and not data.framing and not data.composition:
             raise ValueError("Pilih bagian atau bingkai.")
-        return await tasks.interactive(request,clip,program.proxy,data.cuts,data.framing)
+        return await tasks.interactive(request,clip,program.proxy,data.cuts,data.framing,data.composition)
 
 
 @clips.get("/program/{key}")

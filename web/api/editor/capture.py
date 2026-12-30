@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from clipping import trim_core
-from . import render, store
+from . import library, render, store
 from .captions import Draft, Style, Word, compile_ass
 
 log = logging.getLogger(__name__)
@@ -120,7 +120,8 @@ class Capture:
         except Exception as exc:
             log.warning("Running original pipeline without editor capture (%s)", type(exc).__name__)
 
-    def finalize(self, cfg, manifest, output, parts, *, voice_segments, overlays, bgm, speakers, split, **timing):
+    def finalize(self, cfg, manifest, output, parts, *, voice_segments, overlays, bgm, speakers, split,
+                 voice_file=None, **timing):
         dest = Path(output)
         rank = manifest["rank"]
         clip_id = store.uid()
@@ -153,11 +154,30 @@ class Capture:
                                 effective_top_ratio=manifest.get("effective_top_ratio")),
                     speakers=[{k:s[k] for k in ("start","end","speaker") if k in s} for s in (speakers or [])],
                     bgm=render.fingerprint(Path(bgm)) if bgm else None, overlays=[])
+        # Persist the chosen song, narration and used footage before scratch cleanup.
+        # The verified generation source is the pre-mix speech stem.
+        def retain(file, kind):
+            if file:
+                try:
+                    return library.capture(clip_id,file,kind)["id"]
+                except (OSError, ValueError):
+                    log.warning("Editor stem unavailable, retaining original mix")
+            return None
+
+        info.update(song_asset=retain(bgm,"audio"),voice_asset=retain(voice_file,"audio"),
+                    music_mode=getattr(cfg,"bgm_mode","ducking"),
+                    music_volume=round(100*getattr(cfg,"bgm_base_volume",.25)))
+        seen = set()
         for item in overlays:
             file = Path(item.get("filepath", ""))
-            if file.is_file():
-                info["overlays"].append(dict(hash=render.fingerprint(file), start=item.get("start_time"),
-                                             end=item.get("end_time")))
+            start, end = item["start_time"], item["end_time"]
+            key = (file,start,end)
+            if key in seen or not any(p["kind"]=="main" and p["start"]<ms(end) and p["end"]>ms(start)
+                                      for p in program):
+                continue
+            seen.add(key)
+            info["overlays"].append(dict(asset=retain(file,"video"), start=start, end=end,
+                                         hash=render.fingerprint(file) if file.is_file() else None))
         style = Style(preset=cfg.gaya_font_aktif, enabled=not cfg.no_subs, karaoke=cfg.use_karaoke_effect,
                       words_per_group=cfg.max_kata_per_subtitle)
         draft = Draft(style=style, words=project(program, info["duration"], self.words, transcript(voice_segments)))

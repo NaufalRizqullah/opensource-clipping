@@ -59,14 +59,15 @@ export default function FramePanel({base,source,initial,data,time,seek,pause,pro
   const [message,setMessage] = useState('')
   const scan = useRef()
   const original = initial.info
-  const unavailable = !source.available || original.overlays || (source.media.rotation || 0)%90
+  const baked = original.overlays && !draft.composition?.overlays
+  const unavailable = !source.available || baked || (source.media.rotation || 0)%90
   const reset = () => {pause();edit({...draft,framing:null});setMessage('')}
   const cancel = () => {scan.current?.abort();setScanning(false)}
   useEffect(()=>()=>scan.current?.abort(),[draft,part.id])
   useEffect(()=>{setScanning(false);setMessage('')},[part.id,draft])
   if (unavailable) return <div className="frame-unavailable">
     <p>{!source.available ? 'Hubungkan video asli di Potongan untuk mengganti bingkai.' :
-      original.overlays ? 'B-roll menyatu dengan master. Bingkai asli dipertahankan agar overlay tetap utuh.' :
+      baked ? 'Buka Komposisi → B-roll dan terapkan lapisan terpisah sebelum mengganti bingkai.' :
         'Rotasi sumber tidak didukung. Gunakan video dengan rotasi kelipatan 90°.'}</p>
     {draft.framing && <button onClick={reset}>Pulihkan bingkai asli</button>}{children}
   </div>

@@ -6,13 +6,14 @@ export default function useProgram(base, draft, initial) {
   const [proxy, setProxy] = useState(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const {cuts,framing} = draft
+  const {cuts,framing,composition} = draft
   const latest = useRef(null)
-  latest.current = cuts || framing ? {cuts,framing} : null
+  latest.current = cuts || framing || composition ? {cuts,framing,composition} : null
   const key = JSON.stringify(latest.current)
   const info = {...initial.info}
-  if (cuts) info.duration = ms(initial.source.intro+cuts.reduce((n,c)=>n+length(c),0))
-  if (framing && proxy?.key === key) Object.assign(info,{width:proxy.width,height:proxy.height})
+  if (cuts) info.duration = ms((composition?.intro ?? initial.source.intro)+cuts.reduce((n,c)=>n+length(c),0))
+  else if (composition) info.duration += ms(composition.intro-initial.source.intro)
+  if (proxy?.key === key) Object.assign(info,{width:proxy.width,height:proxy.height,duration:proxy.duration,audio:proxy.audio})
   useEffect(() => {
     setError('')
     if (!latest.current) return

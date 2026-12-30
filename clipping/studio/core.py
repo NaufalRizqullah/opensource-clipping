@@ -1133,6 +1133,7 @@ def proses_klip(
                     cfg, manifest_item, out_vid, parts, hook=h_ts, voice=vo_ts, main=m_ts,
                     hook_bounds=(h_start, h_end), hook_spans=hook_spans, custom_hook=bool(custom_hook),
                     voice_segments=(vo_data or {}).get("segments", []),
+                    voice_file=(vo_data or {}).get("audio_path") if vo_ts else None,
                     bounds=(m_start, m_end), spans=spans, bgm=file_bgm,
                     overlays=applied_overlays if spans else broll_aktif,
                     speakers=diarization_data, split=use_split,

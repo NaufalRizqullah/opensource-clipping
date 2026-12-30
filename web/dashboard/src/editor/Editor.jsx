@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Captions, Check, Crop, Download, History, Redo2, RotateCcw, Scissors, Undo2, X } from 'lucide-react'
+import { ArrowLeft, Captions, Check, Crop, Download, History, Layers, Redo2, RotateCcw, Scissors, Undo2, X } from 'lucide-react'
 import { request } from './http'
 import useDraft from './useDraft'
 import Preview from './Preview'
@@ -8,6 +8,7 @@ import Transcript from './Transcript'
 import StylePanel from './StylePanel'
 import CutPanel from './CutPanel'
 import FramePanel from './FramePanel'
+import CompositionPanel from './CompositionPanel'
 import useProgram from './useProgram'
 
 const processing = item => ['queued','running','verifying'].includes(item.status)
@@ -22,7 +23,10 @@ function Workspace({base, initial, fonts, jobId}) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [invalidFrame, invalid] = useState(false)
-  const [source, setSource] = useState(initial.source)
+  const [media, setSource] = useState(initial.source)
+  const source = draft.composition ? {...media,intro:draft.composition.intro} : media
+  const [pending,setPending] = useState(false)
+  const composing = tab === 'Komposisi'
   const [view, setView] = useState(null)
   const video = useRef()
   const dialog = useRef()
@@ -49,7 +53,7 @@ function Workspace({base, initial, fonts, jobId}) {
     const onKey = e => {
       if (dialog.current?.open || e.target.closest('input, textarea, select, a')) return
       if (!cutting && e.code === 'Space' && !e.target.closest('button')) {e.preventDefault(); toggle()}
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if (!pending && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         if (e.shiftKey) data.redo()
         else data.undo()
@@ -83,20 +87,25 @@ function Workspace({base, initial, fonts, jobId}) {
   const preview = <Preview key={program.src} {...{base,draft,fonts,info,time,setTime,seek,toggle,program}} videoRef={video}/>
   return <main className="ed" data-tab={tab}>
     <header className="ed-row">
-      <Link to={'/job/' + jobId} aria-label="Kembali ke klip"><ArrowLeft size={19}/></Link>
+      <Link to={'/job/' + jobId} aria-label="Kembali ke klip" aria-disabled={pending}
+        title={pending ? 'Terapkan atau batalkan perubahan komposisi dahulu' : 'Kembali ke klip'}
+        onClick={e=>{if (pending) e.preventDefault()}}><ArrowLeft size={19}/></Link>
       <div className="ed-title"><strong>Edit klip</strong><small>{info.width} × {info.height} · MP4</small></div>
-      <button className="ed-mode" disabled={busy || !source?.baseline?.length} aria-pressed={cutting} onClick={() => {pause();setTab(cutting ? 'Subtitle' : 'Potongan')}}>
+      <button className="ed-mode" disabled={pending || busy || !source?.baseline?.length} aria-pressed={cutting} onClick={() => {pause();setTab(cutting ? 'Subtitle' : 'Potongan')}}>
         {cutting ? <><Captions/> Subtitle</> : <><Scissors/> Potongan</>}
       </button>
-      <button className="ed-mode" disabled={busy || !source?.baseline?.length} aria-pressed={framing}
+      <button className="ed-mode" disabled={pending || busy || !source?.baseline?.length} aria-pressed={framing}
         onClick={() => {pause();setTab(framing ? 'Subtitle' : 'Bingkai')}}>
         {framing ? <><Captions/> Subtitle</> : <><Crop/> Bingkai</>}
       </button>
-      <button title="Urungkan" disabled={!data.canUndo} onClick={data.undo}><Undo2/></button>
-      <button title="Ulangi" disabled={!data.canRedo} onClick={data.redo}><Redo2/></button>
-      <span className="ed-row ed-status">{data.status === 'Tersimpan' && <Check size={15}/>}{data.status}</span>
-      <button className="ed-history-btn" aria-pressed={tab === 'Riwayat'} onClick={() => setTab(tab === 'Riwayat' ? 'Tampilan' : 'Riwayat')}><History/> Riwayat</button>
-      <button className="ed-primary" disabled={!!task || busy || !!data.error || invalidFrame} onClick={() => exportVideo()}>
+      <button className="ed-mode" disabled={busy || pending} aria-pressed={composing} onClick={()=>{pause();setTab(composing?'Subtitle':'Komposisi')}}>
+        {composing ? <><Captions/> Subtitle</> : <><Layers/> Komposisi</>}
+      </button>
+      <button title="Urungkan" disabled={pending || !data.canUndo} onClick={data.undo}><Undo2/></button>
+      <button title="Ulangi" disabled={pending || !data.canRedo} onClick={data.redo}><Redo2/></button>
+      <span className="ed-row ed-status">{!pending && data.status === 'Tersimpan' && <Check size={15}/>}{pending?'Belum diterapkan':data.status}</span>
+      <button className="ed-history-btn" disabled={pending} aria-pressed={tab === 'Riwayat'} onClick={() => setTab(tab === 'Riwayat' ? 'Tampilan' : 'Riwayat')}><History/> Riwayat</button>
+      <button className="ed-primary" disabled={pending || !!task || busy || !!data.error || invalidFrame} onClick={() => exportVideo()}>
         <Download/>{task ? task.progress + '%' : 'Ekspor MP4'}</button>
     </header>
     {(data.error || error) && <div className="ed-row ed-warning" role="alert">{data.error?.message || error}
@@ -105,6 +114,7 @@ function Workspace({base, initial, fonts, jobId}) {
     </div>}
     {cutting ? <CutPanel {...{base,source,setSource,data,time,seek,toggle,video,program}}>{preview}</CutPanel> :
     framing ? <FramePanel {...{base,source,initial,data,time,seek,pause,program,invalid}}>{preview}</FramePanel> :
+    composing ? <CompositionPanel {...{base,source,initial,data,time,seek,pause,program,video,fonts,setPending}}>{preview}</CompositionPanel> :
     <div className="ed-grid">
       {preview}
       <nav className="ed-tabs">

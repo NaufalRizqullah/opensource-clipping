@@ -35,7 +35,7 @@ def detail(job_id, clip_id, title, info, filename):
                       metadata={"editor_id": clip_id, "manual": True})
 
 
-def _import(job_id, name, request):
+def _import(job_id, name, request, final_mix=False):
     def progress(value):
         if jobs.is_cancel_requested(job_id):
             raise render.Cancelled
@@ -68,7 +68,7 @@ def _import(job_id, name, request):
             folder = store.clip_dir(clip_id)
             master = work / "master.mp4"
             info = render.make_master(source, master, start, stop, lambda p: progress(int(p*.65)))
-            info.update(source_hash=render.fingerprint(source), source_media=media, parts=[
+            info.update(source_hash=render.fingerprint(source), source_media=media, final_mix=final_mix, parts=[
                 dict(id="main", kind="main", start=start, end=stop, offset=0)])
             for word in draft.words:
                 word.end = min(word.end, info["duration"])
@@ -112,9 +112,9 @@ def message(exc):
     return "Tidak dapat memproses media. Periksa format, waktu dan ketersediaan berkas."
 
 
-def start_import(name, request):
+def start_import(name, request, final_mix=False):
     job_id = jobs.create_job(upload_filename=name, source="local", config={"manual": True})
-    worker.schedule(job_id, _import, job_id, name, request)
+    worker.schedule(job_id, _import, job_id, name, request, final_mix)
     return job_id
 
 
@@ -134,22 +134,23 @@ def _export(clip, eid, cancelled):
         progress(0)
         item = store.task(clip["id"], eid)
         draft = Draft.model_validate_json(item["snapshot"])
-        info = timeline.program_info(clip,draft.cuts,draft.framing)
+        info = timeline.program_info(clip,draft.cuts,draft.framing,draft.composition)
         ass = compile_ass(draft,info)
         with workspace() as work:
             result = work / "result.mp4"
             master = folder / "master.mp4"
-            if draft.cuts or draft.framing:
-                key = media.program_key(draft.cuts,draft.framing)
+            if draft.cuts or draft.framing or draft.composition:
+                key = media.program_key(draft.cuts,draft.framing,draft.composition)
                 master = folder / ("clean-" + key + ".mp4")
                 if not master.exists():
-                    media.compose(clip,draft.cuts,work/"clean.mp4",False,lambda p:progress(p*6//10),draft.framing)
+                    media.compose(clip,draft.cuts,work/"clean.mp4",False,lambda p:progress(p*6//10),
+                                  draft.framing,draft.composition)
                     progress(60)
                     os.replace(work/"clean.mp4", master)
                     for old in folder.glob("clean-*.mp4"):
                         if old != master:
                             old.unlink(missing_ok=True)
-            render.render(master,result,ass,info,lambda p:progress(60+p*4//10 if draft.cuts or draft.framing else p))
+            render.render(master,result,ass,info,lambda p:progress(60+p*4//10 if draft.cuts or draft.framing or draft.composition else p))
             render.execute(["-i",str(result),"-frames:v","1","-vf",
                             "scale=240:240:force_original_aspect_ratio=decrease:force_divisible_by=2",
                             "-threads","1",str(work/"thumbnail.jpg")],work,1000,lambda _:progress(99))
