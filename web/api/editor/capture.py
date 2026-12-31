@@ -121,7 +121,7 @@ class Capture:
             log.warning("Running original pipeline without editor capture (%s)", type(exc).__name__)
 
     def finalize(self, cfg, manifest, output, parts, *, voice_segments, overlays, bgm, speakers, split,
-                 voice_file=None, **timing):
+                 voice_file=None, report=lambda _: None, **timing):
         dest = Path(output)
         rank = manifest["rank"]
         clip_id = store.uid()
@@ -186,7 +186,7 @@ class Capture:
         if "Dialogue:" in ass:
             with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
                 rendered = Path(tmp) / "initial.mp4"
-                render.render(master, rendered, ass, info)
+                render.render(master, rendered, ass, info, report)
                 shutil.copyfile(rendered, original)
                 os.replace(rendered, dest)
         else:

@@ -15,7 +15,8 @@ const processing = item => ['queued','running','verifying'].includes(item.status
 const labels = {succeeded:'Siap', failed:'Gagal', cancelled:'Dibatalkan', interrupted:'Terputus', queued:'Mengantre', verifying:'Memeriksa', running:'Merender'}
 
 function Workspace({base, initial, fonts, jobId}) {
-  const data = useDraft(base, initial)
+  const [pending,setPending] = useState(false)
+  const data = useDraft(base, initial, pending)
   const {draft, edit} = data
   const [time, setTime] = useState(0)
   const [tab, setTab] = useState('Subtitle')
@@ -25,20 +26,20 @@ function Workspace({base, initial, fonts, jobId}) {
   const [invalidFrame, invalid] = useState(false)
   const [media, setSource] = useState(initial.source)
   const source = draft.composition ? {...media,intro:draft.composition.intro} : media
-  const [pending,setPending] = useState(false)
   const composing = tab === 'Komposisi'
   const [view, setView] = useState(null)
   const video = useRef()
+  const [playTarget, requestPlay] = useState(null)
   const dialog = useRef()
   const task = versions.find(processing)
   const program = useProgram(base,draft,initial)
   const {info} = program
   const cutting = tab === 'Potongan'
   const framing = tab === 'Bingkai'
-  const pause = () => video.current?.pause()
+  const pause = () => {requestPlay(null); video.current?.pause()}
   const toggle = () => {
     if (!video.current || program.stale) return
-    if (video.current.paused) video.current.play().catch(() => {})
+    if (video.current.paused && video.current !== playTarget) requestPlay(video.current)
     else pause()
   }
   const seek = ms => {video.current.currentTime = ms/1000; setTime(ms)}
@@ -84,7 +85,7 @@ function Workspace({base, initial, fonts, jobId}) {
     })
   }
   const download = id => base + '/media/' + id + '?download=true'
-  const preview = <Preview key={program.src} {...{base,draft,fonts,info,time,setTime,seek,toggle,program}} videoRef={video}/>
+  const preview = <Preview key={program.src} {...{base,draft,fonts,info,time,setTime,seek,toggle,program,playTarget,requestPlay}} videoRef={video}/>
   return <main className="ed" data-tab={tab}>
     <header className="ed-row">
       <Link to={'/job/' + jobId} aria-label="Kembali ke klip" aria-disabled={pending}
@@ -112,9 +113,9 @@ function Workspace({base, initial, fonts, jobId}) {
       {data.error?.status === 409 ? <button onClick={() => window.location.reload()}>Muat ulang draf</button> :
         data.error ? <button onClick={() => run(data.flush)}>Simpan lagi</button> : <button onClick={() => setError('')}>Tutup</button>}
     </div>}
-    {cutting ? <CutPanel {...{base,source,setSource,data,time,seek,toggle,video,program}}>{preview}</CutPanel> :
-    framing ? <FramePanel {...{base,source,initial,data,time,seek,pause,program,invalid}}>{preview}</FramePanel> :
-    composing ? <CompositionPanel {...{base,source,initial,data,time,seek,pause,program,video,fonts,setPending}}>{preview}</CompositionPanel> :
+    {cutting ? <CutPanel {...{base,source,setSource,data,time,seek,toggle,video,program,requestPlay}}>{preview}</CutPanel> :
+    framing ? <FramePanel {...{base,source,initial,data,time,seek,pause,program,invalid,video}}>{preview}</FramePanel> :
+    composing ? <CompositionPanel {...{base,source,initial,data,time,seek,pause,program,video,fonts,setPending,requestPlay}}>{preview}</CompositionPanel> :
     <div className="ed-grid">
       {preview}
       <nav className="ed-tabs">

@@ -1,5 +1,5 @@
 services:
   backend:
-    image: osc-backend:editor-v4-vision
+    image: osc-backend:editor-v5-vision
     build:
       target: offline-vision

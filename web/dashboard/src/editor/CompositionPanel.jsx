@@ -9,7 +9,7 @@ import './composition.css'
 
 const tabs=[['Pembuka',Clapperboard],['B-roll',Film],['Audio',AudioLines]]
 
-export default function CompositionPanel({base,source,initial,data,time,seek,pause,program,video,fonts,setPending,children}) {
+export default function CompositionPanel({base,source,initial,data,time,seek,pause,program,video,fonts,setPending,requestPlay,children}) {
   const {draft,edit}=data
   const info=initial.info
   const original=draft.composition || defaults(initial)
@@ -39,9 +39,7 @@ export default function CompositionPanel({base,source,initial,data,time,seek,pau
   },[base])
   useEffect(()=>{
     setPending(changed || busy)
-    const warn=e=>{e.preventDefault();e.returnValue=''}
-    if (changed) window.addEventListener('beforeunload',warn)
-    return ()=>{setPending(false);window.removeEventListener('beforeunload',warn)}
+    return ()=>setPending(false)
   },[changed,busy,setPending])
   useEffect(()=>{
     if (until!=null && time>=until) {
@@ -108,7 +106,7 @@ export default function CompositionPanel({base,source,initial,data,time,seek,pau
     const start=time>=program.info.duration-100 ? 0 : time
     seek(start)
     setUntil(Math.min(program.info.duration-30,start+6000))
-    video.current.play().catch(()=>setUntil(null))
+    requestPlay(video.current)
   }
   const common={initial,info,source,work,update,locked,...library,upload}
   return <div className="mix-layout">

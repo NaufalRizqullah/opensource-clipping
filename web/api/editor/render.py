@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .captions import fonts_dir
+from .captions import fonts, fonts_dir
 
 INPUT = ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,avi,flv,mpegts"]
 ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
@@ -85,10 +85,15 @@ def execute(args, folder, duration, report=lambda _: None):
     report(96)
 
 
-def make_master(source, dest, start, stop, report):
+def make_master(source, dest, start, stop, report, *, layout=None):
+    vf = "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
+    if layout:
+        crop, width, height = layout
+        vf = (f"fps=30,crop={crop.width}:{crop.height}:{crop.x}:{crop.y}:exact=1,"
+              f"scale={width}:{height},setsar=1")
     execute([*INPUT, "-ss", str(start/1000), "-i", str(source), "-t", str((stop-start)/1000),
              "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-sn",
-             "-vf", "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1",
+             "-vf", vf,
              *ENCODE, "-c:a", "aac", "-ar", "48000", "-b:a", "192k", str(dest)],
             dest.parent, stop-start, report)
     return verify(dest, stop-start)
@@ -111,7 +116,10 @@ def subtitle_filter():
 
 def prepare(folder, ass):
     (folder / "captions.ass").write_text(ass, encoding="utf-8")
-    shutil.copytree(fonts_dir(), folder / "fonts", dirs_exist_ok=True)
+    dest = folder / "fonts"
+    dest.mkdir(exist_ok=True)
+    for name in {name for pair in fonts().values() for name in pair}:
+        shutil.copyfile(fonts_dir() / name, dest / name)
 
 
 def render(master, dest, ass, info, report=lambda _: None):

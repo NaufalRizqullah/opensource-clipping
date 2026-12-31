@@ -93,6 +93,12 @@ if editor.enabled():
 if editor.offline():
     from fastapi.responses import JSONResponse
 
+    if not editor.enabled():
+        @app.get("/api/editor/ready")
+        def offline_library():
+            from .editor.diagnostics import status
+            return status(False)
+
     @app.middleware("http")
     async def local_only(request: Request, call_next):
         origin = request.headers.get("origin")
@@ -100,6 +106,14 @@ if editor.offline():
             return JSONResponse({"detail": "Gunakan dashboard lokal."}, status_code=403)
         if request.url.path.startswith(("/api/settings", "/api/shutdown")):
             return JSONResponse({"detail": "Tidak tersedia pada mode offline."}, status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not editor.enabled():
+            return JSONResponse({"detail": "Editor nonaktif. Pustaka hanya dapat dibaca."}, status_code=403)
+        if request.url.path == "/api/ready":
+            if not editor.enabled():
+                return JSONResponse({"ready": True, "offline": True, "mode": "library"})
+            from .routes.editor import ready
+            data = await asyncio.to_thread(ready)
+            return JSONResponse(data, status_code=200 if data["ready"] else 503)
         return await call_next(request)
 
 

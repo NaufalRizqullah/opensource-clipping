@@ -4,3 +4,10 @@ test-results
 playwright-report
 .env*
 .git
+.cache
+*.pem
+*.key
+*.mp4
+*.mp3
+*.tar
+*.log

@@ -64,11 +64,21 @@
 .ed-style select {width:auto}
 .ed-preview {grid-area:1/2; display:flex; flex-direction:column; align-items:center; min-width:0; padding:20px 24px; gap:16px}
 .ed-shot {min-height:0; width:100%; flex:1; display:grid; place-items:center; grid-template:100% / 100%; container-type:size}
-.ed-video {position:relative; border-radius:9px; overflow:hidden; box-shadow:0 8px 36px #0008}
+.ed-video {position:relative; isolation:isolate; border-radius:9px; overflow:hidden; box-shadow:0 8px 36px #0008}
+.ed-captions {position:absolute; inset:0; margin:auto; width:min(100cqw,calc(100cqh * var(--ratio))); height:min(100cqh,calc(100cqw / var(--ratio))); pointer-events:none; overflow:hidden; container-type:size}
+.ed-captions .ed-glyphs {position:absolute; max-width:none; background:transparent !important}
+.ed-captions .ed-cue {position:absolute; transform:translate(-50%,-50%); width:max-content; max-width:92%; text-align:center; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.15; font-weight:700; paint-order:stroke fill}
 .ed-video video {display:block; max-width:100cqw; max-height:100cqh; width:100cqw; height:100cqh; object-fit:contain; background:#0d0d14}
-.ed-video img {position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none}
+.ed-video .ed-frame {position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; background:#0d0d14}
 .ed-transport {width:100%; max-width:780px; font:12px var(--font-mono)}
 .ed-transport .ed-row {justify-content:space-between}
+.ed-transport .ed-preview-actions {gap:5px}
+.ed-preview-actions button {white-space:nowrap}
+@media(max-width:430px){
+  .ed-transport .ed-row {gap:4px}
+  .ed-transport .ed-row button {padding:6px}
+  .ed-transport .ed-row span, .ed-transport .ed-row small {font-size:11px}
+}
 .ed-transport input[type=range] {margin-top:14px}
 .ed-track {border-radius:3px; position:relative; height:18px; background:#232330; overflow:hidden; margin-top:5px}
 .ed-track i {position:absolute; height:100%; background:#63519b; border-right:2px solid #232330}

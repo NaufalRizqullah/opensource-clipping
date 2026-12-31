@@ -68,16 +68,21 @@ def placements(layer, sequence, intro, total):
     if layer.anchor != "source":
         span = span.shifted(intro if layer.anchor=="body" else 0)
         return [(span.first,min(total,span.stop)-span.first,0)] if span.first < total else []
-    cursor, elapsed, result = intro, 0, []
-    for cut in sequence:
-        a, b = max(span.first,cut.first),min(span.stop,cut.stop)
+    # Count each retained source frame once, independent of playback order.
+    # A duplicate (including a partial overlap) must replay the same footage.
+    intervals = [(max(span.first,c.first),min(span.stop,c.stop)) for c in sequence]
+    offsets = {}
+    elapsed, last = 0, span.first
+    for a,b in sorted(intervals):
+        if b <= a:
+            continue
+        offsets[a] = elapsed - max(0,last-a)
+        elapsed += max(0,b-max(last,a))
+        last = max(last,b)
+    cursor, result = intro, []
+    for cut,(a,b) in zip(sequence,intervals):
         if b>a:
-            # Repeated speech replays the matching cutaway instead of exhausting the asset.
-            if result and a < last:
-                elapsed = max(0,a-span.first)
-            result.append((cursor+a-cut.first,b-a,elapsed))
-            elapsed += b-a
-            last = b
+            result.append((cursor+a-cut.first,b-a,offsets[a]))
         cursor += cut.stop-cut.first
     return result
 
@@ -220,6 +225,8 @@ def revise(clip,draft,comp,link=False):
     sections, now = opening(clip,comp)
     comp = comp.model_copy(update={"intro":now})
     info = plan(clip,draft.cuts,draft.framing,comp)
+    if before == sections and not link and comp.script == old.script:
+        return draft.model_copy(update={"composition":comp}).validate_time(info["duration"])
     delta = tl.millis(now)-tl.millis(was)
     body = [w.model_copy(update={"start":max(w.start,tl.millis(was))+delta,
                                "end":min(w.end+delta,info["duration"])})
@@ -228,14 +235,16 @@ def revise(clip,draft,comp,link=False):
     replacements = {}
     if link:
         for cut,offset in tl.offsets(clip["info"],sequence,now):
+            begin = tl.millis(offset)
+            end = tl.millis(offset+cut.stop-cut.first)
             for word in body:
-                t = tl.frame(word.start)-offset
-                if 0<=t<cut.stop-cut.first:
-                    key = cut.first+t
+                if begin <= word.start < end:
+                    key = tl.millis(cut.first)+word.start-begin
                     replacements.setdefault(key,word.text)
                     word.text = replacements[key]
 
     result = []
+    seen = {w.id for w in body}
     for p in sections:
         if p["kind"] in ("flash","glitch"):
             continue
@@ -263,7 +272,9 @@ def revise(clip,draft,comp,link=False):
             left = max(first,first+w.start-a,result[-1].end if result else 0)
             right = min(stop,first+w.end-a)
             if left<right:
-                text = replacements.get(p["first"]+tl.frame(left-first),w.text) if not voice else w.text
+                text = replacements.get(tl.millis(p["first"])+left-first,w.text) if not voice else w.text
+                identity = w.id if prev and w.id not in seen else uuid4().hex
+                seen.add(identity)
                 result.append(w.model_copy(update=dict(start=left,end=right,text=text,
-                                     id=w.id if prev else uuid4().hex)))
+                                     id=identity)))
     return Draft(**{**draft.model_dump(),"words":result+body,"composition":comp}).validate_time(info["duration"])

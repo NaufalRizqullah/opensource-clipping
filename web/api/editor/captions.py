@@ -1,12 +1,14 @@
 """One clip-relative word clock and ASS representation for preview and export."""
 from __future__ import annotations
 
+import hashlib
 import html
+from functools import lru_cache
 import os
 import re
 import string
 import textwrap
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -145,9 +147,46 @@ def fonts_dir():
     return Path(os.environ.get("OSC_ASSETS_DIR", Path(__file__).resolve().parents[2])) / "fonts"
 
 
+@lru_cache(maxsize=32)
+def _digest(path, size, mtime, inode):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def font_hashes():
+    folder = fonts_dir()
+    manifest = folder.parent / "fonts.sha256"
+    expected = {}
+    if manifest.exists() or os.getenv("OSC_EDITOR_RELEASE"):
+        try:
+            for line in manifest.read_text(encoding="ascii").splitlines():
+                digest, name = line.split()
+                expected[name] = digest
+            if not expected:
+                return {}
+        except (OSError, ValueError):
+            return {}
+    hashes = {}
+    for faces in DAFTAR_FONT.values():
+        for item in faces.values():
+            name = item["file"]
+            path = folder / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                stat = path.stat()
+                actual = _digest(path, stat.st_size, stat.st_mtime_ns, stat.st_ino)
+            except OSError:
+                continue
+            if not expected or expected.get(name) == actual:
+                hashes[name] = actual
+    return hashes
+
+
 def fonts():
+    hashes = font_hashes()
     return {key: [item["file"] for item in faces.values()] for key, faces in DAFTAR_FONT.items()
-            if all((fonts_dir() / item["file"]).is_file() for item in faces.values())}
+            if all(item["file"] in hashes for item in faces.values())}
 
 
 def parse_srt(source: str, start: int, stop: int) -> list[Word]:
@@ -216,6 +255,37 @@ def _display_text(text, width, size):
     return _escape("\n".join(lines))
 
 
+def _caption_runs(words, info):
+    """Split only for rendering. A hand-timed word can cross a seam or an effect."""
+    from .timeline import millis
+
+    if "head" in info:
+        parts = [(millis(p["offset"]), millis(p["offset"]+p["count"]), p["kind"])
+                 for p in info["head"]]
+    else:
+        parts = [(p["offset"], p["offset"]+p.get("duration",p.get("end",0)-p.get("start",0)), p["kind"])
+                 for p in info.get("parts",[]) if p["kind"] != "main" and "offset" in p]
+    bounds = sorted(set(info.get("joins", ())) | {t for a,b,_ in parts for t in (a,b)})
+    run, previous = [], None
+    for word in words:
+        left = word.start
+        index = bisect_right(bounds,left)
+        for right in [*bounds[index:bisect_left(bounds,word.end)], word.end]:
+            if run and (previous != index or word.group != run[-1].group or left-run[-1].end > 750):
+                yield run, kind
+                run = []
+            if not run:
+                kind = next((k for a,b,k in parts if a <= left < b), "main")
+            if kind not in ("flash","glitch"):
+                run.append(word if (left,right)==(word.start,word.end)
+                           else word.model_copy(update={"start":left,"end":right}))
+            previous = index
+            left = right
+            index += 1
+    if run:
+        yield run, kind
+
+
 def compile_ass(draft: Draft, info: dict) -> str:
     w, h = info["width"], info["height"]
     style = draft.style
@@ -262,18 +332,10 @@ def compile_ass(draft: Draft, info: dict) -> str:
     base, active = _color(style.color), _color(style.highlight)
     plans = {str(p.get("kata_utama", "")).lower().strip(string.punctuation): p
              for p in info.get("typography", []) if isinstance(p, dict)}
-    hooks = {p["id"] for p in info.get("parts", []) if p["kind"] == "hook"}
     scales = render_layout_core.emphasis_scales(210 if vertical else 200)
     faces = DAFTAR_FONT[style.preset]
-    runs = []
-    previous = None
-    for word in draft.words:
-        section = bisect_right(info.get("joins", ()), word.start)
-        if not runs or section != previous or word.group != runs[-1][-1].group or word.start - runs[-1][-1].end > 750:
-            runs.append([])
-        runs[-1].append(word)
-        previous = section
-    for run in runs:
+    for run, kind in _caption_runs(draft.words,info):
+        advanced = info.get("hook_advanced" if kind in ("hook","hook_v2") else "advanced")
         if style.position == "layout" and "panel_tops" in info:
             section = bisect_right(info["joins"], run[0].start)
             y = info["panel_tops"][section] or round(h * (.76 if vertical else .87))
@@ -283,7 +345,6 @@ def compile_ass(draft: Draft, info: dict) -> str:
                        if style.karaoke else [(times[0][0], times[-1][1])])
             tokens = []
             for word in group:
-                advanced = info.get("hook_advanced" if word.id.split("_")[0] in hooks else "advanced")
                 plan = plans.get(word.text.strip().lower().strip(string.punctuation)) if advanced else None
                 emphasis = typography_core.emphasis(plan, faces, scales)
                 tags = emphasis.font_tag() + typography_core.scale_tag(emphasis.scale)

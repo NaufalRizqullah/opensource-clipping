@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test as browserTest, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
@@ -6,22 +6,41 @@ const base = process.env.EDITOR_URL || 'http://127.0.0.1:5178'
 const srt = '1\n00:00:00,000 --> 00:00:03,000\nIni contoh teks\n\n2\n00:00:03,000 --> 00:00:05,000\nTes kedua!'
 const hash = buffer => createHash('sha256').update(buffer).digest('hex')
 
+// Include worker and secondary-tab requests even when individual tests override routing.
+const test = browserTest.extend({
+  offlineGuard: [async ({context},use)=>{
+    const external = new Set()
+    const outside = url => /^https?:/.test(url) && new URL(url).origin !== new URL(base).origin
+    context.on('request',r=>{if(outside(r.url())) external.add(r.url())})
+    await context.route('**/*',route=>{
+      const url=route.request().url()
+      if (!outside(url)) return route.fallback()
+      external.add(url)
+      return route.abort()
+    })
+    await use()
+    expect([...external]).toEqual([])
+  },{auto:true}]
+})
+
 test.use({viewport:{width:1366,height:800},launchOptions:{args:['--enable-unsafe-swiftshader']}})
+if (process.env.EDITOR_CHANNEL) test.use({channel:process.env.EDITOR_CHANNEL})
 test.setTimeout(120000)
 
-function fixture(audio) {
+function fixture(audio, color='0x345572') {
   const sound = audio ? '-f lavfi -i sine=frequency=440:duration=6 -c:a aac' : ''
-  const video = 'ffmpeg -loglevel error -f lavfi -i color=c=0x345572:s=360x640:d=6:r=30 ' +
+  const video = `ffmpeg -loglevel error -f lavfi -i color=c=${color}:s=360x640:d=6:r=30 ` +
     sound + ' -c:v libx264 -pix_fmt yuv420p /tmp/video.mp4 && cat /tmp/video.mp4'
   return execFileSync('docker', ['run','--rm','--network','none','--pull','never',
-    'osc-backend:editor-v4','sh','-c',video])
+    'osc-backend:editor-v5','sh','-c',video])
 }
 
-async function openLocal(page, captions) {
+async function openLocal(page, captions, start=0) {
   await page.goto(base + '/new')
   await page.getByLabel('Video lokal').setInputFiles({name:'lokal.mp4',mimeType:'video/mp4',buffer:fixture(captions)})
   if (captions) {
     await page.getByLabel('Subtitle SRT').setInputFiles({name:'kata.srt',mimeType:'text/plain',buffer:Buffer.from(srt)})
+    if (start) await page.getByLabel('Mulai (detik)').fill(String(start))
   } else {
     await page.getByLabel('Mulai (detik)').fill('1')
     await page.getByLabel('Akhir (detik)').fill('4')
@@ -63,7 +82,7 @@ test('offline import, correction, snapshot exports, restore and conflicting tab'
   await page.getByText('contoh',{exact:true}).click()
   await expect(page.getByLabel('Teks kata')).toHaveValue('contoh')
   await preview
-  await expect(layer.locator('canvas')).toHaveCount(1)
+  await expect(layer.locator('.ed-glyphs')).toBeVisible()
   await page.waitForTimeout(400)
   const shot = hash(await layer.screenshot())
   await page.getByLabel('Teks kata').fill('revisi')
@@ -276,7 +295,7 @@ test('mobile trim, extend without audio, drag waveform, add, delete range and re
 
 test('MKV proxy, keyboard In/Out, silence from real audio and gap restoration', async ({page})=>{
   const buffer = execFileSync('docker',['run','--rm','--pull','never','--network','none',
-    'osc-backend:editor-v4','sh','-c',
+    'osc-backend:editor-v5','sh','-c',
     'ffmpeg -v error -f lavfi -i testsrc2=s=320x180:d=6:r=30 -f lavfi -i sine=frequency=450:duration=6 '+
     '-af "volume=0:enable=\'between(t,2,3.2)\'" -c:a aac -c:v libx264 /tmp/a.mkv && cat /tmp/a.mkv'])
   await page.goto(base+'/new')
@@ -374,7 +393,20 @@ test('mobile gaming split, offline fallback, validation, real program, thumbnail
   const button=name=>page.getByRole('button',{name,exact:true})
   await button('Bingkai').click()
   await page.getByLabel('Komposisi').selectOption('gaming-split')
-  await expect(page.getByText(/Detektor lokal tidak tersedia/)).toBeVisible()
+  const ready=await (await request.get(base+'/api/editor/ready')).json()
+  expect((await read()).info.detector).toBe(ready.capabilities.detector)
+  if (ready.capabilities.detector) {
+    // A plain-color fixture exercises the local detector's manual fallback.
+    const scan=page.waitForResponse(r=>r.url()===api+'/detect')
+    await button('Deteksi lokal').click()
+    const response=await scan
+    expect(response.ok()).toBeTruthy()
+    expect(await response.json()).toEqual({detected:null})
+    await expect(page.getByText(/Tidak ada wajah yang konsisten/)).toBeVisible()
+  } else {
+    await expect(page.getByText(/Detektor lokal tidak tersedia/)).toBeVisible()
+    await expect(button('Deteksi lokal')).toHaveCount(0)
+  }
   await button('Kamera manual').click()
   const input=page.getByLabel('Area kamera (x:y:lebar:tinggi)')
   await input.fill('250:120:200:160')
@@ -446,7 +478,7 @@ test('composition offline: hook order, title, drag insert, music, narration, aud
   await page.mouse.up()
   await expect(page.getByLabel('Mulai 1',{exact:true})).not.toHaveValue('0')
   await button('Audio').click()
-  const voice=execFileSync('docker',['run','--rm','--network','none','--pull','never','osc-backend:editor-v4','sh','-c',
+  const voice=execFileSync('docker',['run','--rm','--network','none','--pull','never','osc-backend:editor-v5','sh','-c',
     'ffmpeg -v error -f lavfi -i sine=f=530:d=1:r=48000 /tmp/s.wav && cat /tmp/s.wav'])
   await page.getByLabel('Unggah audio').setInputFiles({name:'narasi.wav',mimeType:'audio/wav',buffer:voice})
   const voiceId=page.getByLabel('Suara narasi').locator('option').filter({hasText:'narasi.wav'})
@@ -514,4 +546,366 @@ test('mobile composition: silent source, v1 validation, title and discard',async
   await expect(page.locator('.cut-stale')).toHaveCount(0,{timeout:30000})
   expect((await (await request.get(api+'/editor')).json()).draft.composition.intro).toBe(90)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('release: diagnostics, navigation, user media, API and missing assets', async ({page, request}) => {
+  await page.setViewportSize({width:390,height:844})
+  const response=await request.get(base+'/api/editor/ready')
+  const report=await response.json()
+  expect(report).toMatchObject({ready:true,offline:true,mode:'editor',
+    capabilities:{composition:true,generation:process.env.EDITOR_AUTO==='1'}})
+  for(const [name,checksum] of Object.entries(report.font_sha256)) {
+    const font=await request.get(base+'/api/editor/fonts/'+name)
+    expect(font.status()).toBe(200)
+    expect(hash(await font.body())).toBe(checksum)
+  }
+  expect(Object.keys(report.fonts)).toHaveLength(4)
+  for (const path of ['/unknown.js','/assets/nonexistent.wasm','/api/missing','/api/editor/fonts/unknown.ttf']) {
+    expect((await request.get(base+path,{headers:{Accept:'text/html'}})).status()).toBe(404)
+  }
+  expect((await request.get(base+'/offline')).status()).toBe(404)
+  expect((await request.get(base+'/api/settings')).status()).toBe(403)
+  expect((await request.get(base+'/api/ready')).status()).toBe(200)
+  await page.goto(base+'/offline')
+  await expect(page.getByText('Editor lokal siap digunakan')).toBeVisible()
+  await expect(page.getByText('4 preset')).toBeVisible()
+  await page.getByRole('button',{name:'Periksa lagi'}).click()
+  await expect(page.getByText('Penyimpanan')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+  const api=await openLocal(page,true)
+  const raw=base+'/api/outputs/'+api.split('/jobs/')[1].split('/')[0]+'/clip.mp4'
+  for (const url of [raw, api+'/media/original']) {
+    const bytes=await request.get(url,{headers:{Range:'bytes=0-31'}})
+    expect(bytes.status()).toBe(206)
+    expect(bytes.headers()['content-range']).toMatch(/^bytes 0-31\/\d+$/)
+    expect((await bytes.body()).length).toBe(32)
+    expect((await request.get(url,{headers:{Range:'bytes=8000000000-'}})).status()).toBe(416)
+  }
+})
+
+test('release: combined edit and export with normal WASM, local only',async ({page,context,request,browser})=>{
+  test.setTimeout(150000)
+  const external=[], observed=[]
+  await context.route('**/*',route=>{
+    const url=route.request().url()
+    if(url.startsWith('http') && new URL(url).origin!==new URL(base).origin) {
+      external.push(url)
+      return route.abort()
+    }
+    return route.continue()
+  })
+  context.on('response',r=>{
+    if (r.url().endsWith('.wasm')) observed.push([r.url(),r.headers()['content-type']])
+  })
+  await page.addInitScript(()=>Object.defineProperty(navigator,'deviceMemory',{value:2,configurable:true}))
+  const at=Date.now()
+  const api=await openLocal(page,true)
+  const original=hash(await (await request.get(api+'/media/original')).body())
+  const openMs=Date.now()-at
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const saved=()=>expect(page.getByText('Tersimpan',{exact:true})).toBeVisible({timeout:15000})
+  await expect.poll(()=>observed.length,{timeout:15000}).toBeGreaterThan(0)
+  expect(observed[0][0]).not.toContain('modern')
+  expect(observed[0][1]).toContain('application/wasm')
+  const ass=page.waitForResponse(r=>r.url().endsWith('/preview-ass') && r.request().postData()?.includes('Lokal'))
+  const editAt=Date.now()
+  await page.getByLabel('Teks kata').fill('Lokal')
+  await ass
+  const previewMs=Date.now()-editAt
+  await saved()
+  await button('Potongan').click()
+  await expect(page.locator('.cut-item')).toHaveCount(1)
+  await button('Duplikat').click()
+  await expect(page.locator('.cut-item')).toHaveCount(2)
+  await button('Bingkai').click()
+  await button('1:1').click()
+  await saved()
+  await button('Komposisi').click()
+  await page.getByLabel('Mode hook').selectOption('v1')
+  await page.getByLabel('Judul di video').fill('Rilis lokal')
+  await button('Audio').click()
+  await page.getByLabel('Senyapkan sumber').check()
+  const renderAt=Date.now()
+  const program=page.waitForResponse(r=>r.url().endsWith('/program') && r.request().postData()?.includes('"v1"'))
+  await button('Terapkan komposisi').click()
+  expect((await program).ok()).toBeTruthy()
+  const proxyMs=Date.now()-renderAt
+  await saved()
+  const savedDraft=(await (await request.get(api+'/editor')).json()).draft
+  expect(savedDraft.cuts).toHaveLength(2)
+  expect(savedDraft.framing.ratio).toBe('1:1')
+  expect(savedDraft.words.filter(w=>w.text==='Lokal')).toHaveLength(2)
+  expect(savedDraft.composition.source.muted).toBe(true)
+  const exported=Date.now()
+  await button('Ekspor MP4').click()
+  await expect(page.getByText('Unduh versi ini')).toBeVisible({timeout:60000})
+  const exportMs=Date.now()-exported
+  const version=(await (await request.get(api+'/editor')).json()).active
+  const url=api+'/media/'+version
+  const metadata=await page.evaluate(src=>new Promise((resolve,reject)=>{
+    const video=document.createElement('video')
+    video.onloadedmetadata=()=>resolve([video.videoWidth,video.videoHeight,video.duration])
+    video.onerror=()=>reject(new Error('MP4'))
+    video.src=src
+  }),url)
+  expect(metadata[0]).toBe(metadata[1])
+  expect(metadata[2]).toBeCloseTo(15,1)
+  expect(hash(await (await request.get(api+'/media/original')).body())).toBe(original)
+  expect(external).toEqual([])
+  console.log('Combined offline',JSON.stringify({api,version,openMs,previewMs,proxyMs,exportMs,browser:browser.version()}))
+})
+
+test('release: worker startup failure keeps live words and a local paused frame',async ({page})=>{
+  await page.addInitScript(()=>{window.Worker=class {constructor(){throw new Error('Worker unavailable')}}})
+  await openLocal(page,true)
+  await expect(page.getByAltText('Pratinjau frame lokal')).toBeVisible({timeout:18000})
+  await page.getByLabel('Teks kata').fill('Koreksi')
+  await expect(page.getByText('Tersimpan',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Mode aman'})).toHaveAttribute('aria-pressed','false')
+  await page.getByTitle('Putar',{exact:true}).click()
+  await expect(page.locator('.ed-cue')).toContainText('Koreksi')
+  await expectLivePicture(page)
+})
+
+test('audit: browser Back protects a pending composition until discarded',async ({page})=>{
+  await openLocal(page,true)
+  const editor = page.url()
+  await page.getByText('Komposisi',{exact:true}).click()
+  await page.getByLabel('Judul di video').fill('Masih disunting')
+  await expect(page.getByText('Belum diterapkan',{exact:true})).toBeVisible()
+  const warnings = []
+  page.on('dialog',async dialog=>{
+    warnings.push(dialog.message())
+    await dialog.dismiss()
+  })
+  await page.goBack()
+  await expect.poll(()=>warnings.length).toBe(1)
+  await expect(page).toHaveURL(editor)
+  await expect(page.getByLabel('Judul di video')).toHaveValue('Masih disunting')
+  await page.getByText('Batalkan',{exact:true}).click()
+  await expect(page.getByText('Belum diterapkan',{exact:true})).toHaveCount(0)
+  await page.goBack()
+  await expect(page.getByText('Edit subtitle')).toBeVisible()
+  expect(warnings).toHaveLength(1)
+})
+
+test('audit: repeated cut, gaming split, linked captions, flash and source B-roll survive export',async ({page,request})=>{
+  test.setTimeout(180000)
+  const api=await openLocal(page,true)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const saved=()=>expect(page.getByText('Tersimpan',{exact:true})).toBeVisible({timeout:15000})
+  await page.getByLabel('Teks kata').fill('Koreksi')
+  await saved()
+  await button('Potongan').click()
+  await page.getByText('Snap kata').click()
+  await page.getByLabel('In sumber (detik)').fill('2')
+  await page.getByLabel('Out sumber (detik)').fill('3')
+  await page.getByLabel('Out sumber (detik)').press('Enter')
+  await button('Buang rentang').click()
+  const cuts=page.locator('.cut-item')
+  await expect(cuts).toHaveCount(2)
+  await cuts.last().click()
+  await button('Duplikat').click()
+  await expect(cuts).toHaveCount(3)
+  await saved()
+  await button('Bingkai').click()
+  await page.getByLabel('Komposisi').selectOption('gaming-split')
+  await button('Kamera manual').click()
+  await page.getByLabel('Area kamera (x:y:lebar:tinggi)').fill('0:0:360:160')
+  await page.getByLabel('Tinggi kamera').selectOption('auto')
+  await saved()
+  await button('Komposisi').click()
+  await page.getByLabel('Mode hook').selectOption('v2')
+  await page.getByLabel('Panjang transisi').fill('6')
+  await page.getByLabel('Salin koreksi isi').check()
+  await button('B-roll').click()
+  await page.getByLabel('Unggah video sisipan').setInputFiles({name:'red.mp4',mimeType:'video/mp4',buffer:fixture(false,'red')})
+  await button('Tambah B-roll').click()
+  await page.getByLabel('Ikuti waktu').selectOption('source')
+  await page.getByLabel('Mulai 1',{exact:true}).fill('0')
+  await page.getByLabel('Akhir 1',{exact:true}).fill('6')
+  await page.getByLabel('Mulai footage').fill('1')
+  await button('Terapkan komposisi').click()
+  await saved()
+  await expect(page.locator('.cut-stale')).toHaveCount(0,{timeout:40000})
+  await page.reload()
+  await expect(page.getByLabel('Tambah teks')).toBeVisible()
+  await button('Ekspor MP4').click()
+  await expect(page.getByText('Unduh versi ini')).toBeVisible({timeout:60000})
+  const {draft,active}=await (await request.get(api+'/editor')).json()
+  expect(draft.words.filter(w=>w.text==='Koreksi')).toHaveLength(2)
+  expect(draft.cuts.map(c=>[c.first,c.stop])).toEqual([[0,60],[90,180],[90,180]])
+  expect(draft.composition.overlays[0]).toMatchObject({anchor:'source',offset:30})
+  const input=await (await request.get(api+'/media/'+active)).body()
+  const inspect=cmd=>execFileSync('docker',['run','-i','--rm','--network','none','--pull','never',
+    'osc-backend:editor-v5','sh','-c','cat > /tmp/out.mp4 && '+cmd],{input})
+  const {streams}=JSON.parse(inspect('ffprobe -v error -show_streams -of json /tmp/out.mp4'))
+  const video=streams.find(s=>s.codec_type==='video')
+  const audio=streams.find(s=>s.codec_type==='audio')
+  expect(video).toMatchObject({width:360,height:640,nb_frames:'372',codec_name:'h264'})
+  expect(audio.codec_name).toBe('aac')
+  expect(Math.abs(Number(audio.duration)-372/30)).toBeLessThan(1/30)
+  const rgb=inspect('ffmpeg -v error -i /tmp/out.mp4 -vf scale=2:8:flags=neighbor -pix_fmt rgb24 -f rawvideo -')
+  const red=(frame,row)=>rgb[frame*48+row*6]
+  // Last frame of a hook, first/last of each flash, then the following frame.
+  for(const boundary of [60,126]){
+    expect(red(boundary-1,0)).toBeLessThan(100)
+    expect(red(boundary,0)).toBeGreaterThan(230)
+    expect(red(boundary+5,0)).toBeGreaterThan(230)
+    expect(red(boundary+6,0)).toBeLessThan(100)
+  }
+  for(const frame of [162,252,342]){
+    expect(red(frame,0)).toBeLessThan(100)
+    expect(red(frame,7)).toBeGreaterThan(210)
+  }
+  console.log('Audit export',JSON.stringify({api,active,frames:video.nb_frames,audio:audio.duration}))
+})
+
+async function previewPixels(page) {
+  const layer=page.locator('.ed-video')
+  const png=await layer.screenshot()
+  return page.evaluate(async data=>{
+    const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+    const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}))
+    const canvas=document.createElement('canvas')
+    const w=canvas.width=image.width,h=canvas.height=image.height
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(image,0,0)
+    image.close()
+    // Sample the actual screen composite. The video element alone cannot detect an opaque overlay.
+    const rgb=ctx.getImageData(Math.floor(w/2),Math.floor(h/4),1,1).data
+    const pixels=ctx.getImageData(0,0,w,h).data
+    let yellow=0
+    for(let i=0;i<pixels.length;i+=4){
+      if(pixels[i]>170 && pixels[i+1]>140 && pixels[i+2]<100) yellow++
+    }
+    return {picture:rgb[2]>85 && rgb[1]>55 && rgb[0]>25,yellow}
+  },png.toString('base64'))
+}
+
+async function expectLivePicture(page) {
+  const video=page.locator('.ed-video video')
+  const start=await video.evaluate(v=>v.currentTime)
+  await expect.poll(()=>video.evaluate(v=>v.currentTime)).toBeGreaterThan(start+.12)
+  await expect.poll(async()=>{
+    const {picture,yellow}=await previewPixels(page)
+    return picture && yellow>5
+  },{timeout:3000}).toBe(true)
+  expect(await video.evaluate(v=>v.paused)).toBe(false)
+}
+
+test('preview: picture and karaoke play together in every panel, even with dark canvas CSS',async ({page,request})=>{
+  const api=await openLocal(page,true)
+  const read=async()=> (await (await request.get(api+'/editor')).json())
+  const before=await read()
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const layer=page.locator('.ed-video')
+  const glyphs=layer.locator('.ed-glyphs')
+  await page.addStyleTag({content:'.ed-video canvas.JASSUB,canvas {background:black !important}'})
+  for(const panel of ['Subtitle','Potongan','Bingkai','Komposisi']){
+    if(panel!=='Subtitle') await button(panel).click()
+    await expect(page.locator('main.ed')).toHaveAttribute('data-tab',panel)
+    await expect(button('Mode aman')).toHaveAttribute('aria-pressed','false')
+    await expect(glyphs).toBeVisible({timeout:15000})
+    await expect(layer.locator('canvas')).toHaveCount(0)
+    // The cache swaps images inside a wrapper. Measure against the video overlay.
+    expect(await glyphs.evaluate(i=>i.height>0 && i.height<i.closest('.ed-captions').clientHeight/2)).toBe(true)
+    await page.getByTitle('Putar',{exact:true}).click()
+    await expectLivePicture(page)
+    await page.getByTitle('Jeda',{exact:true}).click()
+    await layer.locator('video').evaluate(v=>v.currentTime=0)
+    await expect.poll(()=>layer.locator('video').evaluate(v=>v.seeking)).toBe(false)
+  }
+  await button('Mode aman').click()
+  await expect(glyphs).toHaveCount(0)
+  await expect(page.getByAltText('Pratinjau frame lokal')).toBeVisible({timeout:15000})
+  expect((await previewPixels(page)).picture).toBe(true)
+  await page.reload()
+  await expect(button('Mode aman')).toHaveAttribute('aria-pressed','true')
+  await expect(page.getByAltText('Pratinjau frame lokal')).toBeVisible({timeout:15000})
+  await page.getByTitle('Putar',{exact:true}).click()
+  await expect(layer.locator('img')).toHaveCount(0)
+  await expectLivePicture(page)
+  await page.getByTitle('Jeda',{exact:true}).click()
+  await button('Mode aman').click()
+  await expect(glyphs).toBeVisible()
+  expect((await previewPixels(page)).picture).toBe(true)
+  expect((await read()).version).toBe(before.version)
+})
+
+test('preview: an opaque worker placeholder cannot obscure live video or lyrics',async ({page})=>{
+  // Simulate a device that presents a solid black plane in place of the transparent layer.
+  await page.addInitScript(()=>{
+    const transfer=HTMLCanvasElement.prototype.transferControlToOffscreen
+    HTMLCanvasElement.prototype.transferControlToOffscreen=function(){
+      if (this.isConnected && !this.classList.contains('JASSUB')) return transfer.call(this)
+      const ctx=this.getContext('2d',{alpha:false})
+      ctx.fillStyle='black'
+      ctx.fillRect(0,0,this.width,this.height)
+      return new OffscreenCanvas(this.width,this.height)
+    }
+  })
+  await openLocal(page,true)
+  const layer=page.locator('.ed-video')
+  await expect(page.getByRole('button',{name:'Mode aman'})).toHaveAttribute('aria-pressed','false')
+  await expect(layer.locator('canvas')).toHaveCount(0)
+  await expect(layer.locator('.ed-glyphs')).toBeVisible({timeout:15000})
+  await expect(page.getByAltText('Pratinjau frame lokal')).toHaveCount(0)
+  expect((await previewPixels(page)).picture).toBe(true)
+  await page.getByTitle('Putar',{exact:true}).click()
+  await expectLivePicture(page)
+})
+
+test('preview: first-play karaoke is decoded on its frame and both framing monitors play through',async ({page})=>{
+  await openLocal(page,true,1)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const video=page.locator('.ed-video video')
+  const glyph=page.locator('.ed-glyphs')
+  const source=page.locator('.frame-picture video')
+  await button('Bingkai').click()
+  await expect(button('Mode aman')).toHaveAttribute('aria-pressed','false')
+  await expect.poll(()=>source.evaluate(s=>s.currentTime)).toBeCloseTo(1,2)
+  const play=page.getByTitle('Putar',{exact:true})
+  await expect(play).toBeEnabled({timeout:15000})
+  await expect(glyph).toHaveAttribute('data-frame','0')
+  const first=await glyph.evaluate(img=>img.src)
+  await page.evaluate(()=>{
+    const layer=document.querySelector('.ed-captions')
+    const v=document.querySelector('.ed-video video')
+    const s=document.querySelector('.frame-picture video')
+    const probe=window.syncProbe={frames:[],seeks:0,source:[]}
+    s.addEventListener('seeking',()=>probe.seeks++)
+    s.addEventListener('timeupdate',()=>{if(!s.paused)probe.source.push(s.currentTime)})
+    new MutationObserver(()=>{
+      const img=layer.querySelector('img')
+      if (img) probe.frames.push([+img.dataset.frame,img.complete && img.naturalWidth>0,v.currentTime])
+    }).observe(layer,{childList:true,subtree:true})
+  })
+  await play.click()
+  await expect.poll(()=>video.evaluate(v=>v.ended),{timeout:12000}).toBe(true)
+  const probe=await page.evaluate(()=>window.syncProbe)
+  expect(probe.frames.map(f=>f[0])).toEqual([30,60,90])
+  for(const [frame,ready,t] of probe.frames){
+    expect(ready).toBe(true)
+    expect(Math.abs(t-frame/30)).toBeLessThan(.15)
+  }
+  expect(probe.source.some(t=>t<2.5)).toBe(true)
+  expect(probe.source.some(t=>t>5)).toBe(true)
+  expect(probe.seeks).toBeLessThan(12)
+  expect(await source.evaluate(s=>s.paused && s.muted)).toBe(true)
+  await expect.poll(()=>source.evaluate(s=>s.currentTime)).toBeCloseTo(6-1/30,2)
+  await expect(glyph).toHaveCount(0)
+  await play.click()
+  await expect(glyph).toHaveAttribute('src',first)
+  await page.getByTitle('Jeda',{exact:true}).click()
+  await expect.poll(()=>source.evaluate(s=>s.paused)).toBe(true)
+  await video.evaluate(v=>v.currentTime=2.5)
+  await expect.poll(()=>source.evaluate(s=>s.currentTime)).toBeCloseTo(3.5,2)
+  await expect(glyph).toHaveAttribute('data-frame','60')
+  await button('Subtitle').click()
+  await expect(glyph).toHaveAttribute('data-frame','60')
+  const old=await glyph.getAttribute('src')
+  await page.getByLabel('Teks kata').fill('Diperbarui')
+  await expect(glyph).toHaveAttribute('data-frame','60')
+  await expect(glyph).not.toHaveAttribute('src',old)
 })

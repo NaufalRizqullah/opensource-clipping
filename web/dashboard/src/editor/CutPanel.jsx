@@ -20,7 +20,7 @@ function Stamp({label,value,change}) {
     }}/></label>
 }
 
-export default function CutPanel({base,source,setSource,data,time,seek,toggle,video,program,children}) {
+export default function CutPanel({base,source,setSource,data,time,seek,toggle,video,program,requestPlay,children}) {
   const cuts = data.draft.cuts || source.baseline
   const parts = ordered(cuts, source.intro)
   const fromResult = toSource(parts,frames(time))
@@ -196,7 +196,7 @@ export default function CutPanel({base,source,setSource,data,time,seek,toggle,vi
     seek(Math.max(0,Math.round((boundary-1.2)*1000)))
     until.current=boundary+1.2
     setMonitor('result')
-    video.current.play().catch(()=>setError('Hasil belum siap.'))
+    requestPlay(video.current)
   }
   useEffect(()=>{
     function key(e) {

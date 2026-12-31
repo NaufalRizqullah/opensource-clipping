@@ -75,7 +75,15 @@ def initialize():
                     and folder.is_dir() and not folder.is_symlink()):
                 shutil.rmtree(folder)
     for task in incomplete:
-        (clip_dir(task["clip"]) / (task["id"] + ".mp4")).unlink(missing_ok=True)
+        if not re.fullmatch("[a-f0-9]{32}", task["id"]):
+            continue
+        folder = clip_dir(task["clip"])
+        if folder.is_symlink():
+            continue
+        (folder / (task["id"] + ".mp4")).unlink(missing_ok=True)
+        version = folder / "versions" / task["id"]
+        if not version.parent.is_symlink() and not version.is_symlink() and version.is_dir():
+            shutil.rmtree(version)
     for folder in (root() / "work").iterdir():
         if re.fullmatch("[a-f0-9]{32}", folder.name) and folder.is_dir() and not folder.is_symlink():
             shutil.rmtree(folder)
@@ -106,7 +114,7 @@ def publish(clip_id, job_id, generation, rank, info, draft):
 
 def generations(job_id):
     with db() as con:
-        rows = con.execute("SELECT generation,rank,id FROM clips WHERE job=? ORDER BY rowid DESC", (job_id,))
+        rows = con.execute("SELECT generation,rank,id,active FROM clips WHERE job=? ORDER BY rowid DESC", (job_id,))
         return [dict(row) for row in rows]
 
 
@@ -166,7 +174,8 @@ def job_busy(job_id):
 
 def history(clip_id):
     with db() as con:
-        return [dict(row, thumbnail=(clip_dir(clip_id)/"versions"/row["id"]/"thumbnail.jpg").is_file())
+        return [dict(row, thumbnail=row["status"]=="succeeded" and
+                     (clip_dir(clip_id)/"versions"/row["id"]/"thumbnail.jpg").is_file())
                 for row in con.execute(
             "SELECT id,version,status,created,parent,error,progress FROM exports WHERE clip=? ORDER BY rowid DESC",
             (clip_id,))]

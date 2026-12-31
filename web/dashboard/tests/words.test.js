@@ -2,6 +2,70 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { insert, split, merge, clock } from '../src/editor/words.js'
 import { program, toSource, removeRange, snapToWord } from '../src/editor/cuts.js'
+import { cacheCaptions, captionWindows, upcoming } from '../src/editor/captionCache.js'
+import { sourceRanges, sourceTime } from '../src/editor/sourceClock.js'
+
+test('ASS intervals use the first eligible output frame and split on title and word changes',()=>{
+  const windows=captionWindows([[1530,1980],[1980,2430],[0,2200],[3650,4550],[4550,5450],[5451,5452]]
+    .map(([start,end])=>({start,end})))
+  assert.deepEqual(windows.map(w=>[w.first,w.stop]),[[0,46],[46,60],[60,66],[66,73],[110,137],[137,164]])
+  assert.equal(upcoming(windows,59),1)
+  assert.equal(upcoming(windows,60),2)
+  assert.equal(upcoming(windows,99),4)
+  assert.equal(upcoming(windows,164),6)
+  assert.deepEqual(captionWindows([]),[])
+})
+
+test('long tracks prime four windows, bound lookahead and drop pending work after a seek or close',async()=>{
+  const video=Object.assign(new EventTarget(),{
+    currentTime:0, requestVideoFrameCallback(fn){ this.present=fn; return 1 },
+    cancelVideoFrameCallback(){ this.present=null }
+  })
+  const windows=Array.from({length:100},(_,n)=>({first:n*30,stop:(n+1)*30}))
+  const calls=[], ready=[], errors=[]
+  let resume
+  const close=cacheCaptions({
+    video, windows, layer:{replaceChildren(){}},
+    renderer:{captionAt(t){
+      calls.push(t)
+      if (t===4 || t===90) return new Promise(resolve=>{resume=resolve})
+      return null
+    }},
+    onReady:()=>ready.push(calls.length), onError:e=>errors.push(e)
+  })
+  const flush=()=>new Promise(resolve=>setImmediate(resolve))
+  await flush()
+  assert.deepEqual(ready,[4])
+  assert.deepEqual(calls,[0,1,2,3,4])
+  video.currentTime=50
+  video.dispatchEvent(new Event('seeked'))
+  resume(null)
+  await flush()
+  assert.deepEqual(calls.slice(5),Array.from({length:12},(_,i)=>50+i))
+  video.present(0,{mediaTime:51})
+  await flush()
+  assert.deepEqual(calls.slice(17),[62])
+  video.present(0,{mediaTime:90})
+  close()
+  resume(null)
+  video.dispatchEvent(new Event('seeked'))
+  await flush()
+  assert.equal(video.present,null)
+  assert.deepEqual(calls.slice(18),[90])
+  assert.deepEqual(errors,[])
+})
+
+test('dual monitors map source offsets, repeats and hook transitions on the output clock',()=>{
+  const cuts=program([{first:60,stop:240},{first:60,stop:90}],34)
+  const ranges=sourceRanges(cuts,{mode:'v1',clips:[{first:120,stop:150}],transition:'flash',frames:4},[])
+  assert.equal(sourceTime(ranges,.25),4.25)
+  assert.equal(sourceTime(ranges,1),null)
+  assert.equal(sourceTime(ranges,34/30),2)
+  assert.equal(sourceTime(ranges,214/30),2)
+  assert.equal(sourceTime(ranges,244/30),null)
+  const original=sourceRanges(cuts,null,[{kind:'hook',start:7000,offset:0},{kind:'main',offset:1133}])
+  assert.equal(sourceTime(original,.5),7.5)
+})
 
 test('manual insertion respects available time and neighbors', () => {
   const old = insert([], 1200, 2000, 'Tetap')

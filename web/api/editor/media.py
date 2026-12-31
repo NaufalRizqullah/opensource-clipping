@@ -155,7 +155,7 @@ def program_key(cuts, framing=None, composition=None):
         # Cut IDs select per-occurrence views even when two ranges coincide.
         data = ["framing-v1", data, [cut.id for cut in cuts or []], framing.model_dump()]
     if composition:
-        data = ["mix-v1", data, composition.model_dump(exclude={"script"})]
+        data = ["mix-v2", data, composition.model_dump(exclude={"script"})]
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 

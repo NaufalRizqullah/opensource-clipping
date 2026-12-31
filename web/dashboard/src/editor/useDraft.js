@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBlocker } from 'react-router-dom'
 import { request } from './http'
 
-export default function useDraft(base, initial) {
+export default function useDraft(base, initial, unapplied = false) {
   const [draft, set] = useState(initial.draft)
   const [status, setStatus] = useState('Tersimpan')
   const [error, setError] = useState(null)
@@ -62,13 +62,13 @@ export default function useDraft(base, initial) {
     const timer = setTimeout(() => flush().catch(() => {}), 750)
     return () => clearTimeout(timer)
   }, [draft, flush, error?.status === 409])
-  const dirty = () => state.current !== state.saved || !!state.pending
+  const dirty = () => unapplied || state.current !== state.saved || !!state.pending
   useBlocker(() => dirty() && !window.confirm('Keluar dan tinggalkan perubahan yang belum tersimpan?'))
   useEffect(() => {
     const warn = event => { if (dirty()) {event.preventDefault(); event.returnValue = ''} }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [state])
+  }, [state, unapplied])
 
   async function restore(id) {
     const version = await flush()

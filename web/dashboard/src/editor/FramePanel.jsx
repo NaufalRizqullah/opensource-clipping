@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { cloneElement, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, RotateCcw, ScanFace } from 'lucide-react'
 import GamingControls from '../GamingControls'
 import CropMonitor from './CropMonitor'
@@ -6,6 +6,7 @@ import { request } from './http'
 import { clamp, frames, length, ms, program as ordered } from './cuts'
 import { center, changeRatio, initialFraming, parseBox, ratios, upright } from './framing'
 import { clock } from './words'
+import { sourceRanges } from './sourceClock'
 import './framing.css'
 
 function Fields({view,box,size,ratio,update,invalid}) {
@@ -47,14 +48,17 @@ function gamingView(layout) {
     auto_facecam_height:layout?.auto_facecam_height || false,game_crop:layout?.game_crop || '1:1'}
 }
 
-export default function FramePanel({base,source,initial,data,time,seek,pause,program,children,invalid}) {
+export default function FramePanel({base,source,initial,data,time,seek,pause,program,children,invalid,video}) {
   const {draft,edit} = data
-  const parts = ordered(draft.cuts || source.baseline,source.intro)
+  const parts = useMemo(()=>ordered(draft.cuts || source.baseline,source.intro),[draft.cuts,source.baseline,source.intro])
+  const ranges = useMemo(()=>sourceRanges(parts,draft.composition?.opening,initial.info.parts),
+    [parts,draft.composition?.opening,initial.info.parts])
   const now = frames(time)
   const part = parts.find(p=>now<p.offset+length(p)) || parts.at(-1)
   const position = clamp(part.first+now-part.offset,part.first,part.stop-1)
   const [all,setAll] = useState(()=>!Object.keys(draft.framing?.overrides || {}).length)
   const [monitor,setMonitor] = useState('source')
+  const [waitingSource,setWaitingSource] = useState(true)
   const [scanning,setScanning] = useState(false)
   const [message,setMessage] = useState('')
   const scan = useRef()
@@ -130,7 +134,7 @@ export default function FramePanel({base,source,initial,data,time,seek,pause,pro
     </div>
     <section className="cut-source">
       <div className="cut-label ed-row"><strong>Sumber</strong><small>{size.join(' × ')} px</small></div>
-      <CropMonitor key={part.id} {...{base,source,size,position,box,pause}} disabled={scanning}
+      <CropMonitor {...{base,source,size,box,pause,ranges,video,setWaitingSource}} programSrc={program.src} disabled={scanning}
         game={gaming && layout?.top ? layout.game : null} ratio={gaming ? null : ratio} apply={setBox}/>
       <div className="frame-position">
         <div className="ed-row"><strong>Bagian {parts.indexOf(part)+1} / {parts.length}</strong><small>{clock(ms(position))}</small></div>
@@ -144,7 +148,7 @@ export default function FramePanel({base,source,initial,data,time,seek,pause,pro
       <div className="cut-label ed-row"><strong>Hasil</strong>
         <small>{program.stale ? 'Menyiapkan…' : program.info.width+' × '+program.info.height+' px'}</small>
       </div>
-      {children}
+      {cloneElement(children,{waitingSource})}
     </section>
     <section className="ed-panel frame-settings">
       <h3 className="ed-row">Bingkai<button title="Pulihkan bingkai asli" onClick={reset} disabled={!draft.framing}><RotateCcw/> Asli</button></h3>

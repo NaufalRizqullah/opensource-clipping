@@ -1,5 +1,6 @@
 """Optional explicit, bounded CPU scan. The only model is inside the offline image."""
 import os
+from pathlib import Path
 import subprocess
 from functools import lru_cache
 from statistics import median
@@ -8,13 +9,19 @@ from clipping import framing_core, gaming_split
 from . import media, render, timeline
 from .framing import oriented
 
+MODEL = "haarcascade_frontalface_default.xml"
+MODEL_SHA256 = "0f7d4527844eb514d4a4948e822da90fbb16a34a0bbbbc6adc6498747a5aafb0"
+
 
 @lru_cache(maxsize=1)
 def _classifier():
     try:
         import cv2
         cv2.setNumThreads(1)
-        model = cv2.CascadeClassifier(cv2.data.haarcascades+"haarcascade_frontalface_default.xml")
+        path = Path(cv2.data.haarcascades) / MODEL
+        if path.stat().st_size != 930127 or render.fingerprint(path) != MODEL_SHA256:
+            return None
+        model = cv2.CascadeClassifier(str(path))
         return None if model.empty() else model
     except Exception:
         return None

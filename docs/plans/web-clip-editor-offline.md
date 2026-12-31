@@ -2,6 +2,8 @@
 
 **Status usulan · 29 Desember 2026 · Acuan `808358c`**
 
+**Audit 30 Desember 2026** · [Hasil pengujian tahap 1–5, perbaikan dan batas verifikasi](../web-editor-offline.md#audit-integrasi-tahap-1-sampai-5).
+
 **Target** · Dashboard React di `web/dashboard` dan FastAPI di `web/api` melalui Docker. Kotak di bawah merekam rencana awal. Untuk paket yang sudah diuji, lihat [panduan editor web dan hasil verifikasi](../web-editor-offline.md). Contoh tag image di dokumen rencana ini merujuk versi pertama.
 
 Setelah sebuah klip selesai, pengguna memilih **Edit** di kartu hasil, memperbaiki satu kata sambil memutar video, lalu memilih **Ekspor versi baru**. Video asli, klip lain, hasil analisis dan transkrip sumber tetap utuh. Dengan aset tersedia di mesin, operasi ini harus berhasil setelah restart Docker tanpa internet, GPU, token, Whisper atau layanan LLM.
@@ -266,7 +268,16 @@ Daftarkan router hanya saat `OSC_WEB_EDITOR=1`. Prefix klip adalah `/api/jobs/{j
 
 **Uji selesai** · Susun Hook V2, ubah urutannya, ganti transisi, letakkan B-roll melewati gap, ganti lagu, uji ducking dan hilangkan narasi. Ulangi ekspor setelah restart tanpa internet. Sumber, waktu, lagu dan posisi harus tetap sama. Uji pula audio kosong, narasi lebih panjang, aset hilang serta kegagalan sementara.
 
-## Paket Docker offline
+## Tahap 5 — Paket Docker offline dan uji rilis
+
+**Implementasi web · editor-v5** — Tahap ini menggabungkan distribusi Docker dan pemeriksaan rilis setelah komposisi. Lihat [panduan instalasi dan pemulihan](../web-editor-offline.md#instalasi-dari-paket-editor-v5), [pembuatan paket](../../scripts/package-editor.mjs), [alat PowerShell](../../scripts/editor-offline.ps1) dan [tes rilis](../../tests/editor/test_offline_release.py). Contoh versi pertama di bawah tetap menjadi catatan rancangan awal.
+
+### Paket Docker offline
+
+- [x] Paket CPU dan profil deteksi lokal dengan manifest, checksum, pemberitahuan lisensi serta startup tanpa build atau pull.
+- [x] Status offline, pemeriksaan font dan model, fallback manual dan mode pustaka baca saja.
+- [x] Backup empat volume saat berhenti, verifikasi cadangan dan pemulihan ke proyek baru dengan perlindungan volume lama.
+- [x] Pengujian integrasi browser, pemulihan draf serta ekspor ulang sesudah restart. Batas lingkungan uji dicatat pada panduan rilis.
 
 **Definisi lulus** · Sesudah persiapan image, mesin tujuan hanya memerlukan Docker Engine, Compose, paket image yang sesuai arsitektur CPU, berkas Compose dan video lokal. Saat membuka dashboard untuk pertama kali di browser dengan cache kosong, tidak boleh ada instalasi paket, pull image, akses CDN, unduhan model, permintaan kunci atau panggilan cloud. Offline di sini berarti browser tetap terhubung ke server Docker lokal.
 

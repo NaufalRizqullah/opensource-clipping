@@ -108,7 +108,11 @@ def tracks():
         base = folder/mood
         if base.is_symlink() or not base.is_dir():
             continue
-        for path in sorted(base.iterdir()):
+        try:
+            candidates = sorted(base.iterdir())
+        except OSError:
+            continue
+        for path in candidates:
             if path.suffix.lower()==".mp3" and path.is_file() and not path.is_symlink():
                 key = hashlib.sha256((mood+"/"+path.name).encode()).hexdigest()
                 yield path,dict(id=key,mood=mood,name=path.name)

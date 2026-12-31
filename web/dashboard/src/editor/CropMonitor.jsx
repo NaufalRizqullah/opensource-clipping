@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { request } from './http'
 import { contained, drag, sourcePoint } from './framing'
-import { fps } from './cuts'
+import { followProgram } from './sourceClock'
 
 function boxStyle([x,y,w,h],[width,height]) {
   return {left:x/width*100+'%',top:y/height*100+'%',width:w/width*100+'%',height:h/height*100+'%'}
 }
 
-export default function CropMonitor({base,source,size,position,box,game,ratio,apply,pause,disabled}) {
+export default function CropMonitor({base,source,size,box,game,ratio,apply,pause,disabled,ranges,video,programSrc,setWaitingSource}) {
   const ref = useRef()
   const [area,setArea] = useState(null)
   const [proxy,useProxy] = useState(!source.direct)
@@ -15,6 +15,9 @@ export default function CropMonitor({base,source,size,position,box,game,ratio,ap
   const [error,setError] = useState('')
   const [moving,setMoving] = useState(null)
   const start = useRef()
+  // Let the result remain usable if the source genuinely fails. Otherwise
+  // wait for the first playable source frame, including a freshly built proxy.
+  useEffect(()=>{if (error) setWaitingSource(false)},[error,setWaitingSource])
   useEffect(()=>{
     if (!proxy || !source.available) return
     const controller = new AbortController()
@@ -37,8 +40,9 @@ export default function CropMonitor({base,source,size,position,box,game,ratio,ap
     return ()=>{observer.disconnect();video.removeEventListener('loadedmetadata',resize)}
   },[ready])
   useEffect(()=>{
-    if (ref.current) ref.current.currentTime = position/fps
-  },[ready,position])
+    if (!ready || !ref.current || !video.current) return
+    return followProgram(video.current,ref.current,ranges,()=>setError('Video sumber tidak dapat diputar.'))
+  },[ready,video,programSrc,ranges])
   function point(e) {
     return sourcePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect(),size)
   }
@@ -68,9 +72,9 @@ export default function CropMonitor({base,source,size,position,box,game,ratio,ap
   }
   if (error || !ready) return <div className="cut-picture"><p role="status">{error || 'Menyiapkan video sumber…'}</p></div>
   return <div className="cut-picture frame-picture">
-    <video ref={ref} src={base+'/source'+(proxy ? '?proxy=true' : '')} muted playsInline
-      onLoadedMetadata={e=>{e.currentTarget.currentTime=position/fps}}
-      onError={()=>{if (proxy) setError('Video sumber tidak dapat diputar.');else {setReady(false);useProxy(true)}}}/>
+    <video ref={ref} src={base+'/source'+(proxy ? '?proxy=true' : '')} muted playsInline preload="auto"
+      onCanPlay={()=>setWaitingSource(false)}
+      onError={()=>{if (proxy) setError('Video sumber tidak dapat diputar.');else {setWaitingSource(true);setReady(false);useProxy(true)}}}/>
     {area && box && <div className="frame-area" style={area}
       onPointerDown={begin} onPointerMove={e=>move(e)} onPointerUp={e=>move(e,true)}
       onPointerCancel={()=>{start.current=null;setMoving(null)}}>

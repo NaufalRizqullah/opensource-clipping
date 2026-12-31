@@ -1,13 +1,13 @@
 name: osc-local
 services:
   backend:
-    image: osc-backend:editor-v4
+    image: osc-backend:editor-v5
     pull_policy: never
     build:
       context: .
       target: offline
     environment:
-      OSC_WEB_EDITOR: "1"
+      OSC_WEB_EDITOR: "${OSC_WEB_EDITOR:-1}"
       OSC_OFFLINE: "1"
       OSC_BGM_DIR: /opt/osc/assets/bgm
       HF_HUB_OFFLINE: "1"
@@ -26,7 +26,7 @@ services:
       retries: 6
       start_period: 10s
   frontend:
-    image: osc-dashboard:editor-v4
+    image: osc-dashboard:editor-v5
     pull_policy: never
     build:
       context: ./web/dashboard

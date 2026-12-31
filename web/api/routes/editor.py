@@ -15,7 +15,8 @@ from .. import store as jobs, worker
 from ..config_adapter import resolve_upload_path
 from ..editor import offline, render, store, tasks, timeline, media as program
 from ..editor.captions import Composition, Cut, Draft, Strict, compile_ass, fonts, fonts_dir
-from ..editor import arrange, detection, library
+from ..editor import arrange, detection, diagnostics, library
+from ..editor import auto
 from ..editor.framing import Framing
 from .files import UPLOAD_DIR, _output_path
 
@@ -111,6 +112,8 @@ def master(clip):
 
 @router.get("/editor/ready")
 def ready():
+    if offline():
+        return diagnostics.status(_ready)
     return {"ready": _ready, "offline": offline(), "fonts": fonts(), "schema_version": 1,
             "capabilities": {"import_srt": True, "frame_preview": True, "recut": True, "reframe": True, "composition": True,
                              "detector": detection.available(),
@@ -124,12 +127,26 @@ def font(name: str):
     return FileResponse(fonts_dir() / name, media_type="font/ttf")
 
 
+@router.post("/editor/auto", status_code=202)
+async def generate(options: auto.Options, request: Request):
+    if not offline() or not _ready or not diagnostics.auto_available():
+        raise HTTPException(503, "Paket Auto Clip lokal belum terpasang.")
+    return {"id": auto.start(options, request.url.netloc)}
+
+
 @router.post("/editor/imports", status_code=202)
 async def create(request: Import):
     name = store.upload_name(request.upload_id)
     if request.end is not None and request.end <= request.start:
         raise HTTPException(422, "Waktu akhir harus lebih besar dari awal.")
     return {"id": tasks.start_import(name, request)}
+
+
+@router.post("/jobs/{job_id}/cancel-auto")
+async def cancel_auto(job_id: str):
+    if not (jobs.get_job(job_id) or {}).get("config", {}).get("auto"):
+        raise HTTPException(404, "Job Auto Clip tidak ditemukan.")
+    return {"requested": worker.cancel_job(job_id)}
 
 
 @router.get("/jobs/{job_id}/generations")

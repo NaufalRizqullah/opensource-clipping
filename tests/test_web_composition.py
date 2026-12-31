@@ -278,3 +278,51 @@ def test_capture_retains_used_assets_after_cleanup(job,tmp_path):
     dest = tmp_path/"after-cleanup.mp4"
     media.compose(captured,None,dest,False,lambda _:None,composition=revised.composition)
     assert color(dest,6)[0]>210 and color(dest,7)[2]>210
+
+def test_retained_source_repeats_after_gap_and_reorder(job, tmp_path):
+    clip, _, video, *_ = job
+    a, b, again = excerpt("a",0,30), excerpt("b",60,90), excerpt("again",60,90)
+    layer = Insert(id="x",asset=video,first=15,stop=75,anchor="source",offset=90)
+    assert arrange.placements(layer,[a,b,again],45,135) == [(60,15,0),(75,15,15),(105,15,15)]
+    assert arrange.placements(layer,[b,a,again],0,90) == [(0,15,15),(45,15,0),(60,15,15)]
+    assert arrange.placements(layer,[excerpt("c",25,70),a,b],0,105) == [(0,45,10),(60,15,0),(75,15,45)]
+    dest = tmp_path/"repeat.mp4"
+    media.compose(clip,[a,b,again],dest,False,lambda _:None,composition=Composition(overlays=[layer]))
+    assert color(dest,0.2)[2] > 210
+    # Sample outside the first and last nine fade frames.
+    assert all(color(dest,t)[0] > 210 for t in (0.85,1.1,2.1))
+
+
+def test_crossing_manual_caption_survives_audio_and_link(job):
+    clip, *_ = job
+    comp = Composition(opening=Opening(mode="v1",clips=[excerpt("h",0,30)]),intro=30)
+    draft = Draft(composition=comp,words=[Word(start=850,end=1320,text="Tetap")])
+    change = comp.model_copy(deep=True)
+    change.source.volume = 50
+    assert arrange.revise(clip,draft,change).words == draft.words
+    linked = arrange.revise(clip,draft,change,link=True)
+    assert [(w.start,w.end) for w in linked.words] == [(850,1000),(1000,1320)]
+    assert len({w.id for w in linked.words}) == 2
+
+
+def test_speech_clock_link_preserves_short_words(job):
+    clip, *_ = job
+    draft = Draft(cuts=[excerpt("a",0,30),excerpt("b",0,30)],
+                  words=[Word(start=t+d,end=t+e,text=text) for t,values in
+                         [(0,("Ini","kata")),(1000,("In","kt"))]
+                         for (d,e),text in zip([(0,12),(12,80)],values)])
+    result = arrange.revise(clip,draft,Composition(),link=True)
+    assert [w.text for w in result.words] == ["Ini","kata","Ini","kata"]
+    assert draft.words[-1].text == "kt"
+
+
+@pytest.mark.parametrize("fx",["flash","glitch"])
+def test_flash_caption_keeps_manual_text_out_of_transition(job,fx):
+    clip, *_ = job
+    comp = Composition(opening=Opening(mode="v1",clips=[excerpt("a",0,30)],transition=fx,frames=6),intro=36)
+    info = arrange.plan(clip,None,None,comp)
+    draft = Draft(composition=comp,words=[Word(start=900,end=1300,text="Lintas"),
+                                         Word(start=1500,end=1900,text="Utama")])
+    rows = [row for row in compile_ass(draft,info).splitlines() if row.startswith("Dialogue: 0")]
+    assert [row.split(",")[1:3] for row in rows][:2] == [["0:00:00.90","0:00:01.00"],["0:00:01.20","0:00:01.50"]]
+    assert draft.words[0].end == 1300

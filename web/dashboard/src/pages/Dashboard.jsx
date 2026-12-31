@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { fetchJobs, fetchHealth } from '../api'
 import LocalImport from '../editor/LocalImport'
 
@@ -23,7 +23,7 @@ function formatDate(dateStr) {
   })
 }
 
-function Dashboard({offline}) {
+function Dashboard({offline,libraryOnly,auto}) {
   const [jobs, setJobs] = useState([])
   const [health, setHealth] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -49,7 +49,9 @@ function Dashboard({offline}) {
     return () => clearInterval(interval)
   }, [])
 
-  if (offline && !loading && !jobs.length) return <LocalImport />
+  if (auto && !loading && !jobs.length) return <Navigate to="/auto" replace/>
+  if (offline && !loading && !jobs.length) return libraryOnly ?
+    <div className="empty-state"><h2>Pustaka kosong</h2><p>Aktifkan editor untuk mengimpor video.</p></div> : <LocalImport />
   const totalCompleted = jobs.filter(j => j.status === 'completed').length
   const totalClips = jobs.reduce((acc, j) => acc + (j.clips?.length || 0), 0)
   const running = jobs.filter(j => !['completed', 'failed', 'cancelled'].includes(j.status)).length
@@ -59,11 +61,11 @@ function Dashboard({offline}) {
       <div className="page-header">
         <div>
           <h2>{offline ? 'Pustaka video' : 'Dashboard'}</h2>
-          <p>{offline ? 'Pilih video untuk melanjutkan edit.' : 'Overview semua clipping jobs'}</p>
+          <p>{libraryOnly ? 'Pilih video untuk mengunduh hasil asli.' : offline ? 'Pilih video untuk melanjutkan edit.' : 'Overview semua clipping jobs'}</p>
         </div>
-        <Link to="/new" className="btn btn-primary">
-          {offline ? '+ Buka video lokal' : '➕ New Job'}
-        </Link>
+        {!libraryOnly && <Link to={auto ? '/auto' : '/new'} className="btn btn-primary">
+          {auto ? '+ Buat klip otomatis' : offline ? '+ Buka video lokal' : '➕ New Job'}
+        </Link>}
       </div>
 
       {/* Stats Cards */}
@@ -112,7 +114,7 @@ function Dashboard({offline}) {
             <Link to={`/job/${job.id}`} key={job.id} className="job-card">
               <div className="job-info">
                 <h3>
-                  {job.url ? new URL(job.url).hostname.replace('www.', '') : job.upload_filename?.replace(/^[a-f0-9]{12}_/, '') || 'Upload'}
+                  {job.config?.auto ? 'Auto Clip · '+job.config.label : job.url ? new URL(job.url).hostname.replace('www.', '') : job.upload_filename?.replace(/^[a-f0-9]{12}_/, '') || 'Upload'}
                   {job.url && <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: '8px', fontSize: '12px' }}>#{job.id}</span>}
                 </h3>
                 <div className="job-meta">
