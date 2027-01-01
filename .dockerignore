@@ -15,9 +15,28 @@ outputs/
 custom_fonts/
 .git/
 .env
+.env.*
+.cache/
+.credentials/
+*.sqlite3*
+credentials.json
+youtube_token.json
+youtube_cookies.txt
+logs/
+work/
 
 # Node
 node_modules/
 dist/
 web/dashboard/node_modules/
 web/dashboard/dist/
+web/dashboard/test-results/
+web/dashboard/playwright-report/
+osc-editor-*.tar
+*.oscbackup
+web/dashboard/.env*
+web/api/.env*
+web/dashboard/.cache/
+web/dashboard/*.log
+web/api/**/*.key
+web/api/**/*.pem

@@ -1,0 +1,28 @@
+# Overlay for docker-compose.offline.yml. Inference never needs an external network.
+services:
+  backend:
+    image: osc-backend:editor-auto
+    build:
+      target: offline-auto
+    environment:
+      OSC_LINK_IMPORT: "1"
+    networks: [ingest]
+  frontend:
+    image: osc-dashboard:editor-auto
+  links:
+    image: osc-links:editor-auto
+    pull_policy: never
+    build:
+      context: .
+      target: offline-links
+    networks: [ingest, outbound]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=2400m,mode=1777"]
+    mem_limit: 3g
+    pids_limit: 96
+networks:
+  ingest:
+    internal: true
+  outbound: {}

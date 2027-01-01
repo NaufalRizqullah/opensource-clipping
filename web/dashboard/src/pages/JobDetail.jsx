@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
-import { useParams, Link } from 'react-router-dom'
-import { fetchJob, deleteJob, createSSEConnection } from '../api'
+import { useParams, Link, useNavigate } from 'react-router-dom'
+import { request } from '../editor/http'
+import { Captions, Download } from 'lucide-react'
+import { fetchJob, createSSEConnection } from '../api'
 
 const STEPS = [
   { key: 'download', label: 'Download' },
@@ -11,23 +13,50 @@ const STEPS = [
   { key: 'done', label: 'Done' },
 ]
 
-function JobDetail() {
+function JobDetail({editor, offline, auto}) {
   const { jobId } = useParams()
   const [job, setJob] = useState(null)
   const [loading, setLoading] = useState(true)
 
+  const [archive, setArchive] = useState([])
+  const navigate = useNavigate()
+  const [prepareError, setPrepareError] = useState('')
+  async function prepare(rank) {
+    try {
+      const {id} = await request('/api/jobs/' + jobId + '/prepare/' + rank, {})
+      navigate('/job/' + id)
+    } catch (err) {setPrepareError(err.message)}
+  }
+  const local = job?.source === 'local'
+  const generated = job?.config?.auto
+  const [exports,setExports] = useState({})
+  useEffect(() => {
+    if (!editor || !job || (local && !generated) || !job.clips?.length) return
+    let closed = false
+    request('/api/jobs/' + jobId + '/generations').then(items => {
+      if (closed) return
+      setExports(Object.fromEntries(items.filter(item=>item.active).map(item=>[item.id,
+        '/api/jobs/'+jobId+'/clips/'+item.id+'/media/'+item.active])))
+      setArchive(items.filter(item => !job.clips?.some(c => c.metadata?.editor_id === item.id)))
+    }).catch(() => setArchive([]))
+    return ()=>{closed=true}
+  }, [job, jobId, editor, local, generated])
+
   useEffect(() => {
     let sse = null
+    let closed = false
 
     const load = async () => {
       try {
         const data = await fetchJob(jobId)
+        if (closed) return
         setJob(data)
 
         const terminal = ['completed', 'failed', 'cancelled']
         if (!terminal.includes(data.status)) {
           sse = createSSEConnection(jobId, (event) => {
-            if (event.type === 'completed') {
+            if (terminal.includes(event.type)) {
+              sse.close()
               fetchJob(jobId).then(setJob)
             } else if (event.type === 'progress') {
               setJob(prev => prev ? { ...prev, status: event.status, progress: event.progress, error: event.error } : prev)
@@ -42,7 +71,7 @@ function JobDetail() {
     }
 
     load()
-    return () => { if (sse) sse.close() }
+    return () => { closed = true; sse?.close() }
   }, [jobId])
 
   // Also poll for updates
@@ -70,13 +99,15 @@ function JobDetail() {
     <div className="fade-in">
       <div className="page-header">
         <div>
-          <h2>Job #{job.id}</h2>
-          <p>{job.url || job.upload_filename || 'Unknown source'}</p>
+          <h2>{generated ? 'Auto Clip' : local ? 'Video lokal' : 'Job #' + job.id}</h2>
+          <p>{job.config?.label || job.url || job.upload_filename?.replace(/^[a-f0-9]{12}_/, '') || 'Unknown source'}</p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <span className={`badge badge-${job.status}`}>{job.status}</span>
-          <Link to="/new" state={{ reuseJob: job }} className="btn btn-secondary btn-sm">🔁 Clone & Rerun</Link>
-          <Link to="/" className="btn btn-ghost btn-sm">← Back</Link>
+          {auto && job.clips?.length>0 && <Link to={'/auto?from='+jobId} className="btn btn-secondary btn-sm">Buat klip lagi</Link>}
+          {local || offline ? editor && <Link to={offline ? '/new' : '/local'} className="btn btn-secondary btn-sm">Buka sumber lokal</Link>
+            : <Link to="/new" state={{ reuseJob: job }} className="btn btn-secondary btn-sm">🔁 Clone & Rerun</Link>}
+          <Link to="/" className="btn btn-ghost btn-sm">← Kembali</Link>
         </div>
       </div>
 
@@ -96,7 +127,7 @@ function JobDetail() {
             </p>
           )}
           <div className="progress-steps" style={{ marginTop: '14px' }}>
-            {STEPS.map(s => {
+            {(!local || generated) && STEPS.map(s => {
               const stepIdx = STEPS.findIndex(x => x.key === s.key)
               const currentIdx = STEPS.findIndex(x => x.key === currentStep)
               let cls = ''
@@ -110,6 +141,13 @@ function JobDetail() {
               )
             })}
           </div>
+          {generated && <button className="btn btn-secondary btn-sm" disabled={job.cancel_requested}
+            onClick={async()=>{
+              try {
+                await request('/api/jobs/'+jobId+'/cancel-auto',{})
+                setJob(await fetchJob(jobId))
+              } catch (e) {setPrepareError(e.message)}
+            }}>{job.cancel_requested ? 'Menghentikan…' : 'Batalkan proses'}</button>}
         </div>
       )}
 
@@ -125,21 +163,28 @@ function JobDetail() {
       {job.clips && job.clips.length > 0 && (
         <>
           <h3 style={{ fontSize: '16px', fontWeight: 700, marginBottom: '16px' }}>
-            🎞️ Generated Clips ({job.clips.length})
+            Hasil klip ({job.clips.length})
           </h3>
           <div className="clip-grid">
             {job.clips.map((clip, i) => (
               <div key={i} className="clip-card">
-                <video className="clip-video" controls preload="metadata" src={clip.download_url} />
+                <video className="clip-video" controls preload="metadata" src={exports[clip.metadata?.editor_id] || clip.download_url} />
                 <div className="clip-body">
                   <div className="clip-title">{clip.title || clip.title_en || `Clip ${clip.rank}`}</div>
                   <div className="clip-stats">
                     {clip.viral_score && <span className="viral-score">🔥 {clip.viral_score}</span>}
                     {clip.duration && <span>{Math.round(clip.duration)}s</span>}
-                    <span>Rank #{clip.rank}</span>
+                    {generated && <span>{clip.start_time.toFixed(1)}–{clip.end_time.toFixed(1)} dtk · {clip.metadata.ratio}</span>}
+                    {!local && <span>Rank #{clip.rank}</span>}
                   </div>
+                  {generated && !clip.metadata.captions && <small>Tanpa transkrip. Tambahkan teks di editor.</small>}
                   <div className="clip-actions">
-                    <a href={clip.download_url} download className="btn btn-secondary btn-sm">⬇️ Download</a>
+                    {editor && (clip.metadata?.editor_id ?
+                      <Link to={'/job/' + jobId + '/clip/' + clip.metadata.editor_id + '/edit'} className="btn btn-primary btn-sm"><Captions size={16} /> {generated ? 'Edit klip' : 'Edit subtitle'}</Link>
+                      : job.config?.no_subs ? <button className="btn btn-secondary btn-sm" onClick={() => prepare(clip.rank)}>Siapkan bahan edit</button>
+                      : <small>Teks menyatu dengan video atau master bersih belum tersedia.</small>)}
+                    {exports[clip.metadata?.editor_id] && <a href={exports[clip.metadata.editor_id]+'?download=true'} download className="btn btn-secondary btn-sm"><Download size={16}/> Unduh ekspor</a>}
+                    <a href={clip.download_url} download className="btn btn-secondary btn-sm"><Download size={16} /> Unduh asli</a>
                   </div>
                 </div>
               </div>
@@ -149,7 +194,12 @@ function JobDetail() {
       )}
 
       {/* Log */}
-      {job.log && job.log.length > 0 && (
+      {prepareError && <p role="alert">{prepareError}</p>}
+      {archive.length > 0 && <div className="card"><h3>Generasi sebelumnya</h3>
+        {archive.map(item => <Link className="btn btn-secondary btn-sm" key={item.id}
+          to={'/job/' + jobId + '/clip/' + item.id + '/edit'}>Klip {item.rank} · {item.generation.slice(0, 8)}</Link>)}
+      </div>}
+      {!generated && job.log && job.log.length > 0 && (
         <div style={{ marginTop: '24px' }}>
           <h3 style={{ fontSize: '14px', fontWeight: 700, marginBottom: '10px' }}>📋 Activity Log</h3>
           <div className="log-viewer">

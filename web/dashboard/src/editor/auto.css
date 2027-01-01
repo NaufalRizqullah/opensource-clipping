@@ -1,0 +1,28 @@
+.auto-clip {max-width:830px;margin:3vh auto}
+.auto-clip header {margin-bottom:24px}
+.auto-clip header p,.auto-clip small {font-weight:400;line-height:1.6;color:var(--text-secondary)}
+.auto-clip header p {margin-top:6px;font-size:14px}
+.auto-clip fieldset {border:none;display:grid;gap:22px;min-width:0}
+.auto-clip label {display:grid;gap:8px;font-size:13px;font-weight:600;min-width:0}
+.auto-clip input,.auto-clip select {background:var(--bg-input, #12121b);border:1px solid var(--border-color);border-radius:8px;padding:12px;width:100%;color:var(--text-primary);font:inherit;font-size:14px;font-weight:400;min-width:0}
+.auto-clip small {font-size:12px}
+.auto-clip summary {cursor:pointer;color:var(--accent-hover);font-size:13px}
+.auto-clip details[open] summary {margin-bottom:14px}
+.auto-clip > a,.ac-tabs button {display:inline-flex;align-items:center;gap:8px;font:inherit;font-weight:500;font-size:14px}
+.auto-clip > a {margin-top:22px;color:var(--text-secondary)}
+.ac-tabs {display:flex;gap:8px}
+.ac-tabs button {background:var(--bg-secondary);color:var(--text-secondary);padding:11px 16px;border:1px solid var(--border-color);border-radius:9px;cursor:pointer}
+.ac-tabs [aria-pressed=true] {background:#8657ff24;border-color:var(--accent);color:var(--text-primary)}
+.ac-options {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.ac-run {border-top:1px solid var(--border-color);padding-top:20px;display:flex;align-items:center;gap:24px;justify-content:space-between}
+.ac-run small {max-width:390px}
+.auto-clip .btn {justify-content:center}
+.clip-actions {flex-wrap:wrap}
+.auto-clip input[type=file]::file-selector-button {color:var(--text-primary);background:var(--bg-card);border:1px solid var(--border-color);border-radius:5px;margin-right:10px;padding:6px 12px;cursor:pointer}
+@media(max-width:800px) {
+  .ac-options {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ac-run {display:grid;gap:12px}
+  .auto-clip .card {padding:16px}
+  .ac-tabs button {font-size:13px;padding:10px}
+  .offline-mobile:has(a[href="/auto"]) .nav-link {font-size:12px;padding:7px 3px;gap:4px}
+}

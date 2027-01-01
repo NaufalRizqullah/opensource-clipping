@@ -1,0 +1,1 @@
+Static TTF files for the local editor and the libass renderer. Each font ships with its original LICENSE_FONT in the corresponding *-LICENSE.txt file. Source packages from @expo-google-fonts on npm are montserrat 0.4.2 (Regular, Medium, Black), anton 0.4.2, bebas-neue 0.4.1, lora 0.4.2 (Bold), inter 0.4.3 and roboto 0.4.3. File names follow clipping.config.DAFTAR_FONT.

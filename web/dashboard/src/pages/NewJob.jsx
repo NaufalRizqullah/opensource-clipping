@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { createJob, uploadVideo, fetchSettings } from '../api'
 
-function NewJob() {
+import GamingControls from '../GamingControls'
+
+function NewJob({editor}) {
   const navigate = useNavigate()
   const location = useLocation()
   const fileRef = useRef(null)
@@ -186,6 +188,7 @@ function NewJob() {
           <h2>New Clipping Job</h2>
           <p>Generate viral short clips dari video panjang</p>
         </div>
+        {editor && <Link className="btn btn-secondary" to="/local">Buka video lokal</Link>}
       </div>
 
       <form onSubmit={handleSubmit}>
@@ -311,36 +314,8 @@ function NewJob() {
                 <option value="4:5">4:5</option>
               </select>
             </div>
-            {gaming && <>
-              <div className="form-group">
-                <label className="form-label" htmlFor="facecam">Facecam in source pixels (x:y:width:height)</label>
-                <input id="facecam" className="form-input" placeholder="auto or 24:480:400:240"
-                  pattern="auto|[0-9]+(:[0-9]+){3}" maxLength={27} value={facecam} onChange={e => setFacecam(e.target.value)} />
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="heightMode">Facecam height</label>
-                <select id="heightMode" className="form-select" value={autoFacecamHeight ? 'auto' : 'manual'}
-                  onChange={e => setAutoFacecamHeight(e.target.value === 'auto')}>
-                  <option value="manual">Manual · Screen percentage</option>
-                  <option value="auto">Auto · Match webcam aspect ratio</option>
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="topPercent">Facecam (%)</label>
-                <input id="topPercent" className="form-input" type="number" min="1" max="99" required disabled={autoFacecamHeight}
-                  value={topPercent} onChange={e => setTopPercent(e.target.value)} />
-                <output htmlFor="topPercent heightMode">
-                  {autoFacecamHeight ? 'Height follows the webcam in each clip. Gameplay fills the rest.'
-                    : validTop ? `Facecam ${topPercent}% · Gameplay ${100 - topPercent}%` : ''}
-                </output>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="gameCrop">Center crop for gameplay</label>
-                <select id="gameCrop" className="form-select" value={gameCrop} onChange={e => setGameCrop(e.target.value)}>
-                  <option>1:1</option><option>3:4</option>
-                </select>
-              </div>
-            </>}
+            {gaming && <GamingControls {...{facecam,setFacecam,topPercent,setTopPercent,validTop,
+              autoFacecamHeight,setAutoFacecamHeight,gameCrop,setGameCrop}}/>}
             <div className="form-group">
               <label className="form-label">Font Style</label>
               <select className="form-select" value={fontStyle} onChange={(e) => setFontStyle(e.target.value)}>

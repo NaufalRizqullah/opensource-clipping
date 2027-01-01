@@ -1,0 +1,51 @@
+.mix-layout {flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(380px,34vw,510px);grid-template-rows:minmax(0,1fr)}
+.mix-monitor,.mix-panel,.mix-scroll fieldset {min-height:0;min-width:0;display:flex;flex-direction:column}
+.mix-monitor {padding:16px 24px;gap:12px}
+.mix-top,.mix-plan .ed-row,.mix-card>.ed-row {justify-content:space-between}
+.mix-top strong {font-size:14px}
+.mix-monitor .ed-preview {min-height:0;flex:1;padding:0;gap:10px}
+.mix-monitor .ed-track {height:10px}
+.mix-plan {border-top:1px solid #2d2b3b;padding-top:12px}
+.mix-plan time {font:12px var(--font-mono);color:#cac2f1}
+.mix-sequence {display:flex;gap:3px;margin:8px 0}
+.ed .mix-sequence button {min-width:70px;background:#30264d;border-color:#5e498f;opacity:1}
+.ed .mix-sequence button:last-child {background:#192e33;border-color:#33565d;color:#a1e8de}
+.mix-panel {border-left:1px solid #302e3e;background:#15151e}
+.mix-panel nav,.mix-panel footer {padding:14px 18px;background:#191924;border-bottom:1px solid #312f40}
+.mix-panel footer {border-top:1px solid #312f40;border-bottom:none}
+.mix-panel footer p {margin-bottom:8px}
+.mix-panel nav button,.mix-panel .ed-primary {flex:1}
+.mix-scroll {overflow:auto;flex:1;scrollbar-width:thin;padding:18px 20px 30px}
+.mix-scroll fieldset,.mix-card {gap:13px}
+.mix-scroll h3 {font-size:14px;font-weight:600}
+.mix-scroll h3:not(:first-child) {margin-top:6px;border-top:1px solid #343341;padding-top:18px}
+.ed .mix-scroll label {color:#c9c7d8;display:block;min-width:0}
+.ed .mix-scroll label:is(.ed-row,.ed-switch,.mix-upload) {display:flex;margin:0;align-items:center}
+.ed .mix-scroll :is(input,select,textarea):not([type=checkbox]) {margin-top:5px;color:#f3f1fc;font-size:13px}
+.ed .mix-scroll input[type=color] {max-width:52px;height:32px;padding:3px}
+.mix-fields {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.mix-card {padding:13px;border-radius:10px;background:#1d1d29;border:1px solid #353446;display:flex;flex-direction:column}
+.ed .mix-actions {gap:5px}
+.ed .mix-actions button {padding:5px 8px;min-height:30px}
+.mix-upload {position:relative;justify-content:center;border:1px dashed #7764b8;background:#221e36;border-radius:10px;min-height:56px;gap:8px}
+.mix-upload input {position:absolute;inset:0;opacity:0;cursor:pointer}
+.mix-bar {position:relative;height:36px;background:#0d0d16;border-radius:6px;overflow:hidden;touch-action:none;cursor:grab}
+.mix-bar div {position:absolute;height:100%;display:flex;align-items:center;justify-content:space-between;border-radius:5px;background:#5c43a4}
+.mix-bar i {width:9px;flex:none;cursor:ew-resize;background:#beacff;height:100%;border-radius:4px}
+.mix-bar svg {pointer-events:none}
+@media(max-width:1120px){.ed header .ed-title {display:none}}
+@media(max-width:950px){
+  .ed[data-tab=Komposisi] {overflow:auto}
+  .mix-layout {display:flex;flex-direction:column;flex:none}
+  .mix-monitor {height:58dvh;min-height:445px;gap:6px;padding:10px 14px}
+  .mix-panel {overflow:visible;border-left:0}
+  .mix-panel nav,.mix-panel footer {padding:10px;gap:6px}
+  .mix-panel footer {position:sticky;bottom:0;z-index:2}
+  .mix-panel nav button {padding-inline:4px;gap:5px}
+  .mix-scroll {padding:15px;overflow:visible}
+}
+@media(max-width:480px){
+  .ed header .ed-primary {order:4}
+  .ed header .ed-status {order:3;width:auto;margin:0 auto 0 0}
+  .ed header .ed-mode {font-size:11px}
+}

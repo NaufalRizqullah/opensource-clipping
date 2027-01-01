@@ -247,7 +247,7 @@ class JobResponse(BaseModel):
     updated_at: datetime
     url: Optional[str] = None
     upload_filename: Optional[str] = None
-    source: SourcePlatform = SourcePlatform.YOUTUBE
+    source: Union[SourcePlatform, Literal["local"]] = SourcePlatform.YOUTUBE
     config: dict = Field(default_factory=dict)
     progress: Optional[JobProgressEvent] = None
     clips: list[ClipDetail] = Field(default_factory=list)

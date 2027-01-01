@@ -282,7 +282,13 @@ def proses_klip(
     print(f"{'=' * 70}")
 
     typography_plan = clip.get("typography_plan", [])
-    if not cfg.no_subs:
+    # Only the web worker supplies an editor sink. Diagnostics keep their own overlays.
+    capture = getattr(cfg, "editor_capture", None)
+    if (capture is not None and (not capture.ready or gaming_preview or getattr(cfg, "dev_mode", False)
+                                 or getattr(cfg, "dev_mode_with_output", False)
+                                 or getattr(cfg, "dev_mode_with_output_merge", False))):
+        capture = None
+    if not cfg.no_subs and capture is None:
         siapkan_font_tipografi(cfg)
 
     h_ts, m_ts, a_hook, a_main = (
@@ -297,7 +303,9 @@ def proses_klip(
     dev_dual = getattr(cfg, "dev_mode_with_output", False)
     gaming_dual = gaming and dev_dual
     gaming_merge = gaming and getattr(cfg, "dev_mode_with_output_merge", False)
-    burn_subs = not cfg.no_subs and not gaming_preview
+    burn_subs = not cfg.no_subs and not gaming_preview and capture is None
+    hook_spans = ()
+    applied_overlays = []
     h_ts_dev = scratch_path(cfg, f"h_{rank}_dev.ts")
     m_ts_dev = scratch_path(cfg, f"m_{rank}_dev.ts")
     
@@ -395,6 +403,7 @@ def proses_klip(
             if custom_hook:
                 source_start, source_end = 0, vid_duration
             spans = hook_core.intro_spans(parts, flash_frames=flash, source_start=source_start, source_end=source_end)
+            hook_spans = tuple(spans)
             trans_type = hook_v2_data.get("transition", {}).get("type", "white_flash")
             crops = []
             try:
@@ -548,6 +557,8 @@ def proses_klip(
 
                 # Render visual per segment
                 overlays = broll.segment_broll(broll_aktif, m_start, first, stop, cuts)
+                if capture:
+                    applied_overlays.extend(overlays or [])
                 if use_split:
                     get_x_main = buat_video_split_screen(
                         cfg.file_video_asli, s_silent, s_start, s_end,
@@ -843,7 +854,7 @@ def proses_klip(
                 overlay_out = "[v_out]"
                 
                 # Buat file ASS subtitle khusus untuk VO intro jika ada segments
-                if not cfg.no_subs and vo_data.get("segments"):
+                if capture is None and not cfg.no_subs and vo_data.get("segments"):
                     ass_vo = os.path.join(cfg.outputs_dir, f"vo_subs_{rank}.ass")
                     buat_file_ass(
                         vo_data["segments"],
@@ -1114,6 +1125,27 @@ def proses_klip(
                 finally:
                     if os.path.exists(glow_full_path):
                         os.remove(glow_full_path)
+
+        if capture:
+            render_stage = "editor"
+            try:
+                capture.finalize(
+                    cfg, manifest_item, out_vid, parts, hook=h_ts, voice=vo_ts, main=m_ts,
+                    hook_bounds=(h_start, h_end), hook_spans=hook_spans, custom_hook=bool(custom_hook),
+                    voice_segments=(vo_data or {}).get("segments", []),
+                    voice_file=(vo_data or {}).get("audio_path") if vo_ts else None,
+                    bounds=(m_start, m_end), spans=spans, bgm=file_bgm,
+                    overlays=applied_overlays if spans else broll_aktif,
+                    speakers=diarization_data, split=use_split,
+                )
+            except Exception as exc:
+                # Never publish an unintentionally uncaptioned clip on capture failure.
+                _trace_render_failure(exc, render_stage, rank, fallback=True)
+                from copy import copy
+                fallback = copy(cfg)
+                fallback.editor_capture = None
+                return proses_klip(rank, clip, rasio, glitch_ts, data_segmen, fallback,
+                                   video_encoder, diarization_data)
 
         render_stage = "thumbnail"
         judul_thumbnail = judul_en or judul or f"Highlight {rank}"

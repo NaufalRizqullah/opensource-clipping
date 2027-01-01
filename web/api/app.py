@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from scripts.studio_logging import configure_logging, log_event
 
 from .routes import jobs, files, settings
-from . import worker
+from . import worker, editor
 from .logging_middleware import RequestLoggingMiddleware
 
 
@@ -30,6 +30,9 @@ from .logging_middleware import RequestLoggingMiddleware
 async def lifespan(app: FastAPI):
     """Application startup/shutdown lifecycle."""
     log_path = configure_logging(role="api")
+    if editor.enabled():
+        from .routes.editor import startup
+        await asyncio.to_thread(startup)
     log_event("api.startup.started", component="api", stage="startup")
     print("🚀 OpenSource Clipping Studio — Backend starting...")
     if log_path is not None:
@@ -40,6 +43,9 @@ async def lifespan(app: FastAPI):
     finally:
         log_event("api.shutdown.started", component="api", stage="shutdown")
         try:
+            if editor.enabled():
+                from .editor.tasks import stop
+                await stop()
             await worker.cancel_all_jobs()
         except BaseException as exc:
             log_event("api.shutdown.failed", component="api", stage="shutdown", level="ERROR", error=exc)
@@ -80,6 +86,35 @@ app.add_middleware(RequestLoggingMiddleware)
 app.include_router(jobs.router)
 app.include_router(files.router)
 app.include_router(settings.router)
+if editor.enabled():
+    from .routes.editor import router as editor_router
+    app.include_router(editor_router)
+
+if editor.offline():
+    from fastapi.responses import JSONResponse
+
+    if not editor.enabled():
+        @app.get("/api/editor/ready")
+        def offline_library():
+            from .editor.diagnostics import status
+            return status(False)
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if origin and origin not in {f"http://{request.headers.get('host')}", f"https://{request.headers.get('host')}"}:
+            return JSONResponse({"detail": "Gunakan dashboard lokal."}, status_code=403)
+        if request.url.path.startswith(("/api/settings", "/api/shutdown")):
+            return JSONResponse({"detail": "Tidak tersedia pada mode offline."}, status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not editor.enabled():
+            return JSONResponse({"detail": "Editor nonaktif. Pustaka hanya dapat dibaca."}, status_code=403)
+        if request.url.path == "/api/ready":
+            if not editor.enabled():
+                return JSONResponse({"ready": True, "offline": True, "mode": "library"})
+            from .routes.editor import ready
+            data = await asyncio.to_thread(ready)
+            return JSONResponse(data, status_code=200 if data["ready"] else 503)
+        return await call_next(request)
 
 
 @app.exception_handler(RequestValidationError)

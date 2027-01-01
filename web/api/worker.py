@@ -160,6 +160,7 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
     from .config_adapter import build_job_inputs
 
     cfg = None
+    capture = None
     render_manifest: list[dict] = []
     original_error = None
     trace = _JobTrace(job_id)
@@ -242,7 +243,7 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
                       level="INFO" if name == "clip_completed" else "ERROR")
 
     def on_clip(row):
-        render_manifest.append(row)
+        render_manifest.append(capture.publish(row) if capture else row)
 
     def on_exception(exc, stage):
         nonlocal original_error
@@ -277,6 +278,10 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
         _check_cancelled(job_id)
         cfg = build_config_from_payload(payload, job_id, env_overrides=_settings_env)
         _validate_analysis_config(cfg)
+        from .editor import enabled
+        if enabled():
+            from .editor.capture import Capture
+            cfg.editor_capture = capture = Capture(job_id)
 
         cookies = youtube_cookies.for_download(
             getattr(cfg, "source_platform", "youtube"), cfg.url_youtube,
@@ -327,6 +332,8 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
             job_id, clips=clips, error=error_msg,
         )
     finally:
+        if capture:
+            capture.finish()
         job_context.reset(token)
 
 
@@ -339,6 +346,11 @@ async def submit_job(job_id: str, payload: dict) -> None:
     Uses a semaphore to limit concurrency and runs the pipeline
     in a thread pool to avoid blocking the async event loop.
     """
+    schedule(job_id, _run_pipeline_sync, job_id, payload)
+
+
+def schedule(job_id: str, operation, *args) -> None:
+    """Use the same slot and cancellation lifecycle for generated and local jobs."""
     if is_job_active(job_id):
         raise ValueError("Job is already running")
 
@@ -350,7 +362,7 @@ async def submit_job(job_id: str, payload: dict) -> None:
                 _running_jobs.add(job_id)
                 loop = asyncio.get_running_loop()
                 await loop.run_in_executor(
-                    _executor, _run_pipeline_sync, job_id, payload
+                    _executor, operation, *args
                 )
         except Exception as exc:
             log_event("job_dispatch_failed", component="worker", level="ERROR", job_id=job_id, stage="queue", error=exc)

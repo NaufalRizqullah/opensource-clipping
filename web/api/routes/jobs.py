@@ -22,6 +22,7 @@ from ..models import (
 from .. import store
 from .. import worker
 from .. import config_adapter
+from .. import editor
 from ..readiness import get_readiness
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
@@ -65,6 +66,8 @@ def _job_to_response(job: dict) -> JobResponse:
 @router.post("", status_code=201)
 async def create_job(req: JobCreateRequest) -> JobResponse:
     """Create a new clipping job and submit it to the background queue."""
+    if editor.offline():
+        raise HTTPException(422, "Paket offline menggunakan impor video lokal tanpa provider AI.")
     if not req.url and not req.upload_filename and not req.reuse_job_id:
         raise HTTPException(
             status_code=400,
@@ -82,7 +85,13 @@ async def create_job(req: JobCreateRequest) -> JobResponse:
     
     stored_url = req.url
     if reuse_job_id:
+        if editor.enabled():
+            from ..editor.store import job_busy
+            if job_busy(reuse_job_id):
+                raise HTTPException(409, "Ekspor masih berjalan.")
         previous = store.get_job(reuse_job_id)
+        if previous and previous.get("source") == "local":
+            raise HTTPException(409, "Buka kembali sumber melalui editor lokal.")
         if previous is None:
             raise HTTPException(status_code=404, detail="Job to reuse was not found.")
         if previous.get("status") not in store.TERMINAL_STATES or worker.is_job_active(reuse_job_id):
@@ -159,6 +168,10 @@ async def get_job(job_id: str) -> JobResponse:
 @router.delete("/{job_id}")
 async def delete_job(job_id: str) -> dict:
     """Cancel/delete a job."""
+    if editor.enabled():
+        from ..editor.store import job_busy
+        if job_busy(job_id):
+            raise HTTPException(409, "Ekspor masih berjalan.")
     job = store.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
