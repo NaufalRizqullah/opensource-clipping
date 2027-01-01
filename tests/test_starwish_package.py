@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 
 from jsonschema import Draft202012Validator
 import pytest
@@ -53,7 +54,7 @@ def test_profile_contract(profile, monkeypatch):
     from clip_ranges import REUSE_SETTINGS
 
     doc = manifest(profile)
-    assert doc["version"] == "0.57.1"
+    assert doc["version"] == "0.57.3"
     schema = doc["inputs"]["params"]
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema)
@@ -82,6 +83,26 @@ def test_profile_contract(profile, monkeypatch):
             assert not validator.is_valid(invalid)
         assert validator.is_valid({"ai_provider": "gemini", "gemini_model": "flash"}) == (profile.name == "providers")
         assert validator.is_valid({"ai_provider": "litellm", "litellm_max_tokens": 512}) == (profile.name == "providers")
+
+
+def test_workspace_installs_and_runs_with_private_wheels(profile):
+    setup = (profile / "install_render.sh").read_text(encoding="utf-8")
+    target = "/opt/osc-render-deps"
+    install = f"--target {target} -r requirements-workspace.txt"
+    assert setup.index(install) < setup.index(f"export PYTHONPATH={target}") < setup.index("import mediapipe")
+    assert "--break-system-packages" not in setup
+    assert "--ignore-installed" not in setup
+    check = profile / "install_qwen.sh"
+    if check.exists():
+        assert f"PYTHONPATH={target} python3 " in check.read_text(encoding="utf-8")
+    # Both the local worker and the provider relay use this interpreter prefix.
+    subprocess.run(
+        [sys.executable, "-IBS", "-c",
+         "import sys; sys.path.insert(0, '.'); import harness; "
+         f"assert 'PYTHONPATH={target}' in harness.WORKSPACE_PYTHON.split(); "
+         "assert harness.WORKSPACE_COMMAND.startswith(harness.WORKSPACE_PYTHON)"],
+        cwd=profile, check=True,
+    )
 
 
 def test_linux_entrypoints_and_locked_installs(profile):

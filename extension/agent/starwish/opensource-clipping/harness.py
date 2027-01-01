@@ -32,6 +32,7 @@ from voiceover import validate_voiceover
 WORKSPACE_TIMEOUT = BATCH_SECONDS
 RUNNING_STAGE = re.compile(r"running (?:source|captions|selecting|render-(?:[1-9]|[12]\d|30)|social-metadata|bgm-mood)")
 WORKSPACE_PYTHON = (
+    'PYTHONPATH=/opt/osc-render-deps '
     'LD_LIBRARY_PATH="/opt/osc-nvidia/cublas/lib:'
     '/opt/osc-nvidia/cudnn/lib:'
     '/opt/osc-nvidia/cuda_runtime/lib:'
@@ -239,7 +240,7 @@ class Workspace:
         self.deadline = time.monotonic() + WORKSPACE_TIMEOUT
         init = self.rpc("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "opensource-clipping", "version": "0.57.1"},
+            "clientInfo": {"name": "opensource-clipping", "version": "0.57.3"},
         })
         self.headers["MCP-Protocol-Version"] = init["protocolVersion"]
         self.rpc("notifications/initialized", {}, notification=True)

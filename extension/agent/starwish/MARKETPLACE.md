@@ -1,4 +1,4 @@
-# Draf marketplace Starwish · opensource-clipping 0.57.1
+# Draf marketplace Starwish · opensource-clipping 0.57.3
 
 **Status draf.** [Manifest](opensource-clipping/agent.yaml) memakai deskripsi singkat bahasa Inggris dengan harga 500 stars (US$0,50) per permintaan. Teks lainnya tersedia untuk ditinjau. [Panduan pengguna](USAGE.md) · [Referensi kolom Starwish](https://starwish.ing/docs/agent-yaml)
 

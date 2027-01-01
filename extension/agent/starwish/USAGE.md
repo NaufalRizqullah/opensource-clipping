@@ -1,6 +1,6 @@
 # Membuat klip dengan OpenSource Clipping di Starwish
 
-Panduan untuk `opensource-clipping` 0.57.1, paket lengkap dengan Qwen. [Referensi teknis](README.md) · [Semua parameter](opensource-clipping/agent.yaml)
+Panduan untuk `opensource-clipping` 0.57.3, paket lengkap dengan Qwen. [Referensi teknis](README.md) · [Semua parameter](opensource-clipping/agent.yaml)
 
 **Untuk satu highlight vertikal**, lampirkan satu MP4 berisi percakapan, tulis “Pilih satu momen terbaik”, lalu biarkan parameter kosong. Qwen membaca transkrip dan memilih satu bagian berdurasi 20–60 detik. Hasil standar berupa MP4 1080 × 1920 dengan audio sumber, subtitle jika tersedia, dan thumbnail JPEG. Anda tidak perlu menyiapkan Kaggle atau kunci API AI.
 

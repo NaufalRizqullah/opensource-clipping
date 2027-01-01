@@ -56,7 +56,10 @@ check_face 'Lora:style=Bold' Lora-Bold
 check_face Anton Anton-Regular
 check_face Roboto Roboto-Regular
 check_face 'Bebas Neue' BebasNeue-Regular
-python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-workspace.txt
+# Leave Debian's Python packages untouched. Use these pinned wheels for setup and rendering.
+python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes --target /opt/osc-render-deps -r requirements-workspace.txt
+export PYTHONPATH=/opt/osc-render-deps
+python3 -c 'import packaging; assert packaging.__file__.startswith("/opt/osc-render-deps/"), packaging.__file__'
 install -d /opt/osc-framing
 face_model=/opt/osc-framing/blaze_face_short_range_v1.tflite
 curl -fsSL --retry 3 --max-time 90 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite' -o "$face_model"

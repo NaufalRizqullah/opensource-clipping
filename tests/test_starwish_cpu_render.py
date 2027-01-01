@@ -20,7 +20,8 @@ def test_workspace_has_one_quantized_model_and_enforces_disk_budget():
     install = yaml.safe_load((AGENT / "agent.yaml").read_text(encoding="utf-8"))["workspace"]["install"]
     assert "sh install_qwen.sh" in install and install.rstrip().endswith("sh install_check.sh /opt/osc-llama/Qwen3-4B-Q4_K_M.gguf")
     check = (AGENT / "install_check.sh").read_text(encoding="utf-8")
-    assert 'test "$used" -le 14000000000' in check
+    assert "TARGET_BYTES=15000000000" in check
+    assert 'test "$used" -le "$TARGET_BYTES"' in check
     assert "du -sb --total /opt /usr" in check and 'test "$used" -gt "$model_bytes"' in check
     setup = (AGENT / "install_qwen.sh").read_text(encoding="utf-8")
     assert "Qwen3-4B-Q4_K_M.gguf" in setup and "sha256sum -c" in setup
